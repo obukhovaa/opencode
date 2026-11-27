@@ -45,6 +45,7 @@ Primary agents (`mode: agent`) are switched with `Tab` in the TUI or picked with
 | `compactionThreshold` | Fraction of the context window at which this agent's sessions auto-compact ([guide](compaction.md#per-agent-tuning)) |
 | `summarizerMaxInputTokens` | Cap on what this agent's compactions send the summarizer ([guide](compaction.md#per-agent-tuning)) |
 | `selfCompact` | Opt-in `compact_session` tool so the agent can compact its own session ([guide](compaction.md#self-compaction)) |
+| `answerBeforeQuestion` | Opt-in guard for client-facing agents (default `false`). Once per user message, a `question` call is held back when, since that message, the agent has called another tool but written no reply text the user can see. Nothing reaches the user for that call; the model gets a non-error result telling it its thinking is hidden and to write its answer as reply text, then ask again. A second `question` in the same window goes through. Skipped where questions are auto-answered (unattended runs); flow steps inherit it from their agent |
 
 ## Custom agents via markdown
 

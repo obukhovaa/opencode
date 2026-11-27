@@ -208,7 +208,11 @@ type Agent struct {
 	// through the compact_session tool. Nil or disabled: the tool is not
 	// registered.
 	SelfCompact *SelfCompact `json:"selfCompact,omitempty"`
-	DynamicFlow *DynamicFlow `json:"dynamicFlow,omitempty"`
+	// AnswerBeforeQuestion holds back, once per user message, a question
+	// call made after another tool when the user has seen no reply text
+	// since their message; the model is told to answer first.
+	AnswerBeforeQuestion bool         `json:"answerBeforeQuestion,omitempty"`
+	DynamicFlow          *DynamicFlow `json:"dynamicFlow,omitempty"`
 	// Context scopes which context files feed this agent's system prompt
 	// instead of the global contextPaths (paths, replace/append mode, and
 	// the nested-disclosure opt-out). Defined in internal/contextfile so
