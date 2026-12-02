@@ -2,9 +2,10 @@ package service
 
 import (
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"net/http"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
 )

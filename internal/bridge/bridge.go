@@ -24,9 +24,10 @@ package bridge
 import (
 	"context"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"strings"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 )
 
 // PrependMentionIfMissing returns `mention + " " + text` UNLESS text

@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"sync"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/bridge/store"

@@ -21,11 +21,12 @@ package task
 
 import (
 	"context"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	"github.com/opencode-ai/opencode/internal/db"
 )

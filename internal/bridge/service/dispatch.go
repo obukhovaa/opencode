@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/heartbeat"

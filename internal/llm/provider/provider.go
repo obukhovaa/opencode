@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"io"
 	"net/http"
 	"os"
@@ -13,7 +12,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/google/uuid"
+
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/langfuse"
 	"github.com/opencode-ai/opencode/internal/llm/models"

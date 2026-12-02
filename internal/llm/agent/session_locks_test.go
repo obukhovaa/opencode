@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 )
 
 // TestSessionSlots_CrossInstanceExclusion pins the process-global
@@ -192,5 +194,24 @@ func TestBusySessionIDsUsesActiveLedger(t *testing.T) {
 		if busy == id {
 			t.Fatal("released session reported busy")
 		}
+	}
+}
+
+func TestDaemonAfterReleaseHoldsAdmission(t *testing.T) {
+	t.Setenv("RUN_AS_DAEMON", "true")
+	if !acquireSessionSlot("handoff", cronLock{}) {
+		t.Fatal("initial slot refused")
+	}
+	releaseSessionSlotThen("handoff", func() {
+		if SessionBusy("handoff") {
+			t.Fatal("afterRelease ran before session unlock")
+		}
+		if daemonmode.Process.Reserve("roll") {
+			daemonmode.Process.Release("roll")
+			t.Fatal("reserved daemon before afterRelease handed over")
+		}
+	})
+	if !daemonmode.Process.Idle() {
+		t.Fatal("handoff retained a reservation")
 	}
 }

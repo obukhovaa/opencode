@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 )
 
 // ErrTaskExists is returned by Registry.Register when a Task with the same

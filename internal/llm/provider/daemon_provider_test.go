@@ -1,8 +1,9 @@
 package provider
 
 import (
-	"github.com/opencode-ai/opencode/internal/llm/models"
 	"testing"
+
+	"github.com/opencode-ai/opencode/internal/llm/models"
 )
 
 func TestDaemonPolicyAtProviderConstruction(t *testing.T) {

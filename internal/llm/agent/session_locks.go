@@ -1,9 +1,10 @@
 package agent
 
 import (
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"sort"
 	"sync"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 )
 
 // globalSessionSlots is the process-wide session-run ledger. Every
@@ -53,9 +54,16 @@ func acquireSessionSlot(sessionID string, holder any) bool {
 
 // releaseSessionSlot frees the slot. Callers MUST hold it (a successful
 // acquireSessionSlot) — the delete is unconditional.
-func releaseSessionSlot(sessionID string) {
+func releaseSessionSlot(sessionID string) { releaseSessionSlotThen(sessionID, nil) }
+
+func releaseSessionSlotThen(sessionID string, after func()) {
 	if _, held := globalSessionSlots.LoadAndDelete(sessionID); held {
-		daemonmode.Process.Done()
+		defer daemonmode.Process.Done()
+	}
+	// The session is free for an auto-resume but its previous admission
+	// still keeps the daemon running until the successor is admitted.
+	if after != nil {
+		after()
 	}
 }
 

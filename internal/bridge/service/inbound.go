@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"strings"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	"github.com/google/uuid"
 

@@ -172,6 +172,15 @@ Provider credentials (`ANTHROPIC_API_KEY`, `VERTEXAI_PROJECT`, `AWS_REGION`, …
 | `OPENCODE_DISABLE_LSP_DOWNLOAD` | `false` | Disable automatic LSP binary downloads |
 | `OPENCODE_DISABLE_CLAUDE_SKILLS` | `false` | Disable `.claude/skills/` discovery |
 | `OPENCODE_DISABLE_CRON` | | Disable cron scheduling entirely ([guide](cron-and-heartbeat.md)) |
+| `RUN_AS_DAEMON` | | `true` enables Bedrock-only inference and authenticated [idle restart leases](server.md#idle-daemon-restart) |
+
+### Daemon inference
+
+When the orchestrator sets `RUN_AS_DAEMON=true`, the runtime enables only
+Bedrock inference. It applies the policy after merging global and workspace
+configuration. Explicit non-Bedrock agent models are refused, including
+saved selections and subagent overrides when their provider is constructed.
+Flow and pool processes without daemon mode use their ordinary providers.
 
 ### Agent dynamicFlow
 
@@ -187,9 +196,3 @@ OpenSpec requirements and profile-scoped persistence.
 ## MCP composition
 
 `mcpComposition.readTools` is an optional list of exact, case-sensitive, operator-reviewed read-only MCP tool names. Omitted or empty disables the feature. Names must be nonempty, at most 256 bytes, and contain no whitespace, control characters or wildcard syntax; duplicates are rejected. This list never grants an agent access by itself: the agent must explicitly name `mcp_compose` and already have access to each child. See [MCP read composition](mcp.md#bounded-read-composition-opt-in) for the plan format, limits, unsupported results and diagnostic policy.
-
-When the orchestrator sets `RUN_AS_DAEMON=true`, the runtime enables only
-Bedrock inference. It applies the policy after merging global and workspace
-configuration. Explicit non-Bedrock agent models are refused, including
-saved selections and subagent overrides when their provider is constructed.
-Flow and pool processes without daemon mode use their ordinary providers.

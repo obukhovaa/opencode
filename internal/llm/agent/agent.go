@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"os"
 	"slices"
 	"sort"
@@ -14,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	agentregistry "github.com/opencode-ai/opencode/internal/agent"
 	"github.com/opencode-ai/opencode/internal/bridge"
@@ -890,12 +891,7 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 		// turn yields or compacts skipped auto-resume while busy, and
 		// afterRelease starts it.
 		var afterRelease func()
-		defer func() {
-			if afterRelease != nil {
-				afterRelease()
-			}
-		}()
-		defer releaseSessionSlot(sessionID)
+		defer func() { releaseSessionSlotThen(sessionID, afterRelease) }()
 		defer a.activeRequests.Delete(sessionID)
 		defer cancel()
 		defer logging.RecoverPanic("agent.Run", func() {

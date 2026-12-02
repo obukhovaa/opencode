@@ -1,11 +1,13 @@
 package config
 
 import (
-	"github.com/opencode-ai/opencode/internal/llm/models"
-	"github.com/spf13/viper"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/spf13/viper"
+
+	"github.com/opencode-ai/opencode/internal/llm/models"
 )
 
 func TestDaemonProvidersAfterWorkspaceMerge(t *testing.T) {

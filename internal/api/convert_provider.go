@@ -1,9 +1,10 @@
 package api
 
 import (
-	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"sort"
 	"strings"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	"github.com/opencode-ai/opencode/internal/llm/models"
 )

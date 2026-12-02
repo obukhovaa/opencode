@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+
 	"github.com/opencode-ai/opencode/internal/daemonmode"
 )
 

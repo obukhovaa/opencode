@@ -34,3 +34,28 @@ func TestDaemonQueuedInboundHoldsLeaseUntilAborted(t *testing.T) {
 		t.Fatalf("post while draining = %d, queued %d", w.Code, len(s.inboundCh))
 	}
 }
+
+func TestHeartbeatDeferredDuringDrainKeepsScheduleAndClaim(t *testing.T) {
+	t.Setenv("RUN_AS_DAEMON", "true")
+	h := newHeartbeatHarness(t)
+	h.writeAgenda(t, "- Check CI\n")
+	h.command(t, "on")
+	due := h.row(t).NextBeatAt
+	if !daemonmode.Process.Reserve("roll") {
+		t.Fatal("not idle before tick")
+	}
+	t.Cleanup(func() { daemonmode.Process.Release("roll") })
+	h.svc.heartbeatTick(context.Background())
+	if h.disp.heartbeatQueued.Load() || !h.row(t).NextBeatAt.Equal(due) {
+		t.Fatal("drain consumed the due beat")
+	}
+	daemonmode.Process.Release("roll")
+	h.svc.heartbeatTick(context.Background())
+	if !h.disp.heartbeatQueued.Load() || len(h.disp.inbound) != 1 {
+		t.Fatal("due beat was not queued after releasing drain")
+	}
+	h.disp.abortQueued()
+	if !daemonmode.Process.Idle() {
+		t.Fatal("aborting deferred heartbeat retained a reservation")
+	}
+}
