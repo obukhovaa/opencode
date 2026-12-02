@@ -199,7 +199,10 @@ func (s *Service) cmdModel(_ context.Context, in bridge.Inbound) *bridge.Command
 	args := strings.TrimSpace(in.CommandArgs)
 	if args == "" {
 		ids := make([]string, 0, len(models.SupportedModels))
-		for id := range models.SupportedModels {
+		for id, m := range models.SupportedModels {
+			if !m.Provider.AllowedInRuntime() {
+				continue
+			}
 			ids = append(ids, string(id))
 		}
 		sort.Strings(ids)
@@ -213,8 +216,10 @@ func (s *Service) cmdModel(_ context.Context, in bridge.Inbound) *bridge.Command
 		}
 	}
 	id := models.ModelID(args)
-	if _, ok := models.SupportedModels[id]; !ok {
+	if m, ok := models.SupportedModels[id]; !ok {
 		return replyText(fmt.Sprintf("Unknown model %q", args))
+	} else if !m.Provider.AllowedInRuntime() {
+		return replyText("Daemon inference requires a Bedrock model.")
 	}
 	active := s.app.ActiveAgentName()
 	if err := config.UpdateAgentModel(active, id); err != nil {

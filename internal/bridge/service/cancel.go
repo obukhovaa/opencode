@@ -2,6 +2,7 @@ package service
 
 import (
 	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/logging"
 	"github.com/opencode-ai/opencode/internal/task"
 )
@@ -59,6 +60,7 @@ func (d *sessionDispatch) abortQueued() int {
 	defer d.mu.Unlock()
 	n := 0
 	count := func(in bridge.Inbound) {
+		daemonmode.Process.Done()
 		if in.Heartbeat != nil {
 			d.heartbeatQueued.Store(false)
 			return

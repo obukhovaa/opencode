@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/opencode-ai/opencode/internal/db"
 )
 
@@ -66,6 +68,12 @@ type CompletionInput struct {
 //     The skipped resume is recorded (TakeSkippedResume) for a run that
 //     holds the session past its turn, which starts it on release.
 func EnqueueTaskCompletion(ctx context.Context, in CompletionInput) error {
+	// Keep the daemon non-idle across MarkFinished and the auto-resume handoff.
+	if !daemonmode.Process.Start() {
+		return fmt.Errorf("daemon is draining")
+	}
+	defer daemonmode.Process.Done()
+
 	if in.SessionID == "" {
 		return errors.New("task: EnqueueTaskCompletion missing session id")
 	}

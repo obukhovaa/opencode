@@ -485,10 +485,7 @@ func (a *Adapter) dispatchPosted(ctx context.Context, ev WSEvent, inbound chan<-
 	}
 
 	a.lastInboundAt.Store(time.Now().UnixMilli())
-	select {
-	case inbound <- in:
-	case <-ctx.Done():
-	}
+	bridge.SendInbound(ctx, inbound, in)
 }
 
 // downloadAttachment fetches the file body and persists it under MediaDir.

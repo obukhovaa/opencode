@@ -172,6 +172,15 @@ Provider credentials (`ANTHROPIC_API_KEY`, `VERTEXAI_PROJECT`, `AWS_REGION`, …
 | `OPENCODE_DISABLE_LSP_DOWNLOAD` | `false` | Disable automatic LSP binary downloads |
 | `OPENCODE_DISABLE_CLAUDE_SKILLS` | `false` | Disable `.claude/skills/` discovery |
 | `OPENCODE_DISABLE_CRON` | | Disable cron scheduling entirely ([guide](cron-and-heartbeat.md)) |
+| `RUN_AS_DAEMON` | | `true` enables Bedrock-only inference and authenticated [idle restart leases](server.md#idle-daemon-restart) |
+
+### Daemon inference
+
+When the orchestrator sets `RUN_AS_DAEMON=true`, the runtime enables only
+Bedrock inference. It applies the policy after merging global and workspace
+configuration. Explicit non-Bedrock agent models are refused, including
+saved selections and subagent overrides when their provider is constructed.
+Flow and pool processes without daemon mode use their ordinary providers.
 
 ### Agent dynamicFlow
 

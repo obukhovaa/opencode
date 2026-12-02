@@ -343,3 +343,15 @@ stored Unix seconds. Clients must follow continuation tokens to see older sessio
 `GET /session/status` reads the process-wide run ledger instead of scanning
 historical sessions. It returns the existing map shape with busy entries for the
 current project; a missing ID is idle, including when the map is empty.
+
+### Idle daemon restart
+
+A password-authenticated server started with `RUN_AS_DAEMON=true` exposes
+`GET /daemon/idle`. Its response contains `idle` and `guard: "lease"`.
+A caller can reserve that idle process by posting `{"token":"<UUID>"}` to
+`/daemon/drain`. A 409 means work is active or another caller has a lease.
+The reservation excludes new agent turns, background tasks, queued bridge
+turns, and standalone and in-session flow executions. If the restart is
+abandoned, DELETE the same URL with the same JSON token to release it.
+A lost control plane's lease expires after five minutes. These endpoints
+operate only on the process contacted, and reveal no conversation IDs.

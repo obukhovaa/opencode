@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/opencode-ai/opencode/internal/app"
 	"github.com/opencode-ai/opencode/internal/logging"
 	"github.com/opencode-ai/opencode/internal/version"
@@ -218,6 +220,13 @@ func NewServer(application *app.App, opts ServerOptions) *Server {
 
 // registerRoutes sets up all API route handlers.
 func (s *Server) registerRoutes(mux *http.ServeMux) {
+	// These endpoints control a running chat daemon. They require the same
+	// pod-specific Basic authentication as the rest of the daemon API.
+	if daemonmode.Enabled() && s.password != "" {
+		mux.HandleFunc("GET /daemon/idle", s.handleDaemonIdle)
+		mux.HandleFunc("POST /daemon/drain", s.handleDaemonDrain)
+		mux.HandleFunc("DELETE /daemon/drain", s.handleDaemonDrain)
+	}
 	// Global
 	mux.HandleFunc("GET /global/health", s.handleHealth)
 	mux.HandleFunc("GET /event", s.handleEventSubscribe)

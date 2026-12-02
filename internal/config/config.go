@@ -12,6 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
+	"github.com/spf13/viper"
+
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/contextfile"
 	"github.com/opencode-ai/opencode/internal/hooks"
@@ -19,7 +23,6 @@ import (
 	"github.com/opencode-ai/opencode/internal/logging"
 	"github.com/opencode-ai/opencode/internal/redact"
 	"github.com/opencode-ai/opencode/internal/toolenv"
-	"github.com/spf13/viper"
 )
 
 // MCPType defines the type of MCP (Model Control Protocol) server.
@@ -905,6 +908,15 @@ func Load(workingDir string, debug bool) (*Config, error) {
 		// out of diagnostics, since any field can now contain a secret.
 		return nil, fmt.Errorf("failed to unmarshal config: check configuration field types")
 	}
+	if daemonmode.Enabled() {
+		for name, p := range cfg.Providers {
+			if name != models.ProviderBedrock {
+				p.Disabled = true
+				p.APIKey = ""
+				cfg.Providers[name] = p
+			}
+		}
+	}
 	// Before anything can start a child process, and before validation so a
 	// config that fails validation still filters.
 	toolenv.SetConfigured(cfg.ToolEnv.Deny)
@@ -1117,6 +1129,12 @@ func setDefaults(debug bool) {
 // setProviderDefaults configures LLM provider defaults based on provider provided by
 // environment variables and configuration file.
 func setProviderDefaults() {
+	if daemonmode.Enabled() {
+		for _, name := range []AgentName{AgentCoder, AgentSummarizer, AgentExplorer, AgentDescriptor} {
+			viper.SetDefault("agents."+string(name)+".model", models.BedrockEUSonnet46)
+		}
+		return
+	}
 	// Set all API keys we can find in the environment
 	// Note: Viper does not default if the json apiKey is ""
 	if apiKey := os.Getenv("ANTHROPIC_API_KEY"); apiKey != "" {
@@ -1400,6 +1418,9 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 	provider := model.Provider
 	providerCfg, providerExists := cfg.Providers[provider]
 
+	if !provider.AllowedInRuntime() {
+		return fmt.Errorf("daemon agent %s selects disabled provider %s; select a Bedrock model", name, provider)
+	}
 	if !providerExists {
 		// Provider not configured, check if we have environment variables
 		apiKey := getProviderAPIKey(provider)
@@ -1911,6 +1932,18 @@ func setAgentModelDefaults(agent AgentName, model models.ModelID, maxTokens int6
 }
 
 func setDefaultModelForAgent(agent AgentName) bool {
+	if daemonmode.Enabled() {
+		p, ok := cfg.Providers[models.ProviderBedrock]
+		if !ok || p.Disabled || p.APIKey == "" {
+			return false
+		}
+		maxTokens := int64(5000)
+		if agent == AgentDescriptor {
+			maxTokens = 80
+		}
+		setAgentModelDefaults(agent, models.BedrockEUSonnet46, maxTokens, "medium")
+		return true
+	}
 	if hasVertexAICredentials() {
 		switch agent {
 		case AgentDescriptor:

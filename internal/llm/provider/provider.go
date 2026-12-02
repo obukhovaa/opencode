@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/langfuse"
 	"github.com/opencode-ai/opencode/internal/llm/models"
@@ -376,6 +377,9 @@ type baseProvider[C ProviderClient] struct {
 }
 
 func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption) (Provider, error) {
+	if !providerName.AllowedInRuntime() {
+		return nil, fmt.Errorf("daemon inference requires bedrock, got %s", providerName)
+	}
 	clientOptions := providerClientOptions{}
 	for _, o := range opts {
 		o(&clientOptions)

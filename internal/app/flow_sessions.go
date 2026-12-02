@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/google/uuid"
 
 	"github.com/opencode-ai/opencode/internal/config"
@@ -268,6 +270,10 @@ func flowResult(r flowrun.Run, op string) tools.FlowResult {
 }
 
 func (app *App) SubmitFlow(ctx context.Context, conversation string, req tools.FlowRequest) (tools.FlowResult, error) {
+	if !daemonmode.Process.Start() {
+		return tools.FlowResult{}, flowrun.ErrBusy
+	}
+	defer daemonmode.Process.Done()
 	if err := tools.NormalizeFlowRequest(&req); err != nil {
 		return tools.FlowResult{}, fmt.Errorf("%w: %v", ErrFlowInput, err)
 	}
@@ -574,7 +580,7 @@ func (app *App) startStoredFlow(source context.Context, record flowrun.Run, reco
 	}
 
 	app.dynamicMu.Lock()
-	if app.mcpPolicyChanging || app.dynamicRuns[record.ConversationID] != nil {
+	if app.mcpPolicyChanging || app.dynamicRuns[record.ConversationID] != nil || !daemonmode.Process.Start() {
 		app.dynamicMu.Unlock()
 		cancel()
 		return flowrun.ErrBusy
@@ -600,6 +606,7 @@ func (app *App) startStoredFlow(source context.Context, record flowrun.Run, reco
 		cancel()
 		app.dynamicMu.Lock()
 		delete(app.dynamicRuns, record.ConversationID)
+		daemonmode.Process.Done()
 		app.dynamicMu.Unlock()
 		close(run.done)
 		return err
@@ -664,6 +671,7 @@ func (app *App) startStoredFlow(source context.Context, record flowrun.Run, reco
 			run.mu.Unlock()
 			app.dynamicMu.Lock()
 			delete(app.dynamicRuns, record.ConversationID)
+			daemonmode.Process.Done()
 			app.dynamicMu.Unlock()
 			_ = app.FlowRuns.Release(context.Background(), current, "")
 			close(run.done)

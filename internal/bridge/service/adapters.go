@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/bridge/store"
 	"github.com/opencode-ai/opencode/internal/logging"
@@ -167,6 +169,9 @@ func (s *Service) sendInboundWithBackpressure(ctx context.Context, key string, i
 		case s.inboundCh <- in:
 			return
 		case <-ctx.Done():
+			if in.DaemonAdmissionReserved {
+				daemonmode.Process.Done()
+			}
 			return
 		case <-timer.C:
 			logging.Warn("bridge: adapter pump stalled (dispatcher slow); back-pressuring adapter",

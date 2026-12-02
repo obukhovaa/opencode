@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/google/uuid"
 
 	"github.com/opencode-ai/opencode/internal/flow"
@@ -775,6 +777,10 @@ func (fr *flowRunner) StartWithOptions(parent context.Context, flowID string, ar
 			return StartResult{}, errFlowAlreadyRunning
 		}
 	}
+	if !daemonmode.Process.Start() {
+		fr.mu.Unlock()
+		return StartResult{}, errPodDraining
+	}
 	// A new run cancels any pending terminal→idle reset for the previous
 	// run — the new state replaces the snapshot immediately.
 	if fr.idleTimer != nil {
@@ -972,6 +978,7 @@ func (fr *flowRunner) clearRunScopedIdentity(state *flowRunState) {
 // run drives the flow.Service.Run lifecycle, fanning AgentEvent + FlowState
 // into the FlowEvent broker so /event subscribers see step transitions.
 func (fr *flowRunner) run(ctx context.Context, state *flowRunState, flowID string, args map[string]any, opts flow.RunOptions) {
+	defer daemonmode.Process.Done()
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Error("flow runner panic", "run", state.RunID, "panic", r)

@@ -672,10 +672,7 @@ func (a *Adapter) pushInbound(ctx context.Context, in bridge.Inbound) {
 	if ch == nil {
 		return
 	}
-	select {
-	case ch <- in:
-	case <-ctx.Done():
-	}
+	bridge.SendInbound(ctx, ch, in)
 }
 
 // dispatchUpdate is the library's default handler — invoked once per
@@ -796,10 +793,7 @@ func (a *Adapter) handleMessage(ctx context.Context, msg *models.Message) {
 	if ch == nil {
 		return
 	}
-	select {
-	case ch <- in:
-	case <-ctx.Done():
-	}
+	bridge.SendInbound(ctx, ch, in)
 }
 
 // inboundChan returns the orchestrator's inbound channel for this

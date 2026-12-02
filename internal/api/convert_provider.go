@@ -36,6 +36,9 @@ func ConvertProviders() []APIProvider {
 	// Group models by provider.
 	grouped := make(map[models.ModelProvider]map[string]APIModelInfo)
 	for _, m := range models.SupportedModels {
+		if !m.Provider.AllowedInRuntime() {
+			continue
+		}
 		providerModels, ok := grouped[m.Provider]
 		if !ok {
 			providerModels = make(map[string]APIModelInfo)

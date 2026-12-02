@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/opencode-ai/opencode/internal/db"
 )
 
@@ -204,6 +206,9 @@ func (t *Task) Done() <-chan struct{} { return t.done }
 // methods after the terminal state transition is recorded.
 func (t *Task) signalDone() {
 	t.doneOnce.Do(func() {
+		if t.Kind != KindCron {
+			daemonmode.Process.Done()
+		}
 		if t.done != nil {
 			close(t.done)
 		}

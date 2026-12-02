@@ -15,6 +15,7 @@ import (
 	agentregistry "github.com/opencode-ai/opencode/internal/agent"
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/cron"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/db"
 	"github.com/opencode-ai/opencode/internal/flow"
 	"github.com/opencode-ai/opencode/internal/flowrun"
@@ -509,7 +510,11 @@ func (d *taskDeps) ResumeSession(sessionID, requester string, jobArgs map[string
 	if ag == nil {
 		return
 	}
+	if !daemonmode.Process.Start() {
+		return
+	}
 	go func() {
+		defer daemonmode.Process.Done()
 		defer logging.RecoverPanic("task.ResumeSession", nil)
 		ctx := tools.WithRequester(context.Background(), requester)
 		ctx = tools.WithJobArgs(ctx, jobArgs)

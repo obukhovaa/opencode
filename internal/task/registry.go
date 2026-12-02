@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 )
 
 // ErrTaskExists is returned by Registry.Register when a Task with the same
@@ -156,6 +158,9 @@ func (r *registry) Register(t *Task) error {
 	defer r.mu.Unlock()
 	if _, dup := r.tasks[t.ID]; dup {
 		return fmt.Errorf("%w: %s", ErrTaskExists, t.ID)
+	}
+	if t.Kind != KindCron && !daemonmode.Process.Start() {
+		return errors.New("daemon is draining")
 	}
 	if t.StartedAt.IsZero() {
 		t.StartedAt = time.Now()

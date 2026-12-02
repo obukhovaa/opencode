@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/bridge/store"
 	"github.com/opencode-ai/opencode/internal/config"
@@ -197,6 +199,12 @@ func (s *Service) rescheduleHeartbeat(ctx context.Context, row store.Heartbeat, 
 // used reports whether the beat's slot was spent (queued or skipped);
 // note says what happened, for the /heartbeat reply.
 func (s *Service) fireHeartbeat(ctx context.Context, row store.Heartbeat, binding store.Binding, now time.Time, manual bool) (used bool, note string) {
+	// Claim the beat and advance its schedule only while it can be queued.
+	if !daemonmode.Process.Start() {
+		return false, "the daemon is restarting"
+	}
+	defer daemonmode.Process.Done()
+
 	disp := s.dispatcherFor(binding.SessionID)
 	// Claim the dispatcher's one beat before any check or write, so a
 	// tick and a /heartbeat now racing here cannot both queue a beat.

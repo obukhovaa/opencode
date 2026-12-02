@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/db"
 	"github.com/opencode-ai/opencode/internal/fileutil"
@@ -112,6 +114,10 @@ func (app *App) beginFlow(root, status string) (context.Context, *dynamicRun, fu
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("flow is owned by another process: %w", err)
 	}
+	if !daemonmode.Process.Start() {
+		_ = lock.Release()
+		return nil, nil, nil, fmt.Errorf("daemon is draining")
+	}
 	ctx, cancel := context.WithCancel(app.flowLifetime())
 	run := &dynamicRun{cancel: cancel, done: make(chan struct{}), status: status, steps: make(map[string]context.CancelFunc)}
 	app.dynamicRuns[root] = run
@@ -120,6 +126,7 @@ func (app *App) beginFlow(root, status string) (context.Context, *dynamicRun, fu
 		app.dynamicMu.Lock()
 		_ = lock.Release()
 		delete(app.dynamicRuns, root)
+		daemonmode.Process.Done()
 		app.dynamicMu.Unlock()
 		close(run.done)
 	}

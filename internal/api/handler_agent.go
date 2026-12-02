@@ -137,6 +137,10 @@ func (s *Server) handleAgentModelSelect(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "unknown model")
 		return
 	}
+	if !model.Provider.AllowedInRuntime() {
+		writeError(w, http.StatusBadRequest, "daemon inference requires a Bedrock model")
+		return
+	}
 	if string(model.Provider) != req.ProviderID {
 		writeError(w, http.StatusBadRequest, "providerID does not match model's provider")
 		return
