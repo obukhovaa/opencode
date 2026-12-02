@@ -70,6 +70,9 @@ with tempfile.TemporaryDirectory() as root:
             status, providers = call("GET", "/provider")
             assert status == 200 and providers["connected"] == ["bedrock"], providers
             assert [p["id"] for p in providers["all"]] == ["bedrock"]
+            assert call("POST", "/agent/model/select", {
+                "providerID": "vertexai", "modelID": "vertexai.claude-sonnet-4-6",
+            })[0] == 400
             assert call("GET", "/daemon/idle", authenticated=False)[0] == 401
             assert call("GET", "/daemon/idle") == (200, {"idle": True, "guard": "lease"})
             token = {"token": str(uuid.uuid4())}

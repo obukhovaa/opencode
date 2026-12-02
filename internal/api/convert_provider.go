@@ -4,8 +4,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/opencode-ai/opencode/internal/daemonmode"
-
 	"github.com/opencode-ai/opencode/internal/llm/models"
 )
 
@@ -38,7 +36,7 @@ func ConvertProviders() []APIProvider {
 	// Group models by provider.
 	grouped := make(map[models.ModelProvider]map[string]APIModelInfo)
 	for _, m := range models.SupportedModels {
-		if daemonmode.Enabled() && m.Provider != models.ProviderBedrock {
+		if !m.Provider.AllowedInRuntime() {
 			continue
 		}
 		providerModels, ok := grouped[m.Provider]

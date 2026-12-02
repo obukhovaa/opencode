@@ -59,3 +59,16 @@ func TestHeartbeatDeferredDuringDrainKeepsScheduleAndClaim(t *testing.T) {
 		t.Fatal("aborting deferred heartbeat retained a reservation")
 	}
 }
+
+func TestDaemonChatModelChooser(t *testing.T) {
+	t.Setenv("RUN_AS_DAEMON", "true")
+	s := &Service{}
+	list := s.cmdModel(t.Context(), bridge.Inbound{})
+	if !strings.Contains(list.Text, "bedrock.") || strings.Contains(list.Text, "vertexai.") {
+		t.Fatalf("unexpected model list: %s", list.Text)
+	}
+	choice := s.cmdModel(t.Context(), bridge.Inbound{CommandArgs: "vertexai.claude-sonnet-4-6"})
+	if !strings.Contains(choice.Text, "Bedrock") {
+		t.Fatalf("non-Bedrock selection: %q", choice.Text)
+	}
+}

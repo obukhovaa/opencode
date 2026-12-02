@@ -1418,7 +1418,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 	provider := model.Provider
 	providerCfg, providerExists := cfg.Providers[provider]
 
-	if daemonmode.Enabled() && provider != models.ProviderBedrock {
+	if !provider.AllowedInRuntime() {
 		return fmt.Errorf("daemon agent %s selects disabled provider %s; select a Bedrock model", name, provider)
 	}
 	if !providerExists {

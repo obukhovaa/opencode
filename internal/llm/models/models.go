@@ -1,5 +1,7 @@
 package models
 
+import "github.com/opencode-ai/opencode/internal/daemonmode"
+
 type (
 	ModelID       string
 	ModelProvider string
@@ -7,6 +9,10 @@ type (
 	// with. Only Bedrock serves two (see Model.BedrockOpenAIChat).
 	Wire string
 )
+
+// AllowedInRuntime applies the daemon's provider restriction before selecting
+// or advertising a model. Each provider still needs its enabled configuration.
+func (p ModelProvider) AllowedInRuntime() bool { return !daemonmode.Enabled() || p == ProviderBedrock }
 
 const (
 	// WireAnthropicMessages is Anthropic Messages bodies, the default for

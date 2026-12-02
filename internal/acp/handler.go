@@ -540,6 +540,9 @@ func (h *Handler) buildModelsInfo() *ModelsInfo {
 	available := make([]ModelOption, 0, len(models.SupportedModels))
 
 	for _, m := range models.SupportedModels {
+		if !m.Provider.AllowedInRuntime() {
+			continue
+		}
 		available = append(available, ModelOption{
 			ModelID: string(m.ID),
 			Name:    m.Name,

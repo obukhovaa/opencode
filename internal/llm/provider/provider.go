@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/opencode-ai/opencode/internal/daemonmode"
-
 	"github.com/google/uuid"
 
 	"github.com/opencode-ai/opencode/internal/config"
@@ -379,7 +377,7 @@ type baseProvider[C ProviderClient] struct {
 }
 
 func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption) (Provider, error) {
-	if daemonmode.Enabled() && providerName != models.ProviderBedrock {
+	if !providerName.AllowedInRuntime() {
 		return nil, fmt.Errorf("daemon inference requires bedrock, got %s", providerName)
 	}
 	clientOptions := providerClientOptions{}
