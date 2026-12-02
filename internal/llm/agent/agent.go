@@ -647,7 +647,7 @@ func (a *agent) TryLockSession(sessionID string) bool {
 func (a *agent) UnlockSession(sessionID string) {
 	if val, ok := globalSessionSlots.Load(sessionID); ok {
 		if _, isLock := val.(cronLock); isLock {
-			globalSessionSlots.Delete(sessionID)
+			releaseSessionSlot(sessionID)
 		}
 	}
 }

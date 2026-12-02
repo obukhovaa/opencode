@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -304,9 +305,10 @@ func (d *sessionDispatch) run(ctx context.Context) {
 				return
 			}
 			if d.stop.Load() {
+				daemonmode.Process.Done()
 				return
 			}
-			d.handleInbound(ctx, in)
+			func() { defer daemonmode.Process.Done(); d.handleInbound(ctx, in) }()
 			d.drainOverflowToInbound()
 		}
 	}
@@ -1570,6 +1572,7 @@ drainLoop:
 	d.mu.Unlock()
 
 	for _, item := range lost {
+		daemonmode.Process.Done()
 		logging.Warn("bridge: shutdown lost queued inbound",
 			"session", d.sessionID,
 			"peer", item.Peer.PeerID)
@@ -1601,6 +1604,9 @@ func (d *sessionDispatch) pushInbound(in bridge.Inbound) {
 		// audible rather than silent, and never a panic.
 		logging.Warn("bridge: dropped inbound for stopped dispatcher",
 			"session", d.sessionID, "peer", in.Peer.PeerID)
+		return
+	}
+	if !daemonmode.Process.Start() {
 		return
 	}
 	select {

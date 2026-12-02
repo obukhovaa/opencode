@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"strings"
 
 	"github.com/google/uuid"
@@ -86,6 +87,12 @@ func (s *Service) logInboundAudit(in bridge.Inbound) {
 // up-front, so the first inbound from that peer routes through the
 // existing dispatcher.
 func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
+	if !daemonmode.Process.Start() {
+		s.replyToPeerWithHint(ctx, in.Peer, &bridge.CommandReply{Text: "The daemon is restarting. Please retry in a moment."})
+		return
+	}
+	defer daemonmode.Process.Done()
+
 	// Audit log: single line per inbound at the orchestrator's funnel
 	// point. Mirrors the legacy openrouter "[INBOUND] …" trace so
 	// operators can grep server logs to reconstruct exactly what a

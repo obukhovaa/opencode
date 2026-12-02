@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"sort"
 	"sync"
 )
@@ -40,14 +41,22 @@ func SessionBusy(sessionID string) bool {
 func acquireSessionSlot(sessionID string, holder any) bool {
 	toolPolicyMu.Lock()
 	defer toolPolicyMu.Unlock()
+	if !daemonmode.Process.Start() {
+		return false
+	}
 	_, loaded := globalSessionSlots.LoadOrStore(sessionID, holder)
+	if loaded {
+		daemonmode.Process.Done()
+	}
 	return !loaded
 }
 
 // releaseSessionSlot frees the slot. Callers MUST hold it (a successful
 // acquireSessionSlot) — the delete is unconditional.
 func releaseSessionSlot(sessionID string) {
-	globalSessionSlots.Delete(sessionID)
+	if _, held := globalSessionSlots.LoadAndDelete(sessionID); held {
+		daemonmode.Process.Done()
+	}
 }
 
 // cronLockHeld reports whether the cron scheduler currently holds ANY
