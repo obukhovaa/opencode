@@ -865,10 +865,7 @@ func (a *Adapter) pushInbound(ctx context.Context, in bridge.Inbound) {
 	if ch == nil {
 		return
 	}
-	select {
-	case ch <- in:
-	case <-ctx.Done():
-	}
+	bridge.SendInbound(ctx, ch, in)
 }
 
 func (a *Adapter) inboundChan() chan<- bridge.Inbound {

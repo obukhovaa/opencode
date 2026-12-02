@@ -24,6 +24,7 @@ package bridge
 import (
 	"context"
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"strings"
 	"time"
 )
@@ -99,12 +100,26 @@ type BoundPeer struct {
 	UpdatedAt int64 `json:"updatedAt,omitempty"`
 }
 
+// SendInbound transfers the daemon admission reservation across both native
+// adapter queues. A message received while draining goes through dispatch as
+// an unreserved message so the peer gets the temporary-restart reply.
+func SendInbound(ctx context.Context, ch chan<- Inbound, in Inbound) {
+	in.DaemonAdmissionReserved = daemonmode.Enabled() && daemonmode.Process.Start()
+	select {
+	case ch <- in:
+	case <-ctx.Done():
+		if in.DaemonAdmissionReserved {
+			daemonmode.Process.Done()
+		}
+	}
+}
+
 // Inbound is the normalized representation of a chat-platform message
 // received from any adapter. Adapters do per-platform parsing (mention
 // extraction, file download, from_bot filtering) then push Inbound values
 // onto the orchestrator's inbound channel.
 type Inbound struct {
-	// DaemonAdmissionReserved transfers the HTTP handler's reservation to
+	// DaemonAdmissionReserved transfers the adapter or HTTP handler's reservation to
 	// the consumer before acknowledging an inbound with 202.
 	DaemonAdmissionReserved bool `json:"-"`
 
