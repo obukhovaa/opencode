@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Check the daemon's effective providers and admission lease with the built binary.
 set -euo pipefail
-binary="${1:?pass the opencode binary}"
+binary="${1:-}"
+if [ -z "$binary" ]; then
+    binary="$(mktemp)"
+    trap 'rm -f "$binary"' EXIT
+    (cd "$(dirname "$0")/../.." && go build -o "$binary" .)
+fi
 python3 - "$binary" <<'PY'
 import base64
 import json

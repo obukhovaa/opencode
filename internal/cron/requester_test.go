@@ -12,6 +12,7 @@ import (
 	_ "github.com/ncruces/go-sqlite3/embed"
 	"github.com/pressly/goose/v3"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/db"
 	"github.com/opencode-ai/opencode/internal/llm/tools"
 )
@@ -135,5 +136,36 @@ func TestFireJobReplaysRequester(t *testing.T) {
 		if runner.got[i] != want[i] {
 			t.Errorf("run %d requester = %q, want %q", i, runner.got[i], want[i])
 		}
+	}
+}
+
+func TestDaemonDrainDefersDueOneShot(t *testing.T) {
+	t.Setenv("RUN_AS_DAEMON", "true")
+	svc := newRequesterTestService(t)
+	runner := &captureRunner{}
+	sched := NewScheduler(svc, nil, nil, nil, nil, nil, runner)
+	job, err := svc.Create(t.Context(), CreateParams{SessionID: "S1", Schedule: "*/5 * * * *", Prompt: "one-shot reminder", SubagentType: "coder", TaskTitle: "remind", Source: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Now().Add(-time.Minute)
+	if err := svc.RescheduleAndClear(t.Context(), job.ID, due); err != nil {
+		t.Fatal(err)
+	}
+	if !daemonmode.Process.Reserve("roll") {
+		t.Fatal("not idle before due tick")
+	}
+	defer daemonmode.Process.Release("roll")
+	sched.tick(t.Context())
+	sched.wg.Wait()
+	jobs, err := svc.ListDue(t.Context(), time.Now())
+	if err != nil || len(jobs) != 1 || jobs[0].ID != job.ID || jobs[0].Firing || len(runner.got) != 0 {
+		t.Fatalf("drain consumed due one-shot: jobs=%+v runs=%d err=%v", jobs, len(runner.got), err)
+	}
+	daemonmode.Process.Release("roll")
+	sched.tick(t.Context())
+	sched.wg.Wait()
+	if len(runner.got) != 1 {
+		t.Fatalf("runs after releasing lease = %d, want 1", len(runner.got))
 	}
 }

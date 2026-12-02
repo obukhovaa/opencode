@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/logging"
 	"github.com/opencode-ai/opencode/internal/message"
@@ -416,9 +417,15 @@ func (s *Scheduler) tick(ctx context.Context) {
 			continue
 		}
 
+		// Claim a due batch only when its work and completion can both finish.
+		// In particular, a one-shot stays due during a restart lease.
+		if !daemonmode.Process.Start() {
+			continue
+		}
 		// Fire jobs for this session serially in a goroutine
 		s.wg.Add(1)
 		go func() {
+			defer daemonmode.Process.Done()
 			defer logging.RecoverPanic("cron-fire", nil)
 			defer s.wg.Done()
 
