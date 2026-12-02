@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"os"
 	"slices"
 	"sort"
@@ -946,13 +947,14 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	}
 	seenBackground := make(map[string]bool, len(msgs))
 	rememberMessages(seenBackground, msgs)
-	if len(msgs) == 0 && a.titleWanted(sessionID) {
+	if len(msgs) == 0 && a.titleWanted(sessionID) && daemonmode.Process.Start() {
 		titleContent := content
 		// Detached from the turn so it outlives it, but the title trace is
 		// still attributed to the turn's requester (a flow step's
 		// `requester` arg included, which the detached ctx would drop).
 		titleCtx := tools.WithRequester(context.Background(), tools.TurnRequester(ctx))
 		go func() {
+			defer daemonmode.Process.Done()
 			defer logging.RecoverPanic("agent.Run", func() {
 				logging.ErrorPersist("panic while generating title")
 			})
@@ -3241,7 +3243,7 @@ func (a *agent) Summarize(ctx context.Context, sessionID string) error {
 	}
 
 	// Check if session is busy
-	if a.IsSessionBusy(sessionID) {
+	if a.IsSessionBusy(sessionID) || !daemonmode.Process.Start() {
 		return ErrSessionBusy
 	}
 
@@ -3252,6 +3254,7 @@ func (a *agent) Summarize(ctx context.Context, sessionID string) error {
 	a.activeRequests.Store(sessionID+"-summarize", cancel)
 
 	go func() {
+		defer daemonmode.Process.Done()
 		defer a.activeRequests.Delete(sessionID + "-summarize")
 		defer cancel()
 		event := AgentEvent{
