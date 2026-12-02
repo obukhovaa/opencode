@@ -1,0 +1,36 @@
+package service
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+)
+
+func TestDaemonQueuedInboundHoldsLeaseUntilAborted(t *testing.T) {
+	t.Setenv("RUN_AS_DAEMON", "true")
+	d := &sessionDispatch{inbound: make(chan bridge.Inbound, 1)}
+	d.pushInbound(bridge.Inbound{})
+	d.pushInbound(bridge.Inbound{})
+	if daemonmode.Process.Reserve("roll") {
+		t.Fatal("reserved while queued or overflowing")
+	}
+	if got := d.abortQueued(); got != 2 {
+		t.Fatalf("dropped %d, want 2", got)
+	}
+	if !daemonmode.Process.Reserve("roll") {
+		t.Fatal("aborting queue did not release work")
+	}
+	defer daemonmode.Process.Release("roll")
+	s := &Service{inboundCh: make(chan bridge.Inbound, 1)}
+	q := httptest.NewRequest(http.MethodPost, "/router/inbound", strings.NewReader(`{"peer":{"channel":"external","identity":"c3","peerId":"app:run:id"},"text":"steer"}`))
+	w := httptest.NewRecorder()
+	s.handleInbound(w, q.WithContext(context.Background()))
+	if w.Code != http.StatusServiceUnavailable || len(s.inboundCh) != 0 {
+		t.Fatalf("post while draining = %d, queued %d", w.Code, len(s.inboundCh))
+	}
+}

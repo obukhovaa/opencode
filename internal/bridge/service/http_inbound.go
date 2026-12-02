@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"net/http"
 	"time"
 
@@ -67,14 +68,21 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !daemonmode.Process.Start() {
+		writeAPIError(w, http.StatusServiceUnavailable, "daemon is restarting")
+		return
+	}
+	in.DaemonAdmissionReserved = daemonmode.Enabled()
 	select {
 	case s.inboundCh <- in:
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 	case <-r.Context().Done():
+		daemonmode.Process.Done()
 		// Client cancelled mid-enqueue — don't write a body, the
 		// response is moot.
 		return
 	default:
+		daemonmode.Process.Done()
 		// Channel full. Return a machine-readable 429 with Retry-After
 		// so the orchestrator's retry policy is actionable.
 		w.Header().Set("Retry-After", "1")

@@ -104,6 +104,10 @@ type BoundPeer struct {
 // extraction, file download, from_bot filtering) then push Inbound values
 // onto the orchestrator's inbound channel.
 type Inbound struct {
+	// DaemonAdmissionReserved transfers the HTTP handler's reservation to
+	// the consumer before acknowledging an inbound with 202.
+	DaemonAdmissionReserved bool `json:"-"`
+
 	// QuestionRequestID identifies a native custom-modal reply; opaque buttons carry their identity in Text.
 	QuestionRequestID string       `json:"questionRequestId,omitempty"`
 	Peer              PeerRef      `json:"peer"`

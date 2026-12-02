@@ -87,7 +87,7 @@ func (s *Service) logInboundAudit(in bridge.Inbound) {
 // up-front, so the first inbound from that peer routes through the
 // existing dispatcher.
 func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
-	if !daemonmode.Process.Start() {
+	if !in.DaemonAdmissionReserved && !daemonmode.Process.Start() {
 		s.replyToPeerWithHint(ctx, in.Peer, &bridge.CommandReply{Text: "The daemon is restarting. Please retry in a moment."})
 		return
 	}
