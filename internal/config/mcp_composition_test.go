@@ -10,7 +10,7 @@ import (
 )
 
 func TestMCPCompositionViperRoundTrip(t *testing.T) {
-	for _, body := range []string{`{}`, `{"mcpComposition":{"readTools":[]}}`, `{"mcpComposition":{"readTools":["GitLab_GetMR","db.read-project"]}}`} {
+	for _, body := range []string{`{}`, `{"mcpComposition":{"mode":"auto"}}`, `{"mcpComposition":{"readTools":[]}}`, `{"mcpComposition":{"readTools":["GitLab_GetMR","db.read-project"]}}`} {
 		v := viper.New()
 		v.SetConfigType("json")
 		if err := v.ReadConfig(bytes.NewBufferString(body)); err != nil {
@@ -31,6 +31,9 @@ func TestMCPCompositionViperRoundTrip(t *testing.T) {
 		}
 		if strings.Contains(body, "GitLab_GetMR") && !reflect.DeepEqual(c.MCPComposition.ReadTools, []string{"GitLab_GetMR", "db.read-project"}) {
 			t.Fatalf("exact tool names changed: %v", c.MCPComposition.ReadTools)
+		}
+		if strings.Contains(body, `"mode":"auto"`) && (c.MCPComposition.Mode != MCPCompositionAuto || len(c.MCPComposition.ReadTools) != 0) {
+			t.Fatalf("auto mode lost in loader: %+v", c.MCPComposition)
 		}
 		if err := validateMCPComposition(c.MCPComposition); err != nil {
 			t.Fatal(err)

@@ -2229,6 +2229,8 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	}
 
 	ctx = tools.WithCompositionRuntime(ctx, tools.CompositionRuntime{
+		Catalog:         a.compositionCatalog,
+		DisableParallel: !a.allowParallelism,
 		Check: func(childCtx context.Context, name string) error {
 			_, err := a.compositionChildTool(childCtx, name)
 			return err

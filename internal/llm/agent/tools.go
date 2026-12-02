@@ -343,8 +343,12 @@ func NewToolSet(
 		// decide per request whether to serialize it.
 		result <- tools.NewToolSearchTool()
 	}
-	if mcpCompositionEnabled(*info, config.Get()) && reg.IsToolEnabled(agentID, tools.MCPComposeToolName) {
-		result <- tools.NewMCPComposeTool(config.Get().MCPComposition.ReadTools...)
+	if cfg := config.Get(); mcpCompositionEnabled(*info, cfg) && reg.IsToolEnabled(agentID, tools.MCPComposeToolName) {
+		var names []string
+		if cfg.MCPComposition.Mode != config.MCPCompositionAuto {
+			names = cfg.MCPComposition.ReadTools
+		}
+		result <- tools.NewMCPComposeTool(names...)
 	}
 
 	wg := sync.WaitGroup{}

@@ -22,9 +22,16 @@ var errComposeInput = errors.New("invalid composition plan")
 var composeID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 
 type composePlan struct {
-	Steps  []composeStep `json:"steps"`
-	Return []string      `json:"return"`
+	Steps    []composeStep    `json:"steps"`
+	Return   []string         `json:"return"`
+	Parallel bool             `json:"parallel,omitempty"`
+	Describe *composeDescribe `json:"describe,omitempty"`
 }
+type composeDescribe struct {
+	Tools []string `json:"tools,omitempty"`
+	Query string   `json:"query,omitempty"`
+}
+
 type composeStep struct {
 	ID        string           `json:"id"`
 	Tool      string           `json:"tool"`
@@ -41,6 +48,7 @@ type composeSelect struct {
 	Fields map[string]string `json:"fields"`
 	Rows   *string           `json:"rows,omitempty"`
 	Limit  *int              `json:"limit,omitempty"`
+	Shape  *string           `json:"shape,omitempty"`
 }
 
 // Token decoding detects duplicate keys before a map can overwrite them.
@@ -126,8 +134,44 @@ func parseComposePlan(input string) (composePlan, error) {
 		return plan, err
 	}
 	root, ok := value.(map[string]any)
-	if !ok || !composeKeys(root, "steps", "return") {
+	if !ok || !composeKeys(root, "steps", "return", "parallel", "describe") {
 		return plan, errComposeInput
+	}
+	if raw, exists := root["describe"]; exists {
+		desc, ok := raw.(map[string]any)
+		if len(root) != 1 || !ok || !composeKeys(desc, "tools", "query") || len(desc) > 1 {
+			return plan, errComposeInput
+		}
+		request := &composeDescribe{}
+		if raw, exists := desc["tools"]; exists {
+			names, ok := raw.([]any)
+			if !ok || len(names) < 1 || len(names) > 8 {
+				return plan, errComposeInput
+			}
+			seen := map[string]bool{}
+			for _, rawName := range names {
+				name, ok := rawName.(string)
+				if !ok || len(name) < 1 || len(name) > 256 || seen[name] {
+					return plan, errComposeInput
+				}
+				seen[name] = true
+				request.Tools = append(request.Tools, name)
+			}
+		}
+		if raw, exists := desc["query"]; exists {
+			query, ok := raw.(string)
+			if !ok || len(query) > 256 {
+				return plan, errComposeInput
+			}
+			request.Query = strings.TrimSpace(query)
+		}
+		plan.Describe = request
+		return plan, nil
+	}
+	if raw, exists := root["parallel"]; exists {
+		if _, ok := raw.(bool); !ok {
+			return plan, errComposeInput
+		}
 	}
 	steps, ok := root["steps"].([]any)
 	if !ok || len(steps) < 1 || len(steps) > 8 {
@@ -140,16 +184,26 @@ func parseComposePlan(input string) (composePlan, error) {
 			return plan, errComposeInput
 		}
 		sel, ok := step["select"].(map[string]any)
-		if !ok || !composeKeys(sel, "fields", "rows", "limit") {
+		if !ok || !composeKeys(sel, "fields", "rows", "limit", "shape") {
 			return plan, errComposeInput
 		}
-		fieldValues, ok := sel["fields"].(map[string]any)
-		if !ok {
-			return plan, errComposeInput
-		}
-		for _, value := range fieldValues {
-			if _, ok := value.(string); !ok {
+		if raw, exists := sel["shape"]; exists {
+			pointer, ok := raw.(string)
+			if !ok || len(sel) != 1 {
 				return plan, errComposeInput
+			}
+			if _, err := composePointer(pointer); err != nil {
+				return plan, err
+			}
+		} else {
+			fieldValues, ok := sel["fields"].(map[string]any)
+			if !ok {
+				return plan, errComposeInput
+			}
+			for _, value := range fieldValues {
+				if _, ok := value.(string); !ok {
+					return plan, errComposeInput
+				}
 			}
 		}
 		if rows, exists := sel["rows"]; exists {
@@ -185,11 +239,12 @@ func parseComposePlan(input string) (composePlan, error) {
 		return plan, errComposeInput
 	}
 	seen := map[string]bool{}
+	shapeSteps := map[string]bool{}
 	for _, step := range plan.Steps {
 		if !composeID.MatchString(step.ID) || seen[step.ID] || len(step.Tool) < 1 || len(step.Tool) > 256 || step.Arguments == nil {
 			return plan, errComposeInput
 		}
-		if len(step.Select.Fields) < 1 || len(step.Select.Fields) > 32 {
+		if step.Select.Shape == nil && (len(step.Select.Fields) < 1 || len(step.Select.Fields) > 32) {
 			return plan, errComposeInput
 		}
 		for name, pointer := range step.Select.Fields {
@@ -210,7 +265,7 @@ func parseComposePlan(input string) (composePlan, error) {
 		}
 		targets := [][]string{}
 		for _, binding := range step.Bindings {
-			if !seen[binding.Step] {
+			if !seen[binding.Step] || shapeSteps[binding.Step] {
 				return plan, errComposeInput
 			}
 			target, err := composePointer(binding.Target)
@@ -231,6 +286,7 @@ func parseComposePlan(input string) (composePlan, error) {
 			targets = append(targets, target)
 		}
 		seen[step.ID] = true
+		shapeSteps[step.ID] = step.Select.Shape != nil
 	}
 	if len(plan.Return) < 1 || len(plan.Return) > 8 {
 		return plan, errComposeInput
