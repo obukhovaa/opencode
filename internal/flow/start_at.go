@@ -263,7 +263,9 @@ func planStart(f *Flow, args map[string]any, opts RunOptions) (*startPlan, error
 	// A done step on a parallel branch that the start step can also route to
 	// (a join) would be recorded as completed, and the start step's route to it
 	// dropped as a diamond convergence: it would never run after the start.
-	afterStart := routeTargets(f.Spec.Steps, opts.StartAt)
+	// Only an arrival the guard checks is dropped. A rewind (`cycle: true`), a
+	// postpone, a self-loop or a fallback into the step runs it again (CD-5839).
+	afterStart := guardedRouteTargets(f.Spec.Steps, opts.StartAt)
 	for _, c := range plan.carried {
 		if !leads[c.step.ID] && afterStart[c.step.ID] {
 			return nil, refuse("doneSteps entry %q is on a branch parallel to %q, which can route to it: recorded as done, it would never run after %q", c.step.ID, opts.StartAt, opts.StartAt)
@@ -272,32 +274,43 @@ func planStart(f *Flow, args map[string]any, opts RunOptions) (*startPlan, error
 	return plan, nil
 }
 
-// routeTargets returns every step the step stepID can route to through any
-// chain of rules or fallbacks, whatever their conditions.
-func routeTargets(steps []Step, stepID string) map[string]bool {
-	seen := map[string]bool{}
+// guardedRouteTargets returns every step the step stepID can route to through
+// any chain of rules or fallbacks, whatever their conditions, and enter through
+// an edge the diamond-convergence guard in Run checks: a rule from another
+// step without `cycle: true` or `postpone: true`. The guard lets every other
+// arrival through (a rewind, a postpone, a self-loop, a fallback), so a done
+// step that only such arrivals enter runs again and is left out. The chain
+// before the last edge may pass through any edge.
+func guardedRouteTargets(steps []Step, stepID string) map[string]bool {
+	targets := map[string]bool{}
+	expanded := map[string]bool{stepID: true}
 	queue := []string{stepID}
+	follow := func(to string, guarded bool) {
+		if to == "" {
+			return
+		}
+		if guarded {
+			targets[to] = true
+		}
+		if !expanded[to] {
+			expanded[to] = true
+			queue = append(queue, to)
+		}
+	}
 	for len(queue) > 0 {
 		step := findStep(steps, queue[0])
 		queue = queue[1:]
 		if step == nil {
 			continue
 		}
-		targets := make([]string, 0, len(step.Rules)+1)
 		for _, r := range step.Rules {
-			targets = append(targets, r.Then)
+			follow(r.Then, !r.Cycle && !r.Postpone && r.Then != step.ID)
 		}
-		if step.Fallback != nil && step.Fallback.To != "" {
-			targets = append(targets, step.Fallback.To)
-		}
-		for _, id := range targets {
-			if id != "" && !seen[id] {
-				seen[id] = true
-				queue = append(queue, id)
-			}
+		if step.Fallback != nil {
+			follow(step.Fallback.To, false)
 		}
 	}
-	return seen
+	return targets
 }
 
 // recordCarriedSteps persists each carried step as a completed flow_states row

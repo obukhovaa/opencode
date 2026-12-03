@@ -305,6 +305,100 @@ func TestPlanStart_ParallelBranches(t *testing.T) {
 	}
 }
 
+// A rewind (a `cycle: true` rule) from the start step back into a parallel
+// branch is not a join: the convergence guard lets a cycle arrival through, so
+// the done step runs again, as it does a postpone, a self-loop or a fallback.
+// Only a chain that enters the done step through a rule the guard checks still
+// refuses the start (CD-5839).
+func TestPlanStart_RewindIntoParallelBranch(t *testing.T) {
+	// The acp-onboarding shape: hold forks into ask, s and theme; s routes on
+	// to preview, which can rewind to hold (and so re-fork) or to ask. ask
+	// parks itself with a postpone, and every step falls back to failed.
+	rewindFlow := func() *Flow {
+		return &Flow{ID: "rewind", Spec: FlowSpec{Steps: []Step{
+			{ID: "rail", Prompt: "rail", Rules: []Rule{{Then: "hold"}}},
+			{ID: "hold", Prompt: "hold", Rules: []Rule{
+				{Then: "ask", Cycle: true}, {Then: "s", Cycle: true}, {Then: "theme", Cycle: true},
+			}},
+			{ID: "ask", Prompt: "ask", Rules: []Rule{
+				{If: "${args.waiting} == true", Then: "ask", Postpone: true},
+				{If: "${args.start} != s", Then: "preview", Cycle: true},
+			}},
+			{ID: "s", Prompt: "s", Rules: []Rule{{If: "${args.start} == s", Then: "preview"}}},
+			{ID: "theme", Prompt: "theme", Fallback: &Fallback{To: "failed"}},
+			{ID: "preview", Prompt: "preview", Fallback: &Fallback{To: "theme"}, Rules: []Rule{
+				{If: "${args.rewind_to} == none", Then: "publish"},
+				{If: "${args.rewind_to} == hold", Then: "hold", Cycle: true},
+				{If: "${args.rewind_to} == ask", Then: "ask", Cycle: true},
+			}},
+			{ID: "publish", Prompt: "publish"},
+			{ID: "failed", Prompt: "failed"},
+		}}}
+	}
+	for name, tt := range map[string]struct {
+		start string
+		done  map[string]any
+	}{
+		"start at the forked step": {"s", map[string]any{"rail": "r", "hold": "h", "ask": "a", "theme": "t"}},
+		"start after the fork":     {"preview", map[string]any{"rail": "r", "hold": "h", "ask": "a", "s": "s", "theme": "t"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan, err := planStart(rewindFlow(), map[string]any{"start": tt.start, "rewind_to": "none", "waiting": false},
+				RunOptions{StartAt: tt.start, DoneSteps: tt.done})
+			if err != nil {
+				t.Fatalf("planStart() error: %v", err)
+			}
+			if len(plan.carried) != len(tt.done) {
+				t.Errorf("carried = %+v, want every done step", plan.carried)
+			}
+		})
+	}
+
+	// A chain that passes through a cycle rule but enters the done step
+	// through a plain rule is still a join: that arrival is dropped.
+	viaCycle := &Flow{ID: "via-cycle", Spec: FlowSpec{Steps: []Step{
+		{ID: "a", Prompt: "a", Rules: []Rule{{Then: "s"}, {Then: "c"}}},
+		{ID: "s", Prompt: "s", Rules: []Rule{{Then: "x", Cycle: true}}},
+		{ID: "c", Prompt: "c"},
+		{ID: "x", Prompt: "x", Rules: []Rule{{Then: "c"}}},
+	}}}
+	_, err := planStart(viaCycle, map[string]any{}, RunOptions{StartAt: "s", DoneSteps: map[string]any{"a": "x", "c": "y"}})
+	if want := `"c" is on a branch parallel to "s"`; !errors.Is(err, ErrInvalidStartOptions) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("planStart() error = %v, want %q", err, want)
+	}
+}
+
+// TestStartAt_RewindReRunsADoneParallelStep is the run behind the plan check
+// above: a done step on a parallel branch that the start step rewinds into runs
+// its agent again.
+func TestStartAt_RewindReRunsADoneParallelStep(t *testing.T) {
+	steps := []Step{
+		{ID: "a", Prompt: "do a", Rules: []Rule{{Then: "s"}, {Then: "c"}}},
+		{ID: "s", Prompt: "do s", Rules: []Rule{{Then: "c", Cycle: true}}},
+		{ID: "c", Prompt: "do c"},
+	}
+	run := runStartAt(t, "rewind-rerun", steps, &stubQuerier{}, RunOptions{
+		StartAt:   "s",
+		DoneSteps: map[string]any{"a": "x", "c": "y"},
+	}, nil, nil)
+	if run.err != nil {
+		t.Fatalf("RunWithOptions() error: %v", run.err)
+	}
+	prompts := run.agent.snapshotPrompts()
+	if len(prompts) != 2 || !strings.HasSuffix(prompts[0], "do s") || !strings.HasSuffix(prompts[1], "do c") {
+		t.Fatalf("agent prompts = %q, want s, then c", prompts)
+	}
+	var outputs []string
+	for _, st := range run.states {
+		if st.StepID == "c" && st.Status == FlowStatusCompleted {
+			outputs = append(outputs, st.Output)
+		}
+	}
+	if len(outputs) != 2 || outputs[0] != "y" || outputs[1] != "done" {
+		t.Errorf("c completed with %q, want the done output, then the agent's", outputs)
+	}
+}
+
 // A run with no args (POST /flow without "args") plans like one with empty
 // args instead of panicking on the merge.
 func TestPlanStart_NilArgs(t *testing.T) {
