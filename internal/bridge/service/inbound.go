@@ -353,6 +353,15 @@ func (s *Service) handleChatCommand(ctx context.Context, in bridge.Inbound) *bri
 	if !ok {
 		return nil
 	}
+	if in.Peer.Channel == "slack" {
+		s.cfgMu.RLock()
+		app := findSlack(s.cfg, in.Peer.Identity)
+		disabled := app != nil && app.DisableCommands
+		s.cfgMu.RUnlock()
+		if disabled {
+			return replyText("Chat commands are disabled for this Slack app.")
+		}
+	}
 	if in.Peer.Channel == externalChannel && !s.externalCommandAllowed(in.Command) {
 		logging.Info("bridge: refused a chat command on the external channel",
 			"command", in.Command, "identity", in.Peer.Identity)

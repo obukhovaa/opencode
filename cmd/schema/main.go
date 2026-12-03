@@ -1353,8 +1353,24 @@ func generateSchema() map[string]any {
 				"type":        "object",
 				"description": "Per-platform channel configuration. See docs/bridge.md for field details.",
 				"properties": map[string]any{
-					"telegram":   map[string]any{"type": "object", "description": "Telegram channel configuration."},
-					"slack":      map[string]any{"type": "object", "description": "Slack channel configuration."},
+					"telegram": map[string]any{"type": "object", "description": "Telegram channel configuration."},
+					"slack": map[string]any{
+						"type": "object", "description": "Slack channel configuration.",
+						"properties": map[string]any{
+							"apps": map[string]any{
+								"type": "array",
+								"items": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"disableCommands": map[string]any{
+											"type": "boolean", "default": false,
+											"description": "Refuse built-in chat commands for this Slack identity.",
+										},
+									},
+								},
+							},
+						},
+					},
 					"mattermost": map[string]any{"type": "object", "description": "Mattermost channel configuration."},
 					"external": map[string]any{
 						"type":        "object",
