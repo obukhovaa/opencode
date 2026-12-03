@@ -33,8 +33,9 @@ type GenerationParams struct {
 
 // ToolParams holds parameters for starting a tool call span.
 type ToolParams struct {
-	Name  string
-	Input any
+	Name   string
+	Input  any
+	Parent *Span
 }
 
 // BackgroundWaitParams identifies a runtime wait independently of tool execution.

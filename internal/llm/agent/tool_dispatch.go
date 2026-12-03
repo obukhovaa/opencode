@@ -18,6 +18,7 @@ import (
 )
 
 type compositionChildKey struct{}
+type compositionSpanKey struct{}
 
 // dispatchTool owns the single-call hook, permission and watchdog boundary.
 // Publication and run-wide accounting remain with the caller.
@@ -35,14 +36,25 @@ func (a *agent) dispatchTool(ctx, hookCtx context.Context, sessionID string, too
 		if !hidden && shouldLogToolInput(call.Name) {
 			input = call.Input
 		}
-		span = client.ToolStart(ctx, langfuse.ToolParams{Name: call.Name, Input: input})
+		parent, _ := ctx.Value(compositionSpanKey{}).(*langfuse.Span)
+		span = client.ToolStart(ctx, langfuse.ToolParams{Name: call.Name, Input: input, Parent: parent})
+		if tools.IsMCPCompositionTool(tool) {
+			ctx = context.WithValue(ctx, compositionSpanKey{}, span)
+		}
 		defer func() {
 			if hidden {
 				status := out.FailureCode
+				outputBytes := len(out.Response.Content)
+				if metadata := out.Response.MCPOutput; metadata != nil && metadata.Limit != nil {
+					outputBytes = metadata.Limit.ActualBytes
+					if status == "" {
+						status = "output_limit"
+					}
+				}
 				if status == "" {
 					status = "ok"
 				}
-				span.SetOutput(map[string]any{"status": status, "inputBytes": len(call.Input), "outputBytes": len(out.Response.Content), "durationMs": time.Since(start).Milliseconds()})
+				span.SetOutput(map[string]any{"status": status, "inputBytes": len(call.Input), "outputBytes": outputBytes, "durationMs": time.Since(start).Milliseconds()})
 			}
 			if out.Response.IsError || out.ControlErr != nil || (hidden && out.FailureCode != "") {
 				if hidden {

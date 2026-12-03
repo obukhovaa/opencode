@@ -181,3 +181,55 @@ func TestMCPCompositionEligibilityRefreshAndScope(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPCompositionAutomaticCatalog(t *testing.T) {
+	cfg := compositionTestConfig(t)
+	cfg.MCPComposition = &config.MCPCompositionConfig{Mode: config.MCPCompositionAuto, ReadTools: []string{"srv_reviewed", "srv_write"}}
+	info := agentregistry.AgentInfo{ID: "test", AllowTools: []string{tools.MCPComposeToolName, "srv_read", "srv_reviewed", "srv_unknown", "srv_write"}}
+	reg := &compositionTestRegistry{info: info}
+	read := tools.WrapDeferred(&mcpTool{mcpName: "srv", tool: mcp.NewTool("read", mcp.WithReadOnlyHintAnnotation(true), mcp.WithString("id", mcp.Required()))}, &atomic.Int64{})
+	reviewed := mcp.NewTool("reviewed")
+	reviewed.Annotations.ReadOnlyHint = nil
+	unknown := mcp.NewTool("unknown")
+	unknown.Annotations.ReadOnlyHint = nil
+	a := &agent{agentID: "test", reg: reg, tools: []tools.BaseTool{
+		read,
+		&mcpTool{mcpName: "srv", tool: reviewed},
+		&mcpTool{mcpName: "srv", tool: unknown},
+		&mcpTool{mcpName: "srv", tool: mcp.NewTool("write", mcp.WithReadOnlyHintAnnotation(false))},
+		&mcpTool{mcpName: "srv", tool: mcp.NewTool("ungranted", mcp.WithReadOnlyHintAnnotation(true))},
+	}}
+	a.toolsOnce.Do(func() {})
+	ctx := context.WithValue(context.Background(), tools.AgentIDContextKey, config.AgentName("test"))
+	ctx = context.WithValue(ctx, tools.SessionIDContextKey, "session")
+	ctx = context.WithValue(ctx, tools.MessageIDContextKey, "message")
+
+	for _, tc := range []struct {
+		mode         string
+		includesRead bool
+	}{
+		{config.MCPCompositionAuto, true},
+		{config.MCPCompositionAllowlist, false},
+	} {
+		cfg.MCPComposition.Mode = tc.mode
+		catalog := a.compositionCatalog(ctx)
+		names := make(map[string]bool)
+		for _, item := range catalog {
+			names[item.Name] = true
+		}
+		if !names["srv_reviewed"] || names["srv_unknown"] || names["srv_write"] || names["srv_ungranted"] || names["srv_read"] != tc.includesRead {
+			t.Fatalf("%s catalog has wrong eligibility: %v", tc.mode, names)
+		}
+	}
+	cfg.MCPComposition.Mode = config.MCPCompositionAuto
+	cfg.MCPComposition.ReadTools = nil
+	if _, err := a.compositionChildTool(ctx, "srv_read"); err != nil {
+		t.Fatal(err)
+	}
+	if catalog := a.compositionCatalog(tools.WithDeniedTools(ctx, []string{"srv_read"})); len(catalog) != 0 {
+		t.Fatalf("flow deny did not filter catalog: %v", catalog)
+	}
+	if _, active := read.ActivatedAt("session"); active {
+		t.Fatal("automatic discovery activated a deferred tool")
+	}
+}

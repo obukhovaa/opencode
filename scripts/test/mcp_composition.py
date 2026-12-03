@@ -222,9 +222,11 @@ def run(binary, work, provider, fixture, mode, label):
     scenario["callLog"] = str(artifacts / "calls.jsonl")
     scenario_path = artifacts / "scenario.json"
     scenario_path.write_text(dump(scenario))
-    composed = mode in ("composed", "deferred-composed")
-    provider.state = {"requests": [], "batches": ([ [{"name": "mcp_compose", "input": fixture["plan"]}] ]
-                                                    if composed else batches(fixture))}
+    composed = mode in ("composed", "deferred-composed", "auto")
+    provider.state = {"requests": [], "batches": (
+        [[{"name": "mcp_compose", "input": value}] for value in fixture.get("composeInputs", [fixture["plan"]])]
+        if composed else batches(fixture)
+    )}
     allow = TOOLS + (["mcp_compose"] if composed else [])
     if fixture.get("unauthorized"):
         allow.remove(fixture["unauthorized"])
@@ -250,11 +252,15 @@ def run(binary, work, provider, fixture, mode, label):
     }
     if fixture.get("outerDeny"):
         config["agents"]["coder"]["permission"] = {"mcp_compose": "deny"}
-    if mode == "deferred-composed":
+    if mode in ("deferred-composed", "auto"):
         config["agents"]["coder"]["allowTools"].append("toolsearch")
         config["agents"]["coder"]["deferredTools"] = {"fixture_*": True}
-    if mode != "absent":
+    if mode == "auto":
+        config["mcpComposition"] = {"mode": "auto"}
+    elif mode != "absent":
         config["mcpComposition"] = {"readTools": TOOLS}
+    if "serverLimit" in fixture:
+        config["mcpServers"]["fixture"]["callToolMaxOutputBytes"] = fixture["serverLimit"]
     (work / ".opencode.json").write_text(dump(config))
     env = {"PATH": os.environ["PATH"], "HOME": str(work / "home"), "XDG_CONFIG_HOME": str(work / "home/.config"),
            "TMPDIR": str(work / "tmp"), "LANG": "C.UTF-8", "ANTHROPIC_API_KEY": "fixture-not-a-real-key"}
@@ -280,6 +286,7 @@ def run(binary, work, provider, fixture, mode, label):
             api(base, f"/session/{session['id']}/message", {"parts": [{"type": "text", "text": PROMPT}]})
             history = api(base, f"/session/{session['id']}/message")
             (artifacts / "history.json").write_text(dump(history))
+            spills = list((work / "tmp").rglob("mcp-fixture_*.txt"))
         finally:
             if event_process:
                 event_process.terminate()
@@ -301,7 +308,7 @@ def run(binary, work, provider, fixture, mode, label):
         (artifacts / f"request-{i}.json").write_bytes(request)
     actual_calls = [json.loads(line) for line in Path(scenario["callLog"]).read_text().splitlines()] if Path(scenario["callLog"]).exists() else []
     return {"calls": actual_calls, "requests": state["requests"], "results": contents(state["requests"][-1]),
-            "artifacts": artifacts}
+            "artifacts": artifacts, "spills": spills}
 
 
 def check_positive(fixture, ordinary, composed):
@@ -309,7 +316,10 @@ def check_positive(fixture, ordinary, composed):
     # Independent calls may reach the server in either order.
     canonical = lambda calls: sorted(dump(c) for c in calls)
     assert canonical(ordinary["calls"]) == canonical(expected_calls), "ordinary call parity"
-    assert composed["calls"] == expected_calls, "composed call/large-integer parity"
+    if fixture["plan"].get("parallel"):
+        assert canonical(composed["calls"]) == canonical(expected_calls), "parallel composed call parity"
+    else:
+        assert composed["calls"] == expected_calls, "composed call/large-integer parity"
     assert len(composed["results"]) == 1, "child results leaked into provider history"
     assert not any(r.get("is_error") for r in ordinary["results"] + composed["results"])
     envelope = json.loads(result_text(composed["results"][0]).split("\n\n[hook context:")[0])
@@ -443,6 +453,40 @@ def negative_cases(binary, work, provider, fixtures):
     print("PASS incomplete rows preserve provenance and large hook context", flush=True)
 
 
+
+def improved_composition_cases(binary, work, provider, fixtures):
+    shape = {"steps": [{
+        "id": "shape", "tool": fixtures[0]["calls"][0]["tool"],
+        "arguments": fixtures[0]["calls"][0]["arguments"], "select": {"shape": "/items"},
+    }], "return": ["shape"]}
+    fixture = copy.deepcopy(fixtures[0])
+    fixture["composeInputs"] = [{"describe": {"tools": [shape["steps"][0]["tool"]]}}, shape]
+    result = run(binary, work, provider, fixture, "auto", "auto-discovery-and-shape")
+    assert result["calls"] == [{"tool": shape["steps"][0]["tool"], "arguments": shape["steps"][0]["arguments"]}]
+    describe, shape_result = [json.loads(result_text(block)) for block in result["results"]]
+    assert describe["matches"] == 1 and describe["tools"][0]["declaredOutput"] is None
+    observed = shape_result["results"]["shape"]
+    assert observed["type"] == "array" and observed["items"]["properties"]["id"]["type"] == "number"
+    assert "9007199254740993" not in dump(observed)
+    print("PASS automatic deferred MCP read without configured names, catalog discovery and observed shape", flush=True)
+
+    fixture = copy.deepcopy(fixtures[1])
+    fixture["plan"]["parallel"] = True
+    ordinary = run(binary, work, provider, fixture, "ordinary", "parallel-baseline")
+    composed = run(binary, work, provider, fixture, "composed", "parallel-compose")
+    check_positive(fixture, ordinary, composed)
+    print("PASS parallel composition preserves facts and exact requests", flush=True)
+
+    fixture = copy.deepcopy(fixtures[0])
+    fixture["serverLimit"] = 1024
+    result = run(binary, work, provider, fixture, "composed", "oversized-hidden-child")
+    envelope = check_negative(fixture, result, "output_limit", 1)
+    assert envelope["error"]["limit"] == {"scope": "child_response", "maxBytes": 1024,
+                                           "actualBytes": len(fixture["calls"][0]["response"].encode())}
+    assert not result["spills"], result["spills"]
+    assert b"MCP tool output capped" not in (result["artifacts"] / "server.log").read_bytes()
+    print("PASS oversized child emits byte-only error without a spill", flush=True)
+
 def main(binary, sandbox):
     work = Path(sandbox) / "work"
     for path in (work / "home/.config", work / "tmp"):
@@ -470,6 +514,7 @@ def main(binary, sandbox):
         assert absent["requests"] == configured["requests"], "default-off Claude request bytes changed"
         print("PASS default-off actual Claude requests: byte-identical (no normalization)", flush=True)
         negative_cases(binary, work, provider, fixtures)
+        improved_composition_cases(binary, work, provider, fixtures)
         (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         print("PASS aggregate full-request bytes decreased; scripted fixtures only, no live cost or latency claim")
     finally:

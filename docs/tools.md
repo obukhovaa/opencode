@@ -182,4 +182,4 @@ subagents cannot start another flow. See [flows](flows.md#flows-from-ordinary-br
 
 ## MCP read composition
 
-The opt-in `mcp_compose` builtin combines up to eight pre-authorized MCP reads into a fixed plan, binding earlier projected facts into later arguments. It returns selected facts and explicit source/status information instead of every intermediate response. It is not a scripting runtime and does not change existing tools by default. See [configuration and plan examples](mcp.md#bounded-read-composition-opt-in) and [permission semantics](tool-permissions.md#mcp-composition-grants).
+The opt-in `mcp_compose` builtin combines up to eight authorized MCP reads into a declarative plan and returns selected facts with per-step provenance. It can describe eligible tools, inspect the shape of an authorized response, and run independent reads concurrently when requested. See [configuration and plan examples](mcp.md#bounded-read-composition-opt-in) and [permission semantics](tool-permissions.md#mcp-composition-grants).

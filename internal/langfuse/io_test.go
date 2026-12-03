@@ -296,3 +296,19 @@ func TestSetOutputCaps(t *testing.T) {
 		t.Errorf("generation output len = %d exceeds cap %d", len(genOut), maxGenIOSize)
 	}
 }
+
+func TestToolStartUsesExplicitToolParent(t *testing.T) {
+	client, recorder := newTestClient()
+	ctx := client.TraceStart(context.Background(), TraceParams{Name: "turn"})
+	wrapper := client.ToolStart(ctx, ToolParams{Name: "mcp_compose"})
+	child := client.ToolStart(ctx, ToolParams{Name: "catalog_get", Parent: wrapper})
+	child.End()
+	wrapper.End()
+	client.TraceEnd(ctx)
+
+	spans := recorder.Ended()
+	if len(spans) != 3 || spans[0].Parent().SpanID() != spans[1].SpanContext().SpanID() ||
+		spans[1].Parent().SpanID() != spans[2].SpanContext().SpanID() {
+		t.Fatalf("unexpected tool span hierarchy: %v", spans)
+	}
+}

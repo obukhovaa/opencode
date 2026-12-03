@@ -280,7 +280,7 @@ func (c *Client) GenerationStart(ctx context.Context, params GenerationParams) *
 	return &Span{span: span}
 }
 
-// ToolStart begins a tool call observation as a child of the root trace span.
+// ToolStart begins a tool call observation under an explicit parent or the root trace span.
 // Returns a Span handle; call Span.End() when the tool execution completes.
 func (c *Client) ToolStart(ctx context.Context, params ToolParams) *Span {
 	if !c.Enabled() {
@@ -288,7 +288,9 @@ func (c *Client) ToolStart(ctx context.Context, params ToolParams) *Span {
 	}
 
 	parentCtx := ctx
-	if root := getRootSpan(ctx); root != nil {
+	if params.Parent != nil {
+		parentCtx = trace.ContextWithSpan(ctx, params.Parent.span)
+	} else if root := getRootSpan(ctx); root != nil {
 		parentCtx = trace.ContextWithSpan(ctx, root)
 	}
 
