@@ -364,3 +364,43 @@ func TestQuestionToolRun_Unanswered(t *testing.T) {
 		t.Fatalf("content = %q, want the note", resp.Content)
 	}
 }
+
+func TestQuestionToolDescriptionSaysThinkingIsHidden(t *testing.T) {
+	desc := NewQuestionTool(nil, nil).Info().Description
+	if !strings.Contains(desc, "The user sees only your reply text and this question, never your thinking.") {
+		t.Errorf("description lacks the hidden-thinking note:\n%s", desc)
+	}
+}
+
+func TestQuestionsAutoAnswered(t *testing.T) {
+	tests := []struct {
+		name                          string
+		autoApprove, unattended, intr bool
+		want                          bool
+	}{
+		{"unattended auto-approve", true, true, false, true},
+		{"attended auto-approve", true, false, false, false},
+		{"unattended without auto-approve", false, true, false, false},
+		{"interactive flow step", true, true, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			perms := permission.NewPermissionService()
+			if tt.autoApprove {
+				perms.AutoApproveSession("s")
+			}
+			if tt.unattended {
+				perms.MarkUnattendedSession("s")
+			}
+			if tt.intr {
+				perms.MarkInteractiveSession("s")
+			}
+			if got := QuestionsAutoAnswered(perms, "s"); got != tt.want {
+				t.Errorf("QuestionsAutoAnswered = %v; want %v", got, tt.want)
+			}
+		})
+	}
+	if QuestionsAutoAnswered(nil, "s") {
+		t.Error("no permission service must mean a person answers")
+	}
+}

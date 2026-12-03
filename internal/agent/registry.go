@@ -53,7 +53,11 @@ type AgentInfo struct {
 	// SelfCompact mirrors config.Agent.SelfCompact: whether the agent gets
 	// the compact_session tool, and its token floor. Nil when unset.
 	SelfCompact *config.SelfCompact `yaml:"selfCompact,omitempty"`
-	DynamicFlow *config.DynamicFlow `yaml:"dynamicFlow,omitempty"`
+	// AnswerBeforeQuestion mirrors config.Agent.AnswerBeforeQuestion: the
+	// opt-in guard that holds back a question the user would see without
+	// any reply text since their message.
+	AnswerBeforeQuestion bool                `yaml:"answerBeforeQuestion,omitempty"`
+	DynamicFlow          *config.DynamicFlow `yaml:"dynamicFlow,omitempty"`
 	// LangfusePromptPath references this agent's system prompt in Langfuse
 	// Prompt Management instead of carrying its text. For a markdown agent
 	// it is a frontmatter key and the body must be empty — the body IS the
@@ -234,6 +238,9 @@ func newRegistry() Registry {
 		}
 		if a.SelfCompact != nil && a.SelfCompact.Enabled {
 			args = append(args, "selfCompactMinTokens", a.SelfCompact.MinTokens)
+		}
+		if a.AnswerBeforeQuestion {
+			args = append(args, "answerBeforeQuestion", true)
 		}
 		logging.Info("Agent discovered", args...)
 	}
@@ -623,6 +630,9 @@ func applyConfigOverrides(agents map[string]AgentInfo, cfg *config.Config) {
 		if agentCfg.SelfCompact != nil {
 			existing.SelfCompact = agentCfg.SelfCompact
 		}
+		if agentCfg.AnswerBeforeQuestion {
+			existing.AnswerBeforeQuestion = true
+		}
 		if agentCfg.Name != "" {
 			existing.Name = agentCfg.Name
 		}
@@ -761,6 +771,9 @@ func mergeMarkdownIntoExisting(existing, md *AgentInfo) {
 	}
 	if md.SelfCompact != nil {
 		existing.SelfCompact = md.SelfCompact
+	}
+	if md.AnswerBeforeQuestion {
+		existing.AnswerBeforeQuestion = true
 	}
 	// As in applyConfigOverrides: a prompt source replaces the source, so
 	// the two can never both be set on one registry entry.

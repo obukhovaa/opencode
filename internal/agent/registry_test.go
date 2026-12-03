@@ -1459,3 +1459,57 @@ func TestSelfCompactMerge(t *testing.T) {
 		}
 	})
 }
+
+func TestAnswerBeforeQuestionMerge(t *testing.T) {
+	parse := func(t *testing.T, frontmatter string) *AgentInfo {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "piano-ai.md")
+		md := "---\nmode: agent\n" + frontmatter + "---\n\nBody.\n"
+		if err := os.WriteFile(path, []byte(md), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a, err := parseAgentMarkdown(path)
+		if err != nil {
+			t.Fatalf("parseAgentMarkdown() error = %v", err)
+		}
+		return a
+	}
+
+	t.Run("frontmatter parses", func(t *testing.T) {
+		if !parse(t, "answerBeforeQuestion: true\n").AnswerBeforeQuestion {
+			t.Error("answerBeforeQuestion: true was not read from frontmatter")
+		}
+		if parse(t, "").AnswerBeforeQuestion {
+			t.Error("an absent key must leave the guard off")
+		}
+	})
+
+	t.Run("markdown merge turns it on for an existing agent", func(t *testing.T) {
+		existing := AgentInfo{ID: "coder", Native: true, Mode: config.AgentModeAgent}
+		mergeMarkdownIntoExisting(&existing, parse(t, "answerBeforeQuestion: true\n"))
+		if !existing.AnswerBeforeQuestion {
+			t.Error("markdown answerBeforeQuestion was not merged")
+		}
+		mergeMarkdownIntoExisting(&existing, &AgentInfo{})
+		if !existing.AnswerBeforeQuestion {
+			t.Error("an unset markdown key turned the guard off")
+		}
+	})
+
+	t.Run("config overlay", func(t *testing.T) {
+		agents := map[string]AgentInfo{
+			"piano-ai": {ID: "piano-ai", Mode: config.AgentModeAgent, AnswerBeforeQuestion: true},
+			"neo":      {ID: "neo", Mode: config.AgentModeAgent},
+		}
+		applyConfigOverrides(agents, &config.Config{Agents: map[config.AgentName]config.Agent{
+			"piano-ai": {},
+			"neo":      {AnswerBeforeQuestion: true},
+		}})
+		if !agents["piano-ai"].AnswerBeforeQuestion {
+			t.Error("piano-ai: an unset config key turned the markdown value off")
+		}
+		if !agents["neo"].AnswerBeforeQuestion {
+			t.Error("neo: config answerBeforeQuestion was not applied")
+		}
+	})
+}
