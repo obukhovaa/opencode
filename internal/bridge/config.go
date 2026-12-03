@@ -162,6 +162,8 @@ type SlackIdentity struct {
 	AppToken      string `json:"appToken,omitempty"`
 	Enabled       bool   `json:"enabled"`
 	GroupsEnabled bool   `json:"groupsEnabled,omitempty"`
+	// DisableCommands prevents built-in chat commands from running on this Slack identity.
+	DisableCommands bool `json:"disableCommands,omitempty"`
 	// Access is "private" or "public". In private mode the adapter only
 	// accepts inbound from peers in PeerAllowlist (seeded into
 	// bridge_allowlist at Service.Start). Default (empty or "public")
