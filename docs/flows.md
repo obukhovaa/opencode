@@ -699,7 +699,7 @@ The engine checks the options before it writes anything, and refuses the run whe
 - an output does not fit its step: an object for a step without `output.schema`, text for one with it, or an object missing a required field that has no default;
 - walking from the first step over the supplied outputs, using each step's own rules, reaches a step that is neither in `doneSteps` nor `startAt` (on the way to `startAt` or on a parallel branch), never reaches `startAt`, or routes a done step back to itself or to a postpone;
 - a `doneSteps` entry is not on that walk, or `startAt` is itself in `doneSteps`;
-- a `doneSteps` entry sits on a branch parallel to `startAt` and `startAt` can route to it (a join): recorded as done, it would never run after `startAt`;
+- a `doneSteps` entry sits on a branch parallel to `startAt` and `startAt` can route to it through a rule the diamond-convergence guard checks (a join): recorded as done, it would never run after `startAt`. A step that `startAt` can enter only through a `cycle: true` rule (a rewind), a postpone, a self-loop or a fallback is recorded, because the guard lets that arrival through and the step runs again;
 - a presented step is not `interactive: true`, is also in `doneSteps`, has no question text, or its `accept` is not one of the question's option labels;
 - the run has work a re-trigger would resume (`running`, `postponed`, `waiting_for_input`, or a pending route) and `fresh` is not set, or `recoverRunning` is set alongside `startAt`;
 - `presentSteps` is given and the question service is not enabled (no `router.questionMode`).
