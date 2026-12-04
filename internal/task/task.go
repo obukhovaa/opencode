@@ -159,6 +159,15 @@ type Task struct {
 	// losing CAS means another path already notified the parent session and
 	// the call returns silently.
 	Notified atomic.Bool
+	// SuppressResume marks a KindTask entry whose terminal completion must
+	// NOT trigger EnqueueTaskCompletion's idle-session auto-resume. Set by
+	// a session abort (POST /session/{id}/abort) just before it calls
+	// Registry.Kill: the user asked the whole session to stop, so a fresh
+	// turn starting right back up on it would defeat the abort. A plain
+	// taskstop leaves this false — stopping one background task while a
+	// session is otherwise still live should resume normally, exactly as
+	// before this field existed.
+	SuppressResume atomic.Bool
 	// state is read under the registry's RLock and mutated only via
 	// MarkFinished/Kill on the registry. We keep it as int32 so it's atomic
 	// even outside the registry lock (for race-detector-friendly debugging).

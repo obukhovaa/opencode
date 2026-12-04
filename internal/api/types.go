@@ -201,6 +201,10 @@ type APIAgent struct {
 	Mode        string `json:"mode"`
 	Model       string `json:"model,omitempty"`
 	Active      bool   `json:"active"`
+	// MaxParallelTasks is the resolved, configured config.Agent.MaxParallelTasks
+	// for this agent (0 = unlimited). A session already running keeps the
+	// size it started with.
+	MaxParallelTasks int `json:"maxParallelTasks,omitempty"`
 }
 
 // APIAgentSelectRequest is the body for POST /agent/select.

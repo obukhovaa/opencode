@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	agentregistry "github.com/opencode-ai/opencode/internal/agent"
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/llm/agent"
 	"github.com/opencode-ai/opencode/internal/llm/models"
@@ -42,17 +43,25 @@ func (s *Server) handleAgentList(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		result = append(result, APIAgent{
-			ID:          a.ID,
-			Name:        a.Name,
-			Description: a.Description,
-			Mode:        mode,
-			Model:       a.Model,
-			Active:      mode == string(config.AgentModeAgent) && a.ID == activeID,
-		})
+		result = append(result, toAPIAgent(a, mode, mode == string(config.AgentModeAgent) && a.ID == activeID))
 	}
 
 	writeJSON(w, http.StatusOK, result)
+}
+
+// toAPIAgent converts a registry entry to the external API shape. Factored
+// out of handleAgentList/handleAgentSelect so the mapping (in particular,
+// which resolved fields are surfaced) is unit-testable without an app.
+func toAPIAgent(a agentregistry.AgentInfo, mode string, active bool) APIAgent {
+	return APIAgent{
+		ID:               a.ID,
+		Name:             a.Name,
+		Description:      a.Description,
+		Mode:             mode,
+		Model:            a.Model,
+		Active:           active,
+		MaxParallelTasks: a.MaxParallelTasks,
+	}
 }
 
 // handleAgentSelect switches the currently active primary agent.
@@ -89,14 +98,7 @@ func (s *Server) handleAgentSelect(w http.ResponseWriter, r *http.Request) {
 			if mode == "" {
 				mode = string(config.AgentModeSubagent)
 			}
-			writeJSON(w, http.StatusOK, APIAgent{
-				ID:          a.ID,
-				Name:        a.Name,
-				Description: a.Description,
-				Mode:        mode,
-				Model:       a.Model,
-				Active:      true,
-			})
+			writeJSON(w, http.StatusOK, toAPIAgent(a, mode, true))
 			return
 		}
 	}

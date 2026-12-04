@@ -45,6 +45,7 @@ Primary agents (`mode: agent`) are switched with `Tab` in the TUI or picked with
 | `compactionThreshold` | Fraction of the context window at which this agent's sessions auto-compact ([guide](compaction.md#per-agent-tuning)) |
 | `summarizerMaxInputTokens` | Cap on what this agent's compactions send the summarizer ([guide](compaction.md#per-agent-tuning)) |
 | `selfCompact` | Opt-in `compact_session` tool so the agent can compact its own session ([guide](compaction.md#self-compaction)) |
+| `maxParallelTasks` | Hard cap on `task`-tool subagents (sync and async) running concurrently anywhere in a session rooted at this agent, enforced across turns, not just within one (default 0 = unlimited). Only the session's root run can put a cap in place; a subagent's own value is ignored once its root has one. Never applies inside a flow step: a flow that installs its own parallel-subagent limit always wins over this setting, and a flow step with no limit of its own (a standalone dynamic flow, or a named/stored flow) stays unbounded rather than picking this one up. The size is fixed when the root session first needs it: a later config change or agent switch only affects new sessions ([background tasks](background-tasks.md#capping-concurrent-subagents-on-an-ordinary-session)) |
 
 ## Custom agents via markdown
 

@@ -264,7 +264,7 @@ func New(ctx context.Context, conn *sql.DB, cliSchema map[string]any, projectID 
 		queueCancels:  make(map[string]context.CancelFunc),
 	}
 
-	session.SetDeleteHandler(sessions, app.handleFlowSessionDelete)
+	session.SetDeleteHandler(sessions, app.handleSessionDelete)
 
 	// Install the global background-task registry. EnqueueTaskCompletion
 	// (used by bash run_in_background, task async, monitor, and the cron
@@ -373,6 +373,24 @@ func New(ctx context.Context, conn *sql.DB, cliSchema map[string]any, projectID 
 	}
 
 	return app, nil
+}
+
+// handleSessionDelete is session.Service's single delete hook: flow
+// bookkeeping (handleFlowSessionDelete), then, only if that succeeds, release
+// the root's maxParallelTasks limiter (agent.ForgetSessionTaskLimit). The
+// limiter is keyed by root ID, so only a whole-tree delete drops it.
+func (app *App) handleSessionDelete(ctx context.Context, request session.DeleteRequest, mutate func(db.Querier) error) error {
+	if err := app.handleFlowSessionDelete(ctx, request, mutate); err != nil {
+		return err
+	}
+	if request.Tree {
+		rootID := request.RootSessionID
+		if rootID == "" {
+			rootID = request.SessionID
+		}
+		agent.ForgetSessionTaskLimit(rootID)
+	}
+	return nil
 }
 
 // initTheme sets the application theme based on the configuration
