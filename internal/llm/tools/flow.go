@@ -108,14 +108,55 @@ func (t *flowTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 func (*flowTool) AllowParallelism(ToolCall, []ToolCall) bool { return false }
 func (*flowTool) IsBaseline() bool                           { return true }
 
-// FlowTaskLimiter bounds concurrently running task subagents throughout a flow.
-// Acquisition is nonblocking: waiting while every parent holds a slot can deadlock.
+// FlowTaskLimiter bounds concurrently running task subagents throughout a flow
+// (or, via WithFlowTaskLimiter, an ordinary session — see
+// internal/llm/agent/session_task_limit.go). Acquisition is nonblocking:
+// waiting while every parent holds a slot can deadlock.
 type FlowTaskLimiter struct{ slots chan struct{} }
 type flowTaskLimitKey struct{}
 
-func WithFlowTaskLimit(ctx context.Context, n int) context.Context {
-	return context.WithValue(ctx, flowTaskLimitKey{}, &FlowTaskLimiter{make(chan struct{}, max(1, n))})
+// NewFlowTaskLimiter creates a limiter with n slots (at least 1).
+func NewFlowTaskLimiter(n int) *FlowTaskLimiter {
+	return &FlowTaskLimiter{make(chan struct{}, max(1, n))}
 }
+
+func WithFlowTaskLimit(ctx context.Context, n int) context.Context {
+	return WithFlowTaskLimiter(ctx, NewFlowTaskLimiter(n))
+}
+
+// WithFlowTaskLimiter attaches an existing limiter to ctx. Unlike
+// WithFlowTaskLimit (which always makes a fresh one), this lets a caller
+// install a limiter that outlives any single ctx — an ordinary session's
+// maxParallelTasks cap must survive across turns, each of which gets a
+// fresh ctx, so it is created once and reattached on every turn instead of
+// rebuilt. A nil limiter is a no-op.
+func WithFlowTaskLimiter(ctx context.Context, l *FlowTaskLimiter) context.Context {
+	if l == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, flowTaskLimitKey{}, l)
+}
+
+// HasFlowTaskLimit reports whether ctx already carries a limiter, flow- or
+// session-installed. Callers use this to avoid overriding an existing one —
+// an ancestor's limit always wins over whatever the current run would
+// otherwise install.
+func HasFlowTaskLimit(ctx context.Context) bool {
+	_, ok := ctx.Value(flowTaskLimitKey{}).(*FlowTaskLimiter)
+	return ok
+}
+
+// FlowTaskLimit returns ctx's limiter capacity, or 0 when ctx carries none
+// (unlimited). Used to report the configured limit back to the model when
+// AcquireFlowTask refuses.
+func FlowTaskLimit(ctx context.Context) int {
+	l, _ := ctx.Value(flowTaskLimitKey{}).(*FlowTaskLimiter)
+	if l == nil {
+		return 0
+	}
+	return cap(l.slots)
+}
+
 func AcquireFlowTask(ctx context.Context) (func(), bool) {
 	l, _ := ctx.Value(flowTaskLimitKey{}).(*FlowTaskLimiter)
 	if l == nil {

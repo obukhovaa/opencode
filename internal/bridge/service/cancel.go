@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/logging"
@@ -24,7 +26,8 @@ type cancelOutcome struct {
 // session ledger), and the session's background tasks. The queues are
 // drained and the dispatcher's epoch bumped before the cancel: the cancel
 // frees the session, and a message still queued would start a new run in
-// that window.
+// that window. Like HTTP abort, `task async` subagents of the whole session
+// subtree are killed with SuppressResume before the run is cancelled.
 func (s *Service) cancelSession(sessionID string) cancelOutcome {
 	var out cancelOutcome
 	if sessionID == "" || s.app == nil {
@@ -37,11 +40,20 @@ func (s *Service) cancelSession(sessionID string) cancelOutcome {
 	if d != nil {
 		out.dropped += d.abortQueued()
 	}
-	if ag := s.app.ActiveAgent(); ag != nil && ag.IsSessionBusy(sessionID) {
-		ag.Cancel(sessionID)
-		out.runCancelled = true
+	var cancel func(string)
+	if ag := s.app.ActiveAgent(); ag != nil {
+		out.runCancelled = ag.IsSessionBusy(sessionID)
+		// Only busy sessions: an idle one has no run to cancel.
+		cancel = func(id string) {
+			if ag.IsSessionBusy(id) {
+				ag.Cancel(id)
+			}
+		}
 	}
-	out.tasksKilled = task.KillSession(task.GlobalRegistry(), sessionID)
+	out.tasksKilled = s.app.AbortSessionTree(context.Background(), sessionID, cancel)
+	// Bash/monitor tasks (and anything else) of the session and its direct
+	// children, as before; the async subagents are already killed above.
+	out.tasksKilled += task.KillSession(task.GlobalRegistry(), sessionID)
 	if out.runCancelled || out.dropped > 0 || out.tasksKilled > 0 {
 		logging.Info("bridge: session cancelled",
 			"session", sessionID, "run_cancelled", out.runCancelled,

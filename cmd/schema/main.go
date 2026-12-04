@@ -516,6 +516,11 @@ func generateSchema() map[string]any {
 						},
 					},
 				},
+				"maxParallelTasks": map[string]any{
+					"type":        "integer",
+					"description": "Hard cap on task-tool subagents (sync and async) running concurrently anywhere in a session rooted at this agent, enforced across turns, not just within one. 0 (default) is unlimited. Only the session's root run can put a cap in place; a subagent's own value is ignored once its root has one, so nesting cannot multiply the limit. A dynamic/named flow's own parallel-subagent limit always wins over this setting. Negative values are ignored with a warning.",
+					"minimum":     0,
+				},
 				"context": map[string]any{
 					"type":        "object",
 					"description": "Scoped context files for this agent's system prompt. Declared paths replace (default) or append to the global contextPaths. Path entries support the ${agent}, ${flow.id}, ${flow.step}, and ${env.VAR} template tokens and must resolve inside the working directory. See docs/context.md.",

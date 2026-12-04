@@ -200,7 +200,9 @@ func (s *Server) handleSessionChildren(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ConvertSessionsWithDir(page.Sessions, resolveDirectory(r)))
 }
 
-// handleSessionAbort cancels the active agent run for a session.
+// handleSessionAbort stops everything running under a session: its own
+// active turn, every descendant session's own turn, and every running
+// `task async` subagent anywhere in that subtree. See App.AbortSessionTree.
 func (s *Server) handleSessionAbort(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("sessionID")
 	if s.app.FlowBusy(sessionID) {
@@ -209,9 +211,10 @@ func (s *Server) handleSessionAbort(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	agent := s.app.ActiveAgent()
-	if agent != nil {
-		agent.Cancel(sessionID)
+	var cancel func(string)
+	if agent := s.app.ActiveAgent(); agent != nil {
+		cancel = agent.Cancel
 	}
+	s.app.AbortSessionTree(r.Context(), sessionID, cancel)
 	writeJSON(w, http.StatusOK, true)
 }
