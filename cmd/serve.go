@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -474,6 +475,16 @@ func enableAutoApprove(ctx context.Context, application *app.App) {
 	}()
 }
 
+// mattermostActionURLBase selects the externally callable action URL base
+// independently of the internal registrar. A blank public override falls
+// back to the registrar for compatibility with single-setting deployments.
+func mattermostActionURLBase() string {
+	if base := strings.TrimSpace(os.Getenv("OPENCODE_BRIDGE_ACTION_URL_BASE")); base != "" {
+		return base
+	}
+	return strings.TrimSpace(os.Getenv("OPENCODE_BRIDGE_REGISTRAR_URL"))
+}
+
 // newBridgeAdapterFactory returns a bridgesvc.AdapterFactory closure that
 // constructs the right platform adapter for an identity. cmd/serve.go is
 // the only place in the codebase that imports all three platform packages
@@ -565,16 +576,12 @@ func newBridgeAdapterFactory(dataDir string, svc *bridgesvc.Service) bridgesvc.A
 				}
 				opts := mattermost.Options{
 					MediaDir: mediaDir,
-					// Single-select question buttons (specs/mattermost-question-actions)
-					// need the orchestrator's URL to build a callable
-					// attachment-action integration.url, and the shared
-					// orchestrator<->runner credential to key the action-
-					// token MAC. Both are the SAME env vars cmd/serve.go
-					// already reads for the remote-registrar wiring above
-					// — re-read here rather than threaded through
-					// newBridgeAdapterFactory's params, matching this
-					// file's existing direct-os.Getenv style.
-					ActionURLBase: os.Getenv("OPENCODE_BRIDGE_REGISTRAR_URL"),
+					// Public button callbacks and internal registration use
+					// different URLs. The shared registrar password also keys
+					// the action-token MAC. Re-read the environment here rather
+					// than threading values through the factory parameters,
+					// matching this file's existing direct-os.Getenv style.
+					ActionURLBase: mattermostActionURLBase(),
 					ActionSecret:  os.Getenv("OPENCODE_BRIDGE_REGISTRAR_PASSWORD"),
 				}
 				if svc != nil && svc.Store() != nil && m.Access == mattermost.AccessPrivate {

@@ -132,12 +132,12 @@ type Options struct {
 	// configured for private access. Nil checker in private mode is
 	// treated as public with a warn at startup.
 	Allowlisted bridge.AllowlistChecker
-	// ActionURLBase is the orchestrator's base URL
-	// (OPENCODE_BRIDGE_REGISTRAR_URL) SendInteractiveQuestion derives its
-	// attachment-action integration.url from. Empty disables single-select
-	// button rendering — the send fails per specs/mattermost-question-actions
-	// so the question router falls back to numbered text rather than
-	// posting a widget with nowhere to submit.
+	// ActionURLBase is the externally callable base URL from which
+	// SendInteractiveQuestion derives its attachment-action integration.url.
+	// cmd/serve.go resolves OPENCODE_BRIDGE_ACTION_URL_BASE first, falling back
+	// to OPENCODE_BRIDGE_REGISTRAR_URL for compatibility. Empty disables
+	// single-select button rendering — the send fails so the question router
+	// falls back to numbered text rather than posting an unusable widget.
 	ActionURLBase string
 	// ActionSecret is the shared orchestrator<->runner credential
 	// (OPENCODE_BRIDGE_REGISTRAR_PASSWORD) keying the action-token MAC.
