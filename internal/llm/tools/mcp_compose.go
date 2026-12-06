@@ -2,8 +2,6 @@ package tools
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -55,6 +53,7 @@ func (t *mcpComposeTool) Info() ToolInfo {
 	fields := map[string]any{"type": "object", "minProperties": 1, "maxProperties": 32, "additionalProperties": pointer, "propertyNames": map[string]any{"minLength": 1, "maxLength": 64}}
 	id := map[string]any{"type": "string", "pattern": `^[A-Za-z][A-Za-z0-9_-]{0,63}$`}
 	selection := map[string]any{"oneOf": []any{
+		map[string]any{"type": "object", "properties": map[string]any{"shape": pointer}, "required": []string{"shape"}, "additionalProperties": false},
 		map[string]any{"type": "object", "properties": map[string]any{"fields": fields}, "required": []string{"fields"}, "additionalProperties": false},
 		map[string]any{"type": "object", "properties": map[string]any{"rows": pointer, "fields": fields, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "required": []string{"rows", "fields", "limit"}, "additionalProperties": false},
 	}}
@@ -62,7 +61,12 @@ func (t *mcpComposeTool) Info() ToolInfo {
 	if len(t.readTools) > 0 {
 		childTool["enum"] = slices.Clone(t.readTools)
 	}
-	return ToolInfo{Name: MCPComposeToolName, Description: "Run 1–8 authorized MCP reads sequentially, returning only selected JSON facts. Use only configured candidate tools listed in steps.tool. Select paths observed in this MCP tool's actual JSON response, not assumed upstream REST fields. Every field is required: one missing path fails the step. If the response shape is unknown or projection fails, inspect the ordinary tool response before composing again; do not repeatedly retry the same child arguments with guessed selectors. For arrays, use rows with a small limit and row-relative fields (e.g. rows: empty string, fields: {path: /new_path}); do not select a whole file array, diff or large description with a root pointer. The 16 KiB projected-value budget is cumulative across ALL steps, including intermediate results. Bindings read earlier projected results and replace existing argument locations. Only complete text-only JSON outputs are supported. Limits: 32 KiB plan, depth 64, 256 KiB per response, 1 MiB total response text, 16 KiB projected values and 120 seconds active execution. Row limits explicitly mark results incomplete. Configured reads are resolved internally without loading their schemas or changing discovery state. No pagination occurs.", Required: []string{"steps", "return"}, Parameters: map[string]any{
+	return ToolInfo{Name: MCPComposeToolName, Description: "Describe composable MCP reads with describe: {} (or tools or query), or run 1–8 authorized reads with steps and return. Use parallel: true for independent reads. Each step selects required JSON fields, bounded rows, or a shape pointer to see keys and types without values. Use actual MCP response paths. Bindings copy earlier projected values into existing argument locations. Select small fields and rows: 16 KiB projected across all steps. Uses complete post-hook JSON only. Deferred children are resolved without activating their schemas. No pagination occurs.", Parameters: map[string]any{
+		"describe": map[string]any{"type": "object", "additionalProperties": false, "maxProperties": 1, "properties": map[string]any{
+			"tools": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": childTool},
+			"query": map[string]any{"type": "string", "maxLength": 256},
+		}},
+		"parallel": map[string]any{"type": "boolean", "description": "Allow up to three consecutive independent reads to run concurrently."},
 		"steps": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "tool", "arguments", "select"}, "properties": map[string]any{
 			"id": id, "tool": childTool, "arguments": map[string]any{"type": "object"}, "select": selection,
 			"bindings": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"target", "step", "pointer"}, "properties": map[string]any{"target": pointer, "step": id, "pointer": pointer}}},
@@ -118,13 +122,13 @@ type composeEnvelope struct {
 var composeMessages = map[string]string{
 	"invalid_input":      "The composition plan is invalid or exceeds an input limit.",
 	"unavailable":        "The composition runtime is unavailable.",
-	"ineligible_tool":    "Use only configured candidate tools in steps.tool; each must also be granted and available. Call other tools directly.",
+	"ineligible_tool":    "Use describe to find available composable reads. Call other tools directly.",
 	"binding_failed":     "An earlier projected value could not be bound.",
 	"child_failed":       "A child call failed.",
 	"rule_denied":        "A child call was denied by a permission rule.",
 	"hook_blocked":       "A child call was blocked by a hook.",
 	"unsupported_output": "A child response is not complete text-only JSON.",
-	"projection_failed":  "Requested selectors could not be resolved. Inspect error.selection and the ordinary tool response; use observed MCP paths, not assumed REST fields. Missing is not null.",
+	"projection_failed":  "Requested selectors could not be resolved. Inspect error.selection and request a shape on a bounded read. Use observed MCP paths. Missing fields are distinct from null.",
 	"output_limit":       "A byte limit was exceeded; see error.limit. Project fewer fields and bounded rows instead of whole responses or large descriptions. Split the plan if needed; do not retry it unchanged.",
 	"cancelled":          "Composition was cancelled.",
 	"active_timeout":     "The active execution budget was exceeded.",
@@ -147,7 +151,11 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 		}
 		accounting.HookContext += value
 	}
+	var groupControl error
 	finish := func(index int, code string, control error) (ToolResponse, error) {
+		if control == nil || errors.Is(groupControl, permission.ErrorPermissionDenied) {
+			control = groupControl
+		}
 		if code != "" {
 			message, ok := composeMessages[code]
 			if !ok {
@@ -169,6 +177,13 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 	if err != nil {
 		return finish(-1, "invalid_input", nil)
 	}
+	if plan.Describe != nil {
+		runtime, ok := CompositionRuntimeFromContext(parent)
+		if !ok || runtime.Catalog == nil {
+			return finish(-1, "unavailable", nil)
+		}
+		return composeDescribeCatalog(runtime.Catalog(parent), *plan.Describe), nil
+	}
 	for _, step := range plan.Steps {
 		envelope.Steps = append(envelope.Steps, composeStatus{ID: step.ID, Tool: step.Tool, Status: "skipped"})
 	}
@@ -179,6 +194,7 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 	if !ok {
 		return finish(0, "unavailable", nil)
 	}
+	plan.Parallel = plan.Parallel && !runtime.DisableParallel
 	duration := t.activeBudget
 	if limit, ok := parent.Value(composeLimitKey{}).(time.Duration); ok && limit > 0 && limit < duration {
 		duration = limit
@@ -208,138 +224,152 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 		requested[id] = true
 	}
 	totalText, totalProjected := 0, 0
-	for i, step := range plan.Steps {
-		if ctx.Err() != nil {
-			return stopped(i)
-		}
-		if err := runtime.Check(ctx, step.Tool); err != nil {
+	for start := 0; start < len(plan.Steps); {
+		end := composeGroupEnd(plan, start)
+		calls := make([]ToolCall, 0, end-start)
+		for i := start; i < end; i++ {
 			if ctx.Err() != nil {
 				return stopped(i)
 			}
-			return finish(i, "ineligible_tool", nil)
-		}
-		for _, binding := range step.Bindings {
-			source, _ := composePointer(binding.Pointer)
-			value, err := composeLookup(projections[binding.Step], source)
+			step := plan.Steps[i]
+			if err := runtime.Check(ctx, step.Tool); err != nil {
+				if ctx.Err() != nil {
+					return stopped(i)
+				}
+				return finish(i, "ineligible_tool", nil)
+			}
+			child, err := composeChildCall(call.ID, step, projections)
 			if err != nil {
 				return finish(i, "binding_failed", nil)
 			}
-			target, _ := composePointer(binding.Target)
-			if err := composeBind(step.Arguments, target, value); err != nil {
-				return finish(i, "binding_failed", nil)
-			}
+			calls = append(calls, child)
 		}
-		input, err := json.Marshal(step.Arguments)
-		if err != nil {
-			return finish(i, "binding_failed", nil)
+		children, cancelGroup := dispatchComposeGroup(ctx, runtime, calls)
+		for i := start; i < end; i++ {
+			envelope.Steps[i].Status = "discarded"
 		}
-		digest := sha256.Sum256([]byte(call.ID + "\x00" + step.ID))
-		child := ToolCall{ID: "compose_" + hex.EncodeToString(digest[:]), Name: step.Tool, Input: string(input)}
-		outcomes := make(chan CompositionChildOutcome, 1)
-		childCtx := context.WithValue(ctx, permission.HookAllowKey, false)
-		var hookMu sync.Mutex
-		hookContext := ""
-		childCtx = WithCompositionHookContextObserver(childCtx, func(value string) {
-			hookMu.Lock()
-			defer hookMu.Unlock()
-			hookContext = value
-		})
-		go func() { outcomes <- runtime.Dispatch(childCtx, child) }()
-		var outcome CompositionChildOutcome
-		select {
-		case outcome = <-outcomes:
-		case <-ctx.Done():
-			hookMu.Lock()
-			appendHookContext(hookContext)
-			hookMu.Unlock()
-			return stopped(i)
-		}
-		if outcome.Executed && !outcome.RuleDenied {
-			accounting.Progressed++
-		}
-		if outcome.RuleDenied {
-			accounting.RuleDenials++
-		}
-		appendHookContext(outcome.HookContext)
-		if ctx.Err() != nil {
-			return stopped(i)
-		}
-		if outcome.ControlErr != nil {
-			code := outcome.FailureCode
-			if code == "" {
-				code = "cancelled"
-				if errors.Is(outcome.ControlErr, permission.ErrorPermissionDenied) {
-					code = "permission_denied"
+		outcomes := make([]CompositionChildOutcome, 0, len(children))
+		for j, child := range children {
+			select {
+			case outcome := <-child.done:
+				if outcome.Executed && !outcome.RuleDenied {
+					accounting.Progressed++
 				}
+				if outcome.RuleDenied {
+					accounting.RuleDenials++
+				}
+				if outcome.ControlErr != nil && (groupControl == nil || errors.Is(outcome.ControlErr, permission.ErrorPermissionDenied)) {
+					groupControl = outcome.ControlErr
+				}
+				appendHookContext(outcome.HookContext)
+				outcomes = append(outcomes, outcome)
+			case <-ctx.Done():
+				for _, pending := range children[j:] {
+					appendHookContext(pending.hookContext())
+				}
+				cancelGroup()
+				return stopped(start + j)
 			}
-			return finish(i, code, outcome.ControlErr)
 		}
-		if outcome.PostBlocked {
-			return finish(i, "hook_blocked", nil)
-		}
-		if outcome.RuleDenied {
-			return finish(i, "rule_denied", nil)
-		}
-		if outcome.FailureCode != "" {
-			return finish(i, outcome.FailureCode, nil)
-		}
-		response := outcome.Response
-		if response.IsError || !outcome.Executed {
-			return finish(i, "child_failed", nil)
-		}
-		if response.MCPOutput == nil || !response.MCPOutput.TextOnly || !response.MCPOutput.Complete || response.Type != ToolResponseTypeText {
-			return finish(i, "unsupported_output", nil)
-		}
-		if len(response.Content) > composeMaxChild {
-			limitFailure = &composeLimitFailure{Scope: "child_response", MaxBytes: composeMaxChild, ActualBytes: len(response.Content)}
-			return finish(i, "output_limit", nil)
-		}
-		if totalText+len(response.Content) > composeMaxTotal {
-			limitFailure = &composeLimitFailure{Scope: "total_response", MaxBytes: composeMaxTotal, ActualBytes: totalText + len(response.Content)}
-			return finish(i, "output_limit", nil)
-		}
-		totalText += len(response.Content)
-		value, err := composeJSON(response.Content)
-		if err != nil {
-			return finish(i, "unsupported_output", nil)
-		}
-		projected, err := composeProject(value, step.Select, &envelope.Steps[i])
-		if err != nil {
-			var projection *composeProjectionError
-			if errors.As(err, &projection) {
-				selectionFailures = projection.failures
+		cancelGroup()
+		for j, outcome := range outcomes {
+			i := start + j
+			step := plan.Steps[i]
+			if ctx.Err() != nil {
+				return stopped(i)
 			}
-			return finish(i, "projection_failed", nil)
+			if outcome.ControlErr != nil {
+				code := outcome.FailureCode
+				if code == "" {
+					code = "cancelled"
+					if errors.Is(outcome.ControlErr, permission.ErrorPermissionDenied) {
+						code = "permission_denied"
+					}
+				}
+				return finish(i, code, outcome.ControlErr)
+			}
+			if outcome.PostBlocked {
+				return finish(i, "hook_blocked", nil)
+			}
+			if outcome.RuleDenied {
+				return finish(i, "rule_denied", nil)
+			}
+			if outcome.FailureCode != "" {
+				return finish(i, outcome.FailureCode, nil)
+			}
+			response := outcome.Response
+			if response.IsError || !outcome.Executed {
+				return finish(i, "child_failed", nil)
+			}
+			if response.MCPOutput != nil && response.MCPOutput.Limit != nil {
+				limit := response.MCPOutput.Limit
+				limitFailure = &composeLimitFailure{Scope: "child_response", MaxBytes: limit.MaxBytes, ActualBytes: limit.ActualBytes}
+				return finish(i, "output_limit", nil)
+			}
+			if response.MCPOutput == nil || !response.MCPOutput.TextOnly || !response.MCPOutput.Complete || response.Type != ToolResponseTypeText {
+				return finish(i, "unsupported_output", nil)
+			}
+			if len(response.Content) > composeMaxChild {
+				limitFailure = &composeLimitFailure{Scope: "child_response", MaxBytes: composeMaxChild, ActualBytes: len(response.Content)}
+				return finish(i, "output_limit", nil)
+			}
+			if totalText+len(response.Content) > composeMaxTotal {
+				limitFailure = &composeLimitFailure{Scope: "total_response", MaxBytes: composeMaxTotal, ActualBytes: totalText + len(response.Content)}
+				return finish(i, "output_limit", nil)
+			}
+			totalText += len(response.Content)
+			value, err := composeJSON(response.Content)
+			if err != nil {
+				return finish(i, "unsupported_output", nil)
+			}
+			projected, err := composeProject(value, step.Select, &envelope.Steps[i])
+			if err != nil {
+				var projection *composeProjectionError
+				if errors.As(err, &projection) {
+					selectionFailures = projection.failures
+				}
+				return finish(i, "projection_failed", nil)
+			}
+			// Only the projection remains reachable after this iteration.
+			value = nil
+			response = ToolResponse{}
+			outcomes[j].Response = ToolResponse{}
+			data, err := json.Marshal(projected)
+			if err != nil {
+				return finish(i, "projection_failed", nil)
+			}
+			if totalProjected+len(data) > composeMaxProjected {
+				limitFailure = &composeLimitFailure{Scope: "projected_values", MaxBytes: composeMaxProjected, ActualBytes: totalProjected + len(data)}
+				return finish(i, "output_limit", nil)
+			}
+			if ctx.Err() != nil {
+				return stopped(i)
+			}
+			totalProjected += len(data)
+			projections[step.ID] = projected
+			if requested[step.ID] {
+				envelope.Results[step.ID] = projected
+			}
+			envelope.Steps[i].Status = "ok"
+			if envelope.Steps[i].Limited != nil && *envelope.Steps[i].Limited {
+				envelope.Complete = false
+			}
 		}
-		// Only the projection remains reachable after this iteration.
-		value = nil
-		response = ToolResponse{}
-		outcome.Response = ToolResponse{}
-		data, err := json.Marshal(projected)
-		if err != nil {
-			return finish(i, "projection_failed", nil)
-		}
-		if totalProjected+len(data) > composeMaxProjected {
-			limitFailure = &composeLimitFailure{Scope: "projected_values", MaxBytes: composeMaxProjected, ActualBytes: totalProjected + len(data)}
-			return finish(i, "output_limit", nil)
-		}
-		if ctx.Err() != nil {
-			return stopped(i)
-		}
-		totalProjected += len(data)
-		projections[step.ID] = projected
-		if requested[step.ID] {
-			envelope.Results[step.ID] = projected
-		}
-		envelope.Steps[i].Status = "ok"
-		if envelope.Steps[i].Limited != nil && *envelope.Steps[i].Limited {
-			envelope.Complete = false
-		}
+		start = end
 	}
 	return finish(-1, "", nil)
 }
 
 func composeProject(value any, selection composeSelect, status *composeStatus) (any, error) {
+	if selection.Shape != nil {
+		path, _ := composePointer(*selection.Shape)
+		point, err := composeLookup(value, path)
+		if err != nil {
+			return nil, &composeProjectionError{failures: []composeSelectionFailure{{Source: "shape", Pointer: *selection.Shape, Reason: "path_not_found"}}}
+		}
+		budget := shapeBudget{remaining: composeShapeNodes}
+		return budget.observed(point, 0), nil
+	}
 	names := make([]string, 0, len(selection.Fields))
 	for name := range selection.Fields {
 		names = append(names, name)

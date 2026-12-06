@@ -2122,11 +2122,29 @@
     },
     "mcpComposition": {
       "additionalProperties": false,
-      "description": "Disabled-by-default bounded MCP read composition. Also requires an agent to grant the exact mcp_compose tool name.",
+      "description": "Bounded MCP read composition. Requires an agent to grant the exact mcp_compose tool name.",
       "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "allowlist",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "description": "Environment reference; the resolved value is validated at runtime.",
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\\}",
+              "type": "string"
+            }
+          ],
+          "default": "allowlist",
+          "description": "allowlist requires exact reviewed readTools. auto also accepts already-granted MCP tools explicitly annotated read-only by configured servers."
+        },
         "readTools": {
           "default": [],
-          "description": "Exact operator-reviewed read-only MCP tool names. No wildcard grants or inferred read-only classification. Empty disables composition.",
+          "description": "Exact operator-reviewed read-only MCP tool names. Empty disables composition in allowlist mode. An explicit false read-only annotation always vetoes eligibility.",
           "items": {
             "maxLength": 256,
             "minLength": 1,

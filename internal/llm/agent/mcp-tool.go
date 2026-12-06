@@ -828,6 +828,15 @@ func callMCPTool(ctx context.Context, c MCPClient, toolName string, input string
 	// return very large payloads (e.g. multi-MB CI build logs). NewTextResponse
 	// still applies the global backstop cap on top.
 	output := sb.String()
+	if hidden, _ := ctx.Value(compositionChildKey{}).(bool); hidden && maxOutputBytes > 0 && len(output) > maxOutputBytes {
+		resp := tools.NewTextResponse("MCP composition child exceeded its response size limit.")
+		resp.IsError = result.IsError
+		resp.MCPOutput = &tools.MCPOutputMetadata{
+			TextOnly: textOnly,
+			Limit:    &tools.MCPOutputLimit{MaxBytes: maxOutputBytes, ActualBytes: len(output)},
+		}
+		return resp, nil
+	}
 	preview, filePath := tools.PersistLargeOutput(output, toolName, "mcp", maxOutputBytes)
 	if filePath != "" {
 		logging.Info("MCP tool output capped",

@@ -9,6 +9,13 @@ const MCPComposeToolName = "mcp_compose"
 type MCPOutputMetadata struct {
 	TextOnly bool
 	Complete bool
+	Limit    *MCPOutputLimit
+}
+
+// MCPOutputLimit carries original sizes for a hidden response discarded at the MCP boundary.
+type MCPOutputLimit struct {
+	MaxBytes    int
+	ActualBytes int
 }
 
 type CompositionChildOutcome struct {
@@ -30,8 +37,10 @@ type CompositionOutcome struct {
 }
 
 type CompositionRuntime struct {
-	Check    func(context.Context, string) error
-	Dispatch func(context.Context, ToolCall) CompositionChildOutcome
+	DisableParallel bool
+	Check           func(context.Context, string) error
+	Catalog         func(context.Context) []CompositionToolDescription
+	Dispatch        func(context.Context, ToolCall) CompositionChildOutcome
 }
 
 type compositionRuntimeKey struct{}
