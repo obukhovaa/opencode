@@ -1459,3 +1459,62 @@ func TestSelfCompactMerge(t *testing.T) {
 		}
 	})
 }
+
+func TestAnswerBeforeQuestionMerge(t *testing.T) {
+	enabled := true
+	parse := func(t *testing.T, frontmatter string) *AgentInfo {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "piano-ai.md")
+		md := "---\nmode: agent\n" + frontmatter + "---\n\nBody.\n"
+		if err := os.WriteFile(path, []byte(md), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a, err := parseAgentMarkdown(path)
+		if err != nil {
+			t.Fatalf("parseAgentMarkdown() error = %v", err)
+		}
+		return a
+	}
+
+	t.Run("frontmatter parses", func(t *testing.T) {
+		if !parse(t, "answerBeforeQuestion: true\n").RequiresAnswerBeforeQuestion() {
+			t.Error("answerBeforeQuestion: true was not read from frontmatter")
+		}
+		if parse(t, "").RequiresAnswerBeforeQuestion() {
+			t.Error("an absent key must leave the guard off")
+		}
+	})
+
+	t.Run("markdown merge turns it on for an existing agent", func(t *testing.T) {
+		existing := AgentInfo{ID: "coder", Native: true, Mode: config.AgentModeAgent}
+		mergeMarkdownIntoExisting(&existing, parse(t, "answerBeforeQuestion: true\n"))
+		if !existing.RequiresAnswerBeforeQuestion() {
+			t.Error("markdown answerBeforeQuestion was not merged")
+		}
+		mergeMarkdownIntoExisting(&existing, &AgentInfo{})
+		if !existing.RequiresAnswerBeforeQuestion() {
+			t.Error("an unset markdown key turned the guard off")
+		}
+	})
+
+	t.Run("config overlay", func(t *testing.T) {
+		agents := map[string]AgentInfo{
+			"piano-ai": {ID: "piano-ai", Mode: config.AgentModeAgent, AnswerBeforeQuestion: &enabled},
+			"neo":      {ID: "neo", Mode: config.AgentModeAgent},
+		}
+		applyConfigOverrides(agents, &config.Config{Agents: map[config.AgentName]config.Agent{
+			"piano-ai": {},
+			"neo":      {AnswerBeforeQuestion: &enabled},
+		}})
+		if !agents["piano-ai"].RequiresAnswerBeforeQuestion() {
+			t.Error("piano-ai: an unset config key turned the markdown value off")
+		}
+		if !agents["neo"].RequiresAnswerBeforeQuestion() {
+			t.Error("neo: config answerBeforeQuestion was not applied")
+		}
+		applyConfigOverrides(agents, &config.Config{Agents: map[config.AgentName]config.Agent{"neo": {AnswerBeforeQuestion: new(bool)}}})
+		if agents["neo"].RequiresAnswerBeforeQuestion() {
+			t.Error("explicit false must override true")
+		}
+	})
+}

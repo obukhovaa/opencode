@@ -124,6 +124,12 @@ func TestSchemaEnumsMatchRuntimeValidators(t *testing.T) {
 		probe []string
 	}{
 		{
+			name:    "mcpComposition.mode",
+			path:    []string{"mcpComposition", "mode"},
+			accepts: config.ValidMCPCompositionMode,
+			probe:   []string{"automatic", "strict", "Auto", "auto ", ""},
+		},
+		{
 			name:    "agents.dynamicFlow.flowComplexity",
 			path:    []string{"agents", "*", "dynamicFlow", "flowComplexity"},
 			accepts: func(v string) bool { _, ok := config.DynamicFlowLimits(v); return ok },

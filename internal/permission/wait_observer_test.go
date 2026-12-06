@@ -25,3 +25,31 @@ func TestWithWaitObserverChainsEveryLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitGroupPausesOnlyWhenAllOutstandingMembersWait(t *testing.T) {
+	parent := &testWaitObserver{}
+	ctx, done := WithWaitGroup(WithWaitObserver(context.Background(), parent), 3)
+	observer := ctx.Value(waitObserverKeyType{}).(WaitObserver)
+	observer.WaitStarted()
+	observer.WaitStarted()
+	if parent.starts != 0 {
+		t.Fatal("a member is still active")
+	}
+	done()
+	if parent.starts != 1 {
+		t.Fatal("all outstanding members are waiting")
+	}
+	observer.WaitEnded()
+	if parent.ends != 1 {
+		t.Fatal("work resumed")
+	}
+	done()
+	if parent.starts != 2 {
+		t.Fatal("last member is waiting")
+	}
+	observer.WaitEnded()
+	done()
+	if parent.ends != 2 {
+		t.Fatal("group left parent suspended")
+	}
+}

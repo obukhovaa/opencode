@@ -22,7 +22,8 @@ const questionDescription = `Use this tool when you need to ask the user questio
 Usage notes:
 - When ` + "`custom`" + ` is enabled (default), a "Type your own answer" option is added automatically; don't include "Other" or catch-all options
 - Answers are returned as arrays of labels; set ` + "`multiple: true`" + ` to allow selecting more than one
-- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label`
+- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label
+- The user sees only your reply text and this question, never your thinking. Put any answer or finding in your reply before you ask.`
 
 type questionTool struct {
 	service     question.Service
@@ -124,10 +125,7 @@ func (q *questionTool) Run(ctx context.Context, call ToolCall) (ToolResponse, er
 	// happen. Defer to q.service.Ask which publishes the request to the
 	// broker so the surface (TUI dialog, bridge fan-out to
 	// Slack/Telegram/Mattermost, API SSE) can collect the human reply.
-	if q.permissions != nil &&
-		q.permissions.IsAutoApproveSession(sessionID) &&
-		q.permissions.IsUnattendedSession(sessionID) &&
-		!q.permissions.IsInteractiveSession(sessionID) {
+	if QuestionsAutoAnswered(q.permissions, sessionID) {
 		answers := make([][]string, len(params.Questions))
 		for i, prompt := range params.Questions {
 			if len(prompt.Options) > 0 {
@@ -180,6 +178,17 @@ func (q *questionTool) formatResponse(questions []question.Prompt, answers [][]s
 
 func (q *questionTool) AllowParallelism(_ ToolCall, _ []ToolCall) bool {
 	return false
+}
+
+// QuestionsAutoAnswered reports whether question calls of sessionID are
+// answered automatically with each prompt's first option instead of
+// reaching a person: an auto-approved, unattended session that is not an
+// interactive flow step. See Run for why each mark matters.
+func QuestionsAutoAnswered(permissions permission.Service, sessionID string) bool {
+	return permissions != nil &&
+		permissions.IsAutoApproveSession(sessionID) &&
+		permissions.IsUnattendedSession(sessionID) &&
+		!permissions.IsInteractiveSession(sessionID)
 }
 
 func (q *questionTool) IsBaseline() bool {

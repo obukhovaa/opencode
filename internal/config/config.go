@@ -215,8 +215,13 @@ type Agent struct {
 	// across a whole root session; 0 (default) is unlimited. Only the root
 	// run sets it, and a flow's own limit wins. The size is fixed when the
 	// session first uses it: later changes only affect new sessions.
-	MaxParallelTasks int          `json:"maxParallelTasks,omitempty"`
-	DynamicFlow      *DynamicFlow `json:"dynamicFlow,omitempty"`
+	MaxParallelTasks int `json:"maxParallelTasks,omitempty"`
+
+	// AnswerBeforeQuestion holds back, once per user message, a question
+	// call made after another tool when the user has seen no reply text
+	// since their message; the model is told to answer first.
+	AnswerBeforeQuestion *bool        `json:"answerBeforeQuestion,omitempty"`
+	DynamicFlow          *DynamicFlow `json:"dynamicFlow,omitempty"`
 	// Context scopes which context files feed this agent's system prompt
 	// instead of the global contextPaths (paths, replace/append mode, and
 	// the nested-disclosure opt-out). Defined in internal/contextfile so

@@ -50,6 +50,11 @@ func composeRun(t *testing.T, input string, dispatch func(context.Context, ToolC
 
 func TestMCPComposePlanRejectsBeforeDispatch(t *testing.T) {
 	cases := map[string]string{
+		"describe with plan":    strings.Replace(composeTestPlan, `"steps":`, `"describe":{},"steps":`, 1),
+		"null parallel flag":    strings.Replace(composeTestPlan, `"steps":`, `"parallel":null,"steps":`, 1),
+		"query and exact names": `{"describe":{"query":"read","tools":["get"]}}`,
+		"duplicate names":       `{"describe":{"tools":["get","get"]}}`,
+		"mixed shape selection": strings.Replace(composeTestPlan, `"fields":`, `"shape":"","fields":`, 1),
 		"trailing value":        composeTestPlan + `{}`,
 		"duplicate key":         strings.Replace(composeTestPlan, `"arguments":{}`, `"arguments":{"id":1,"id":2}`, 1),
 		"duplicate escaped key": strings.Replace(composeTestPlan, `"arguments":{}`, `"arguments":{"id":1,"\u0069d":2}`, 1),
@@ -680,5 +685,102 @@ func TestMCPComposeCandidateSchema(t *testing.T) {
 	next := tool.Info().Parameters["steps"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["tool"].(map[string]any)
 	if !reflect.DeepEqual(next["enum"], []string{"catalog_get", "gitlab_read"}) {
 		t.Fatalf("schema mutation affected tool: %v", next)
+	}
+}
+
+func TestMCPComposeDescribeAndObserveShape(t *testing.T) {
+	ctx := WithCompositionRuntime(context.Background(), CompositionRuntime{
+		Check: func(context.Context, string) error { return nil },
+		Catalog: func(context.Context) []CompositionToolDescription {
+			return []CompositionToolDescription{{Name: "catalog_get", Description: "Get JSON",
+				Input: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []string{"id"}}}}
+		},
+		Dispatch: func(context.Context, ToolCall) CompositionChildOutcome {
+			t.Error("describe dispatched an MCP call")
+			return CompositionChildOutcome{}
+		},
+	})
+	response, err := NewMCPComposeTool().Run(ctx, ToolCall{Input: `{"describe":{"query":"catalog JSON"}}`})
+	if err != nil || response.IsError || !strings.Contains(response.Content, `"id":{"type":"string","required":true}`) ||
+		!strings.Contains(response.Content, `"declaredOutput":null`) {
+		t.Fatalf("describe: %s (%v)", response.Content, err)
+	}
+
+	input := strings.Replace(composeTestPlan, `"fields":{"id":"/id"}`, `"shape":"/items"`, 1)
+	response, envelope, err := composeRun(t, input, func(context.Context, ToolCall) CompositionChildOutcome {
+		return composeGood(`{"items":[{"id":"private-value","enabled":true}],"unselected":"unseen"}`)
+	})
+	if err != nil || !envelope.Complete || strings.Contains(response.Content, "private-value") ||
+		strings.Contains(response.Content, "unselected") ||
+		!strings.Contains(response.Content, `"items":{"type":"object","properties":{"enabled":{"type":"boolean"},"id":{"type":"string"}}}`) {
+		t.Fatalf("observed shape: %s (%v)", response.Content, err)
+	}
+}
+
+func TestMCPComposeParallelFailurePreservesOrder(t *testing.T) {
+	const input = `{"parallel":true,"steps":[
+		{"id":"a","tool":"get","arguments":{"n":1},"select":{"fields":{"id":"/id"}}},
+		{"id":"b","tool":"get","arguments":{"n":2},"select":{"fields":{"id":"/missing"}}},
+		{"id":"c","tool":"get","arguments":{"n":3},"select":{"fields":{"id":"/id"}}},
+		{"id":"d","tool":"get","arguments":{"n":4},"select":{"fields":{"id":"/id"}}}
+	],"return":["a","b","c","d"]}`
+	ready := make(chan struct{}, 3)
+	release := make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ctx = WithCompositionRuntime(ctx, CompositionRuntime{
+		Check: func(context.Context, string) error { return nil },
+		Dispatch: func(ctx context.Context, call ToolCall) CompositionChildOutcome {
+			if call.Input == `{"n":4}` {
+				t.Error("started next group after a failed projection")
+				return composeGood(`{"id":4}`)
+			}
+			ready <- struct{}{}
+			select {
+			case <-release:
+				return composeGood(`{"id":1}`)
+			case <-ctx.Done():
+				return CompositionChildOutcome{ControlErr: ctx.Err()}
+			}
+		},
+	})
+	finished := make(chan ToolResponse, 1)
+	go func() {
+		response, _ := NewMCPComposeTool().Run(ctx, ToolCall{ID: "outer", Input: input})
+		finished <- response
+	}()
+	for i := 0; i < 3; i++ {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("independent reads failed to start concurrently")
+		}
+	}
+	close(release)
+	response := <-finished
+	var envelope composeEnvelope
+	if err := json.Unmarshal([]byte(response.Content), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	statuses := []string{}
+	for _, step := range envelope.Steps {
+		statuses = append(statuses, step.Status)
+	}
+	if !response.IsError || envelope.Error.Code != "projection_failed" || envelope.Error.Step != "b" ||
+		!reflect.DeepEqual(statuses, []string{"ok", "failed", "discarded", "skipped"}) ||
+		len(envelope.Results) != 1 || envelope.Results["a"] == nil || response.Composition.Progressed != 3 {
+		t.Fatalf("unexpected result: %s, %+v", response.Content, response.Composition)
+	}
+}
+
+func TestComposeDescribeWideToolStillListed(t *testing.T) {
+	properties := map[string]any{}
+	for i := 0; i < 32; i++ {
+		properties[fmt.Sprintf("%02d%s", i, strings.Repeat("<", 60))] = map[string]any{"type": "string"}
+	}
+	schema := map[string]any{"type": "object", "properties": properties}
+	got := composeDescribeCatalog([]CompositionToolDescription{{Name: "wide", Input: schema, Output: schema}}, composeDescribe{})
+	if len(got.Content) > 8192 || !strings.Contains(got.Content, `"tool":"wide"`) || !strings.Contains(got.Content, `"limited":true`) {
+		t.Fatal(got.Content)
 	}
 }

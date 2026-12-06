@@ -23,15 +23,13 @@ func (app *App) AbortSessionTree(ctx context.Context, sessionID string, cancel f
 //     sessions, fall back to [sessionID].
 //  2. Kill every running `task async` subagent in it, SuppressResume first.
 //  3. cancel(sessionID).
-//  4. Kill pass again.
-//  5. cancel every other descendant.
+//  4. Cancel every other descendant.
+//  5. Kill tasks registered while the runs were being cancelled.
 //
 // The order exists because an async task must carry SuppressResume before the
 // session it would resume can go idle; otherwise its completion auto-resumes
-// the session the abort just stopped. The second kill pass NARROWS the window
-// for a task spawned meanwhile, it does not close it: a spawn whose subagent
-// run started before that pass but whose reg.Register (agent-tool-async.go,
-// after RunWith) lands after it is still missed. Returns the kills made.
+// the session the abort just stopped. A spawn registered after the final
+// pass observes its cancelled parent during registration and suppresses resume.
 func abortSessionTree(ctx context.Context, sessions session.Service, reg task.Registry, cancel func(string), sessionID string) int {
 	ids := []string{sessionID}
 	if sessions != nil {
@@ -46,7 +44,6 @@ func abortSessionTree(ctx context.Context, sessions session.Service, reg task.Re
 	if cancel != nil {
 		cancel(sessionID)
 	}
-	killed += killRunningAsyncSubagents(reg, ids)
 	if cancel == nil {
 		return killed
 	}
@@ -55,7 +52,7 @@ func abortSessionTree(ctx context.Context, sessions session.Service, reg task.Re
 			cancel(id)
 		}
 	}
-	return killed
+	return killed + killRunningAsyncSubagents(reg, ids)
 }
 
 // descendantSessionIDs returns sessionID and every session beneath it in the

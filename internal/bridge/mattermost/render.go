@@ -88,13 +88,11 @@ func (a *Adapter) SendInteractiveMultiSelect(ctx context.Context, peer bridge.Pe
 var errMultiSelectNotSupported = errors.New("mattermost: multi-select is not supported; falls back to numbered text")
 
 // errActionURLUnavailable is returned by SendInteractiveQuestion when
-// the adapter has no orchestrator URL to derive an attachment-action
-// integration.url from. Per specs/mattermost-question-actions/spec.md
-// ("A missing action URL falls back to text rather than rendering a
-// dead button"), failing the send — not posting a widget with an empty
-// URL — is what makes the question router's tryInteractiveSend fall
-// back to numbered text.
-var errActionURLUnavailable = errors.New("mattermost: no orchestrator action URL configured (OPENCODE_BRIDGE_REGISTRAR_URL unset)")
+// the adapter has no public action base (or compatibility registrar base)
+// from which to derive an attachment-action integration.url. Failing the
+// send — not posting a widget with an empty URL — makes the question
+// router's tryInteractiveSend fall back to numbered text.
+var errActionURLUnavailable = errors.New("mattermost: no action URL configured (OPENCODE_BRIDGE_ACTION_URL_BASE and OPENCODE_BRIDGE_REGISTRAR_URL unset)")
 
 // errActionSecretUnavailable is returned by SendInteractiveQuestion when
 // the adapter has an action URL but no shared secret to key the action
@@ -121,13 +119,13 @@ var errActionSecretUnavailable = errors.New("mattermost: no action-token secret 
 // the click before acting on it (Mattermost message actions carry no
 // platform signature of their own).
 //
-// Returns errActionURLUnavailable when the adapter has no action URL
-// (the pod's OPENCODE_BRIDGE_REGISTRAR_URL is unset), or
-// errActionSecretUnavailable when it has no secret to key the token with
-// (OPENCODE_BRIDGE_REGISTRAR_PASSWORD unset). Both are SEND FAILURES,
-// not degraded posts, so the question router falls back to numbered text
-// instead of posting a button that submits nowhere — or one whose token
-// any observer could forge.
+// Returns errActionURLUnavailable when the adapter has no effective action
+// URL (both OPENCODE_BRIDGE_ACTION_URL_BASE and its registrar fallback are
+// unset), or errActionSecretUnavailable when it has no secret to key the
+// token with (OPENCODE_BRIDGE_REGISTRAR_PASSWORD unset). Both are SEND
+// FAILURES, not degraded posts, so the question router falls back to
+// numbered text instead of posting a button that submits nowhere — or one
+// whose token any observer could forge.
 func (a *Adapter) SendInteractiveQuestion(ctx context.Context, peer bridge.PeerRef, prompt string, choices []bridge.QuestionChoice) (string, error) {
 	parsed := ParsePeerID(peer.PeerID)
 	if parsed.ChannelID == "" {

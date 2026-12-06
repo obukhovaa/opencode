@@ -486,6 +486,11 @@ func generateSchema() map[string]any {
 					"description": "Cap, in estimated tokens, on the history this agent's compaction sends the summarizer (the transcript since the previous summary; the oldest messages are dropped first). The budget is min(0.9 x summarizer context window, this value). Precedence: the agent's frontmatter value, then agents.<id>, then agents.summarizer, so set on the summarizer agent it applies to every agent without its own value. Unset means only the summarizer's own context window limits it.",
 					"minimum":     1,
 				},
+				"answerBeforeQuestion": map[string]any{
+					"type":        "boolean",
+					"description": "Hold back a 'question' call, once per user message, when since that message the agent has called another tool but written no reply text the user can see. The call is not shown; the model gets a non-error result telling it to write its answer as reply text first, then ask again. Skipped where questions are auto-answered. Flow steps inherit it from their agent.",
+					"default":     false,
+				},
 				"toolCallTimeoutSeconds": map[string]any{
 					"type":        "integer",
 					"description": "Bound, in seconds, on one tool call in this agent's loop. Past it the call is cancelled and abandoned and the model receives an error result. task, question and bash are exempt; an MCP tool gets at least its server's callToolTimeoutSeconds plus 60 s. 0 disables the bound. Unset inherits the top-level toolCallTimeoutSeconds.",
@@ -796,11 +801,15 @@ func generateSchema() map[string]any {
 	schema["properties"].(map[string]any)["mcpComposition"] = map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"description":          "Disabled-by-default bounded MCP read composition. Also requires an agent to grant the exact mcp_compose tool name.",
+		"description":          "Bounded MCP read composition. Requires an agent to grant the exact mcp_compose tool name.",
 		"properties": map[string]any{
+			"mode": map[string]any{
+				"type": "string", "enum": []string{config.MCPCompositionAllowlist, config.MCPCompositionAuto}, "default": config.MCPCompositionAllowlist,
+				"description": "allowlist requires exact reviewed readTools. auto also accepts already-granted MCP tools explicitly annotated read-only by configured servers.",
+			},
 			"readTools": map[string]any{
 				"type": "array", "uniqueItems": true, "default": []string{},
-				"description": "Exact operator-reviewed read-only MCP tool names. No wildcard grants or inferred read-only classification. Empty disables composition.",
+				"description": "Exact operator-reviewed read-only MCP tool names. Empty disables composition in allowlist mode. An explicit false read-only annotation always vetoes eligibility.",
 				"items":       map[string]any{"type": "string", "minLength": 1, "maxLength": 256, "pattern": `^[^\s\x00-\x1F\x7F*?\[\]{}]+$`},
 			},
 		},
@@ -1358,9 +1367,9 @@ func generateSchema() map[string]any {
 				"type":        "object",
 				"description": "Per-platform channel configuration. See docs/bridge.md for field details.",
 				"properties": map[string]any{
-					"telegram":   map[string]any{"type": "object", "description": "Telegram channel configuration."},
-					"slack":      map[string]any{"type": "object", "description": "Slack channel configuration."},
-					"mattermost": map[string]any{"type": "object", "description": "Mattermost channel configuration."},
+					"telegram":   nativeBridgeChannelSchema("Telegram", "bots"),
+					"slack":      nativeBridgeChannelSchema("Slack", "apps"),
+					"mattermost": nativeBridgeChannelSchema("Mattermost", "instances"),
 					"external": map[string]any{
 						"type":        "object",
 						"description": "External relay channel configuration.",
@@ -1473,5 +1482,18 @@ func allowEnvironmentReferences(node map[string]any) {
 	node["anyOf"] = []map[string]any{
 		literal,
 		{"type": "string", "pattern": `\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\}`, "description": "Environment reference; the resolved value is validated at runtime."},
+	}
+}
+
+func nativeBridgeChannelSchema(platform, collection string) map[string]any {
+	return map[string]any{
+		"type": "object", "description": platform + " channel configuration.",
+		"properties": map[string]any{collection: map[string]any{
+			"type": "array", "items": map[string]any{
+				"type": "object", "properties": map[string]any{
+					"disableCommands": map[string]any{"type": "boolean", "default": false, "description": "Refuse built-in chat commands for this identity."},
+				},
+			},
+		}},
 	}
 }

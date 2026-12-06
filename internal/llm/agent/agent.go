@@ -246,6 +246,9 @@ type agent struct {
 	// selfCompact is the agent's compact_session setting; see
 	// compaction_self.go.
 	selfCompact config.SelfCompact
+	// answerBeforeQuestion turns on the question reply guard; see
+	// question_guard.go.
+	answerBeforeQuestion bool
 	// compactionBackoff throttles auto-compaction after a failed summarizer
 	// call; see compaction_backoff.go.
 	compactionBackoff compactionBackoffs
@@ -386,6 +389,7 @@ func newAgent(
 		toolCallTimeoutSeconds:   agentInfo.ToolCallTimeoutSeconds,
 		selfCompact:              selfCompactSettings(agentInfo),
 		maxParallelTasks:         agentInfo.MaxParallelTasks,
+		answerBeforeQuestion:     agentInfo.RequiresAnswerBeforeQuestion(),
 	}
 
 	// Message-delivery mode moves the output schema out of the tool block (which
@@ -2243,6 +2247,8 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	}
 
 	ctx = tools.WithCompositionRuntime(ctx, tools.CompositionRuntime{
+		Catalog:         a.compositionCatalog,
+		DisableParallel: !a.allowParallelism,
 		Check: func(childCtx context.Context, name string) error {
 			_, err := a.compositionChildTool(childCtx, name)
 			return err
@@ -2267,6 +2273,9 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	var parallelGroup []toolEntry
 	var sequentialGroup []toolEntry
 
+	// questionHeldBack keeps the guard to one call per message; across
+	// messages its own earlier result in the history does (question_guard.go).
+	questionHeldBack := false
 	allToolCalls := make([]tools.ToolCall, len(toolCalls))
 	for i, tc := range toolCalls {
 		allToolCalls[i] = tools.ToolCall{ID: tc.ID, Name: tc.Name, Input: tc.Input}
@@ -2301,6 +2310,18 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 				Name:       toolCall.Name,
 				Content:    fmt.Sprintf("Tool not found: %s", toolCall.Name),
 				IsError:    true,
+			})
+			unexecuted[i] = true
+			continue
+		}
+
+		if toolCall.Name == tools.QuestionToolName && !questionHeldBack && a.holdBackQuestion(sessionID, msgHistory, assistantMsg) {
+			questionHeldBack = true
+			logging.Info("Holding back a question the user would see without a reply", "session_id", sessionID, "agent", a.agentID)
+			record(i, message.ToolResult{
+				ToolCallID: toolCall.ID,
+				Name:       toolCall.Name,
+				Content:    questionHeldBackMessage,
 			})
 			unexecuted[i] = true
 			continue

@@ -137,6 +137,8 @@ Health snapshot: `curl http://127.0.0.1:3456/router/health` (per-adapter `status
 - Required Slack app scopes: `chat:write`, `app_mentions:read`, `im:history`, `files:read`, `files:write`, `users:read` (each message's author is looked up via `users.info`; without the scope the lookup fails, is logged, and is retried every 5 minutes per author). Add `users:read.email` to attribute each turn's telemetry to the author's email address; without it traces carry the Slack user id (see [Requester](telemetry.md#requester)). Event subscriptions: `app_mention`, `message.im`.
 - Peer ID formats: `D<id>` (DM), `C<id>` (channel — auto-mutates to `C<id>|<thread_ts>` after first outbound), `C<id>|<thread_ts>` (existing thread), `U<id>` (user — auto-resolved to DM via `conversations.open` before persistence).
 
+Set `disableCommands: true` on an entry in `slack.apps`, `telegram.bots`, or `mattermost.instances` to accept conversations while refusing built-in bridge commands and their aliases for that identity. Other identities use their own settings.
+
 ### Mattermost
 
 ```json
@@ -157,14 +159,15 @@ Health snapshot: `curl http://127.0.0.1:3456/router/health` (per-adapter `status
 - WebSocket + REST hand-rolled (no third-party Mattermost SDK; avoids ~272 transitive deps).
 - Peer ID formats: `<channelId>` (DM/channel — auto-mutates to `<channelId>|<rootPostId>` on first outbound), `<channelId>|<rootPostId>` (existing thread), 26-char user-id (auto-resolved to DM via `channels/direct`).
 - Reconnect: 1s → 30s exponential backoff, 20 attempts max. After exhaustion the adapter is marked `error` in `/router/health`.
-- Interactive question UI: **single-select only**, and only when the pod knows where the orchestrator lives. Each choice renders as an `attachment.actions` button whose `integration.url` points at the orchestrator's `/router/mattermost/attachment-action`, with an `integration.context` of `{peerId, requestId, choice, token}`. Requires both:
+- Interactive question UI: **single-select only**, and only when the pod has an effective action URL. Each choice renders as an `attachment.actions` button whose `integration.url` points at the orchestrator's `/router/mattermost/attachment-action`, with an `integration.context` of `{peerId, requestId, choice, token}`. Configuration:
 
   | Env var | Purpose |
   |---------|---------|
-  | `OPENCODE_BRIDGE_REGISTRAR_URL` | Base URL the button's `integration.url` is derived from. |
+  | `OPENCODE_BRIDGE_ACTION_URL_BASE` | Externally callable base URL for the button's `integration.url`. When non-empty after trimming, it takes precedence over the registrar URL. The adapter trims trailing slashes and appends the fixed action path. |
+  | `OPENCODE_BRIDGE_REGISTRAR_URL` | Internal runner-registration base URL. It remains unchanged and is only a compatibility fallback for the button URL when the dedicated action base is unset or blank. |
   | `OPENCODE_BRIDGE_REGISTRAR_PASSWORD` | Shared orchestrator↔runner secret keying the action token (an HMAC-SHA256 over channel, identity, peerId, requestId and choice — Mattermost message actions carry no platform signature of their own). |
 
-  If **either** is unset the send fails and that peer falls back to numbered text. This is deliberate: a button with no URL submits nowhere, and a token keyed with an empty secret is forgeable by anyone who can read the message, so neither is posted.
+  If **no effective action URL** or **no action secret** is available the send fails and that peer falls back to numbered text. This is deliberate: a button with no URL submits nowhere, and a token keyed with an empty secret is forgeable by anyone who can read the message, so neither is posted.
 
 - Multi-select prompts always use the numbered-text / comma-separated-reply fallback — Mattermost attachment actions have no multi-select-with-apply semantics.
 
@@ -408,7 +411,7 @@ When `questionMode: "interactive"` is set and the agent calls the `question` too
 
 - **Slack** — `chat.postMessage` with an actions block (one button per option).
 - **Telegram** — `sendMessage` with `reply_markup.inline_keyboard` (one row per option).
-- **Mattermost** — `attachment.actions` buttons for single-select, when `OPENCODE_BRIDGE_REGISTRAR_URL` and `OPENCODE_BRIDGE_REGISTRAR_PASSWORD` are both set; numbered-text fallback otherwise, and always for multi-select. See the per-channel notes above.
+- **Mattermost** — `attachment.actions` buttons for single-select, when an effective action URL (`OPENCODE_BRIDGE_ACTION_URL_BASE`, with `OPENCODE_BRIDGE_REGISTRAR_URL` as fallback) and `OPENCODE_BRIDGE_REGISTRAR_PASSWORD` are both set; numbered-text fallback otherwise, and always for multi-select. See the per-channel notes above.
 - **External** — a `question` relay frame carrying `requestId`, the choices, and the `multiple` / `custom` flags; the consumer renders it however it likes and answers against `requestId`.
 
 Button click callbacks are normalized into the same `bridge.Inbound` shape as text replies, so the agent's question-reply parsing works identically across platforms. Fallback to numbered text is per-peer — if Slack's `chat.postMessage` errors, only that peer falls back; other peers in a multi-reviewer session still get buttons.
