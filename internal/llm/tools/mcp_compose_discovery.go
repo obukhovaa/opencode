@@ -163,7 +163,7 @@ func composeDescribeCatalog(catalog []CompositionToolDescription, request compos
 			continue
 		}
 		result.Matches++
-		if result.Limited || len(result.Tools) >= 8 {
+		if len(result.Tools) >= 8 {
 			result.Limited = true
 			continue
 		}
@@ -180,8 +180,16 @@ func composeDescribeCatalog(catalog []CompositionToolDescription, request compos
 		}
 		encoded, _ := json.Marshal(view)
 		if usedBytes+len(encoded) > 8*1024-256 {
-			result.Limited = true
-			continue
+			// A wide schema must not make its own tool undiscoverable.
+			view.Input = composeShape{Type: view.Input.Type, Limited: true}
+			if view.Output != nil {
+				view.Output = &composeShape{Type: view.Output.Type, Limited: true}
+			}
+			encoded, _ = json.Marshal(view)
+			if usedBytes+len(encoded) > 8*1024-256 {
+				result.Limited = true
+				continue
+			}
 		}
 		usedBytes += len(encoded)
 		result.Tools = append(result.Tools, view)

@@ -772,3 +772,15 @@ func TestMCPComposeParallelFailurePreservesOrder(t *testing.T) {
 		t.Fatalf("unexpected result: %s, %+v", response.Content, response.Composition)
 	}
 }
+
+func TestComposeDescribeWideToolStillListed(t *testing.T) {
+	properties := map[string]any{}
+	for i := 0; i < 32; i++ {
+		properties[fmt.Sprintf("%02d%s", i, strings.Repeat("<", 60))] = map[string]any{"type": "string"}
+	}
+	schema := map[string]any{"type": "object", "properties": properties}
+	got := composeDescribeCatalog([]CompositionToolDescription{{Name: "wide", Input: schema, Output: schema}}, composeDescribe{})
+	if len(got.Content) > 8192 || !strings.Contains(got.Content, `"tool":"wide"`) || !strings.Contains(got.Content, `"limited":true`) {
+		t.Fatal(got.Content)
+	}
+}
