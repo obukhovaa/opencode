@@ -33,10 +33,10 @@ func TestConfig_AnswerBeforeQuestionViperRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("agent 'pianoai' not loaded under its case-folded key; agents: %v", cfg.Agents)
 	}
-	if !piano.AnswerBeforeQuestion {
+	if piano.AnswerBeforeQuestion == nil || !*piano.AnswerBeforeQuestion {
 		t.Error("pianoai answerBeforeQuestion = false, want true")
 	}
-	if cfg.Agents[AgentCoder].AnswerBeforeQuestion {
+	if cfg.Agents[AgentCoder].AnswerBeforeQuestion != nil {
 		t.Error("coder answerBeforeQuestion = true, want false (unset is off)")
 	}
 }

@@ -56,7 +56,7 @@ type AgentInfo struct {
 	// AnswerBeforeQuestion mirrors config.Agent.AnswerBeforeQuestion: the
 	// opt-in guard that holds back a question the user would see without
 	// any reply text since their message.
-	AnswerBeforeQuestion bool                `yaml:"answerBeforeQuestion,omitempty"`
+	AnswerBeforeQuestion *bool               `yaml:"answerBeforeQuestion,omitempty"`
 	DynamicFlow          *config.DynamicFlow `yaml:"dynamicFlow,omitempty"`
 	// LangfusePromptPath references this agent's system prompt in Langfuse
 	// Prompt Management instead of carrying its text. For a markdown agent
@@ -239,7 +239,7 @@ func newRegistry() Registry {
 		if a.SelfCompact != nil && a.SelfCompact.Enabled {
 			args = append(args, "selfCompactMinTokens", a.SelfCompact.MinTokens)
 		}
-		if a.AnswerBeforeQuestion {
+		if a.RequiresAnswerBeforeQuestion() {
 			args = append(args, "answerBeforeQuestion", true)
 		}
 		logging.Info("Agent discovered", args...)
@@ -447,6 +447,10 @@ func (info AgentInfo) HasToolAccess() bool {
 	return true
 }
 
+func (info AgentInfo) RequiresAnswerBeforeQuestion() bool {
+	return info.AnswerBeforeQuestion != nil && *info.AnswerBeforeQuestion
+}
+
 func (info *AgentInfo) AllowsParallelToolUse() bool {
 	if info.ParallelToolUse == nil {
 		return true
@@ -630,8 +634,8 @@ func applyConfigOverrides(agents map[string]AgentInfo, cfg *config.Config) {
 		if agentCfg.SelfCompact != nil {
 			existing.SelfCompact = agentCfg.SelfCompact
 		}
-		if agentCfg.AnswerBeforeQuestion {
-			existing.AnswerBeforeQuestion = true
+		if agentCfg.AnswerBeforeQuestion != nil {
+			existing.AnswerBeforeQuestion = agentCfg.AnswerBeforeQuestion
 		}
 		if agentCfg.Name != "" {
 			existing.Name = agentCfg.Name
@@ -772,8 +776,8 @@ func mergeMarkdownIntoExisting(existing, md *AgentInfo) {
 	if md.SelfCompact != nil {
 		existing.SelfCompact = md.SelfCompact
 	}
-	if md.AnswerBeforeQuestion {
-		existing.AnswerBeforeQuestion = true
+	if md.AnswerBeforeQuestion != nil {
+		existing.AnswerBeforeQuestion = md.AnswerBeforeQuestion
 	}
 	// As in applyConfigOverrides: a prompt source replaces the source, so
 	// the two can never both be set on one registry entry.

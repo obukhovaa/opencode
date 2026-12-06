@@ -211,7 +211,7 @@ type Agent struct {
 	// AnswerBeforeQuestion holds back, once per user message, a question
 	// call made after another tool when the user has seen no reply text
 	// since their message; the model is told to answer first.
-	AnswerBeforeQuestion bool         `json:"answerBeforeQuestion,omitempty"`
+	AnswerBeforeQuestion *bool        `json:"answerBeforeQuestion,omitempty"`
 	DynamicFlow          *DynamicFlow `json:"dynamicFlow,omitempty"`
 	// Context scopes which context files feed this agent's system prompt
 	// instead of the global contextPaths (paths, replace/append mode, and

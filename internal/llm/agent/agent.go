@@ -381,7 +381,7 @@ func newAgent(
 		summarizerMaxInputTokens: agentInfo.SummarizerMaxInputTokens,
 		toolCallTimeoutSeconds:   agentInfo.ToolCallTimeoutSeconds,
 		selfCompact:              selfCompactSettings(agentInfo),
-		answerBeforeQuestion:     agentInfo.AnswerBeforeQuestion,
+		answerBeforeQuestion:     agentInfo.RequiresAnswerBeforeQuestion(),
 	}
 
 	// Message-delivery mode moves the output schema out of the tool block (which
