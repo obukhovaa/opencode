@@ -3,12 +3,10 @@
 ## Purpose
 
 Compose a small set of authorized MCP reads within one invocation while exposing only selected facts, provenance and explicit incompleteness to the model.
-
 ## Requirements
-
 ### Requirement: Explicit pilot eligibility
 
-The system SHALL expose `mcp_compose` only when the agent grants that exact tool name and `mcpComposition.readTools` contains operator-reviewed, exact MCP tool names. Implicit or wildcard grants SHALL NOT enable composition; eligibility SHALL check literal membership in the resolved `allowTools` or an exact true `tools` entry, rather than a helper that accepts wildcard grants. Each child SHALL also belong to the current agent's resolved MCP tools, remain eligible under current permissions and have no conflicting effective-name registration. Server annotations alone SHALL NOT authorize an endpoint; an explicitly false read-only hint SHALL make it ineligible. A configured, granted deferred child SHALL be resolvable internally without prior schema activation; composition SHALL preserve its existing activation state. Flow-step denyTools restrictions SHALL apply to the wrapper and every child. Composition SHALL NOT modify discovery state, the tool catalog, or tool serialization order. The enabled tool schema SHALL advertise the configured candidate endpoint names in a sorted, duplicate-free `steps[].tool` enum. This declaration SHALL NOT grant access or imply that a candidate is currently available; runtime eligibility checks SHALL remain authoritative.
+The system SHALL require the literal agent grant for `mcp_compose`. With omitted mode or `mode: allowlist`, only exact reviewed `readTools` are eligible and an empty list disables the tool. With `mode: auto`, an explicitly true read-only annotation on a configured MCP tool or an exact reviewed list entry makes the tool a candidate. An explicitly false annotation SHALL veto either route. Every child SHALL be in the current resolved MCP toolset, remain eligible under ordinary grants and permissions, have an unambiguous effective name and respect flow-step denies. Deferred tools SHALL be resolved without altering activation or provider schema order. Allowlist mode SHALL advertise a sorted and deduplicated candidate enum. Automatic mode SHALL use a stable schema and resolve its catalog at execution time.
 
 #### Scenario: Default configuration
 - **WHEN** composition is not explicitly enabled
@@ -20,7 +18,7 @@ The system SHALL expose `mcp_compose` only when the agent grants that exact tool
 - **AND** with the builtin disabled, the existing MCP tool retains ordinary dispatch behavior
 
 #### Scenario: Named endpoint is unavailable
-- **WHEN** a plan names an endpoint absent from either eligibility list or agent tools, or denied by the flow step
+- **WHEN** a plan names an endpoint ineligible under the active mode or absent from agent tools, or denied by the flow step
 - **THEN** the plan is rejected before its first child call
 
 #### Scenario: Deferred read without a prior search
@@ -29,9 +27,19 @@ The system SHALL expose `mcp_compose` only when the agent grants that exact tool
 - **THEN** the read SHALL execute through ordinary child controls
 - **AND** neither its activation state nor the model-visible serialized tool set SHALL change
 
+#### Scenario: No exact tools in automatic mode
+- **WHEN** an agent grants the wrapper in automatic mode without an endpoint list
+- **THEN** a granted tool with an explicit read-only annotation is eligible
+- **AND** an unreviewed tool with a missing or false annotation is ineligible
+
+#### Scenario: Reviewed override
+- **WHEN** an operator lists a granted tool without a read-only annotation
+- **THEN** the tool is eligible in both modes
+- **AND** an explicit false annotation still vetoes it
+
 ### Requirement: Bounded declarative input
 
-The tool SHALL accept `steps` and `return` only. Each step SHALL contain a unique `id`, exact `tool`, literal object `arguments`, required `select` and optional `bindings`. A binding SHALL contain `target`, an earlier `step` and `pointer`; it SHALL replace an existing argument location with that earlier projected value. Targets SHALL be distinct, nonoverlapping RFC6901 pointers below the argument root. Selection SHALL contain `fields`, or `rows`, `fields` and `limit`: 1–32 named RFC6901 field pointers and, for rows, an array pointer and limit of 1–100. Row pointers SHALL be relative to each row. Missing values SHALL fail; null SHALL remain valid. Numeric JSON IDs SHALL retain their exact value and numeric type through child requests and model-visible tool-call history.
+A read plan SHALL accept `steps`, `return` and optional boolean `parallel`. Each step SHALL contain a unique `id`, exact `tool`, literal object `arguments`, required `select` and optional `bindings`. A binding SHALL contain `target`, an earlier `step` and `pointer`; it SHALL replace an existing argument location with that earlier projected value. Targets SHALL be distinct, nonoverlapping RFC6901 pointers below the argument root. Value selection SHALL contain `fields`, or `rows`, `fields` and `limit`: 1–32 named RFC6901 field pointers and, for rows, an array pointer and limit of 1–100. Row pointers SHALL be relative to each row. Missing values SHALL fail; null SHALL remain valid. Numeric JSON IDs SHALL retain their exact value and numeric type through child requests and model-visible tool-call history.
 
 IDs SHALL match `[A-Za-z][A-Za-z0-9_-]{0,63}`; tool names SHALL be nonempty and at most 256 UTF-8 bytes, projection field names 1–64 UTF-8 bytes, and pointers at most 1024 UTF-8 bytes. `return` SHALL contain 1–8 distinct existing IDs. Pointer overlap SHALL be checked after escape decoding; array indices SHALL be canonical nonnegative decimal indices without leading zeros, and `-` SHALL NOT be an array target. Literal target existence SHALL be checked before execution; earlier-result pointer existence SHALL be checked when that result is available.
 
@@ -49,7 +57,6 @@ The tool SHALL reject unknown keys, duplicate JSON keys, invalid references, inv
 - **WHEN** a selected field is absent
 - **THEN** projection fails explicitly rather than substituting null
 - **AND** an explicitly present null value remains selectable
-
 
 #### Scenario: Normalized MCP object differs from REST
 - **WHEN** a caller selects `/sha` from an MCP object containing only `/diff_refs/head_sha`
@@ -119,7 +126,7 @@ The tool SHALL enforce at most 8 steps/calls, 32 KiB UTF-8 input, nesting depth 
 
 ### Requirement: Results expose provenance and incompleteness
 
-The result SHALL include `complete`, requested completed `results`, and ordered `steps` with each step's `id`, `tool` and `status` (`ok`, `failed`, `skipped`). Row selections SHALL include `totalRows`, `returnedRows` and `limited`. Selection beyond the row limit SHALL return the first N rows in server order, set `limited:true` and `complete:false`, without constituting a tool failure. Projection failures SHALL additionally include `error.selection` diagnostics containing only caller-supplied selection source, field names and pointers, static reasons (`path_not_found` or `expected_array`), and zero-based row indices where applicable. Diagnostics SHALL NOT disclose response keys or values. Field failures SHALL be sorted by field name; object selection SHALL report all failed fields and row selection SHALL report all failed fields in the first failing selected row. Tool guidance SHALL direct callers to observed MCP response paths and ordinary tool inspection for unknown shapes rather than repeated selector guesses. Other failures SHALL stop the plan, mark remaining steps skipped, include an error `code`, `step` and static message of at most 256 UTF-8 bytes that does not echo server payloads or bound values, and set the outer error flag. Human rejection and cancellation SHALL retain their ordinary control outcomes alongside the partial response and accumulated hook context; error propagation SHALL NOT discard that response/context or convert human rejection into a continuing model turn. Hook context SHALL remain visible under existing output bounds, separately from the projected-value budget.
+The result SHALL include `complete`, requested completed `results`, and ordered `steps` with each step's `id`, `tool` and `status` (`ok`, `failed`, `skipped`, or `discarded`). Row selections SHALL include `totalRows`, `returnedRows` and `limited`. Selection beyond the row limit SHALL return the first N rows in server order, set `limited:true` and `complete:false`, without constituting a tool failure. Projection failures SHALL additionally include `error.selection` diagnostics containing only caller-supplied selection source, field names and pointers, static reasons (`path_not_found` or `expected_array`), and zero-based row indices where applicable. Diagnostics SHALL NOT disclose response keys or values. Field failures SHALL be sorted by field name; object selection SHALL report all failed fields and row selection SHALL report all failed fields in the first failing selected row. Tool guidance SHALL direct callers to observed MCP response paths and bounded shape inspection for unknown shapes rather than repeated selector guesses. Other failures SHALL stop the plan, mark unstarted steps skipped and unconsumed parallel siblings discarded, include an error `code`, `step` and static message of at most 256 UTF-8 bytes that does not echo server payloads or bound values, and set the outer error flag. Human rejection and cancellation SHALL retain their ordinary control outcomes alongside the partial response and accumulated hook context; error propagation SHALL NOT discard that response/context or convert human rejection into a continuing model turn. Hook context SHALL remain visible under existing output bounds, separately from the projected-value budget.
 
 #### Scenario: Partial rows
 - **WHEN** a selection requests 10 rows from an array of 12
@@ -154,3 +161,31 @@ For each positive workflow, composed result-content UTF-8 bytes including envelo
 #### Scenario: Successful fixture report
 - **WHEN** all correctness and volume gates pass
 - **THEN** the report records exact byte totals, full-request deltas and scripted intermediate decisions avoided, while limiting rollout eligibility to one explicitly configured pilot agent
+
+### Requirement: Bounded shape discovery
+
+A standalone `describe` request SHALL find available composable tools by names or an optional text query within the current resolved and granted MCP catalog and applicable step restrictions. It SHALL return a bounded, deterministic view of input and declared output properties. Missing output metadata SHALL be identified as absent. Discovery SHALL issue no MCP tool calls and SHALL leave deferred activation unchanged.
+
+A plan MAY select `shape` with an RFC6901 pointer as its sole selection form. It SHALL return a bounded structural description of the selected post-hook JSON, including field names and types and a sampled array item shape where present. It SHALL exclude scalar values and mark truncated shape views. A shape selection SHALL use the normal projection budget and SHALL NOT be a binding source. Missing pointers and unsupported child outputs SHALL retain their ordinary failure behavior.
+
+#### Scenario: Discover a tool without a declared output schema
+- **WHEN** a caller describes an eligible read without output metadata and then explicitly requests an observed shape
+- **THEN** discovery reports the input shape and absence of declared output
+- **AND** the subsequent authorized read returns the post-hook structure without scalar values
+
+### Requirement: Bounded parallel reads
+
+A plan with `parallel: true` SHALL allow up to three consecutive independent unbound reads to run concurrently. Steps with bindings and repeated identical requests SHALL preserve ordered dispatch. Without the flag or when the agent disables parallel tool use, the plan SHALL remain sequential. Each admitted child SHALL use ordinary controls and be accounted once. Execution SHALL admit no later group after a failure or control stop. Enclosing timers SHALL pause only for intervals where every outstanding child is waiting on permission. Human denial SHALL still stop the turn.
+
+#### Scenario: Parallel group with a failure
+- **WHEN** the second entry in a parallel group fails
+- **THEN** the result retains the first requested projection and identifies the failure in plan order
+- **AND** any later admitted siblings are marked discarded and later groups do not start
+
+### Requirement: Spill-free hidden overflow and correlated diagnostics
+
+An oversized composition child SHALL fail with bounded byte diagnostics and SHALL NOT persist its unprojected response to scratch storage. When telemetry is enabled its child observations SHALL be children of the wrapper observation and SHALL carry only safe execution metadata.
+
+#### Scenario: Child result exceeds the MCP output cap
+- **WHEN** a hidden read exceeds its MCP response limit before projection
+- **THEN** the plan reports the actual bytes and applicable bound without writing a scratch file or recording its path

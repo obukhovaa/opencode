@@ -196,3 +196,7 @@ OpenSpec requirements and profile-scoped persistence.
 ## MCP composition
 
 `mcpComposition.mode` defaults to `allowlist`. This mode requires a nonempty `readTools` list of exact, case-sensitive, reviewed MCP endpoint names. Set `mode: "auto"` to also accept granted endpoints with an explicit read-only annotation from a configured MCP server. `readTools` is optional in auto mode and can include reviewed endpoints whose server supplies no annotation. An explicit false annotation always vetoes eligibility. Names must be nonempty, at most 256 bytes, and contain no whitespace, control characters or wildcard syntax. Duplicates are rejected. Agents must explicitly grant `mcp_compose` and already have access to every child. See [MCP read composition](mcp.md#bounded-read-composition-opt-in).
+
+### Mattermost callback URL
+
+`OPENCODE_BRIDGE_ACTION_URL_BASE` sets the externally reachable base URL for Mattermost question buttons. A blank value uses `OPENCODE_BRIDGE_REGISTRAR_URL`. See [bridge configuration](bridge.md).

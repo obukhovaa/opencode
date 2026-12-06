@@ -340,12 +340,13 @@ The interface signature is:
 
 ```go
 type InteractiveQuestionSender interface {
-    SendInteractiveQuestion(ctx context.Context, peer PeerRef, prompt string, choices []QuestionChoice) error
+    SendInteractiveQuestion(ctx context.Context, peer PeerRef, prompt string, choices []QuestionChoice) (resolvedPeer string, err error)
 }
 
 type QuestionChoice struct {
     Label string
     Value string
+    Custom bool
 }
 ```
 
@@ -355,7 +356,7 @@ Per-adapter support status in v1:
 
 - **Slack**: satisfies the interface via `chat.postMessage` + actions block (one button per choice).
 - **Telegram**: satisfies the interface via `sendMessage` + `reply_markup.inline_keyboard` (one row per choice).
-- **Mattermost**: does NOT satisfy the interface. Mattermost interactive attachments (`actions[].integration.url`) require a Mattermost-callable webhook URL that the bridge does not host without additional infrastructure. Mattermost peers always use the numbered-options text fallback.
+- **Mattermost** implements single-select buttons. The adapter SHALL use the trimmed `OPENCODE_BRIDGE_ACTION_URL_BASE`, falling back to the trimmed registrar URL when the override is blank. The registrar password signs the action token. Missing callback configuration or secret triggers the numbered-text fallback.
 
 #### Scenario: Slack adapter implements InteractiveQuestionSender
 
@@ -367,10 +368,15 @@ Per-adapter support status in v1:
 - **WHEN** the bridge type-asserts a Telegram adapter to `bridge.InteractiveQuestionSender`
 - **THEN** the assertion succeeds; calling `SendInteractiveQuestion` produces a `sendMessage` with `reply_markup.inline_keyboard` populated with one row per choice; clicking a button delivers a `callback_query` that the adapter normalizes into a `bridge.Inbound` whose `Text` is the clicked choice's `Value`
 
-#### Scenario: Mattermost adapter does NOT implement InteractiveQuestionSender
+#### Scenario: Public action base differs from the internal registrar
 
-- **WHEN** the bridge type-asserts a Mattermost adapter to `bridge.InteractiveQuestionSender`
-- **THEN** the assertion fails; the bridge's question router uses the numbered-options text fallback for every Mattermost peer regardless of `cfg.Router.QuestionMode`
+- **WHEN** both environment variables are set and a signed Mattermost button is rendered
+- **THEN** the button uses the public action base and registration uses the registrar URL
+
+#### Scenario: Single-setting deployment
+
+- **WHEN** the public override is absent or blank
+- **THEN** the adapter uses the registrar URL for its callback base and falls back to text if the effective URL or secret is missing
 
 ### Requirement: Outbound prose rendering never drops a message on formatting failure
 
