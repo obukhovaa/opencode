@@ -107,6 +107,33 @@ func TestMattermostSendInteractiveQuestionPostsButtons(t *testing.T) {
 	}
 }
 
+func TestNewNormalizesActionURLBase(t *testing.T) {
+	t.Parallel()
+	const want = "https://actions.example.com/router/mattermost/attachment-action"
+	tests := []struct {
+		name string
+		base string
+	}{
+		{name: "plain base", base: "https://actions.example.com"},
+		{name: "whitespace and trailing slashes", base: " \thttps://actions.example.com///\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := New(Identity{ID: "default", ServerURL: "https://mm.example.com", AccessToken: "tok"}, Options{
+				ActionURLBase: tt.base,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if a.actionURL != want {
+				t.Errorf("actionURL = %q, want %q", a.actionURL, want)
+			}
+		})
+	}
+}
+
 // TestMattermostActionTokenRoundTrips pins the exact construction
 // (HMAC-SHA256 over NUL-joined fields) so a change here is caught rather
 // than silently diverging from the orchestrator's verifying half.
@@ -216,8 +243,8 @@ func TestMattermostSendInteractiveQuestionRequiresActionSecret(t *testing.T) {
 	mock := newMockServer(t, mattermostTestBotUser())
 	a, err := New(Identity{ID: "default", ServerURL: mock.URL(), AccessToken: "tok"}, Options{
 		ActionURLBase: "https://orchestrator.example.com",
-		// ActionSecret deliberately unset — OPENCODE_BRIDGE_REGISTRAR_URL
-		// set while OPENCODE_BRIDGE_REGISTRAR_PASSWORD is not.
+		// ActionSecret deliberately unset — the action URL is set while
+		// OPENCODE_BRIDGE_REGISTRAR_PASSWORD is not.
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
