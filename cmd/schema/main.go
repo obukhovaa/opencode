@@ -486,6 +486,11 @@ func generateSchema() map[string]any {
 					"description": "Cap, in estimated tokens, on the history this agent's compaction sends the summarizer (the transcript since the previous summary; the oldest messages are dropped first). The budget is min(0.9 x summarizer context window, this value). Precedence: the agent's frontmatter value, then agents.<id>, then agents.summarizer, so set on the summarizer agent it applies to every agent without its own value. Unset means only the summarizer's own context window limits it.",
 					"minimum":     1,
 				},
+				"answerBeforeQuestion": map[string]any{
+					"type":        "boolean",
+					"description": "Hold back a 'question' call, once per user message, when since that message the agent has called another tool but written no reply text the user can see. The call is not shown; the model gets a non-error result telling it to write its answer as reply text first, then ask again. Skipped where questions are auto-answered. Flow steps inherit it from their agent.",
+					"default":     false,
+				},
 				"toolCallTimeoutSeconds": map[string]any{
 					"type":        "integer",
 					"description": "Bound, in seconds, on one tool call in this agent's loop. Past it the call is cancelled and abandoned and the model receives an error result. task, question and bash are exempt; an MCP tool gets at least its server's callToolTimeoutSeconds plus 60 s. 0 disables the bound. Unset inherits the top-level toolCallTimeoutSeconds.",
