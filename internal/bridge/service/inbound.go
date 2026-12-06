@@ -353,14 +353,8 @@ func (s *Service) handleChatCommand(ctx context.Context, in bridge.Inbound) *bri
 	if !ok {
 		return nil
 	}
-	if in.Peer.Channel == "slack" {
-		s.cfgMu.RLock()
-		app := findSlack(s.cfg, in.Peer.Identity)
-		disabled := app != nil && app.DisableCommands
-		s.cfgMu.RUnlock()
-		if disabled {
-			return replyText("Chat commands are disabled for this Slack app.")
-		}
+	if s.identityCommandsDisabled(in.Peer) {
+		return replyText("Chat commands are disabled for this identity.")
 	}
 	if in.Peer.Channel == externalChannel && !s.externalCommandAllowed(in.Command) {
 		logging.Info("bridge: refused a chat command on the external channel",
@@ -368,6 +362,23 @@ func (s *Service) handleChatCommand(ctx context.Context, in bridge.Inbound) *bri
 		return replyText(fmt.Sprintf("`/%s` is not available on this channel.", in.Command))
 	}
 	return h(ctx, in)
+}
+
+func (s *Service) identityCommandsDisabled(peer bridge.PeerRef) bool {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	switch peer.Channel {
+	case "slack":
+		app := findSlack(s.cfg, peer.Identity)
+		return app != nil && app.DisableCommands
+	case "telegram":
+		bot := findTelegram(s.cfg, peer.Identity)
+		return bot != nil && bot.DisableCommands
+	case "mattermost":
+		instance := findMattermost(s.cfg, peer.Identity)
+		return instance != nil && instance.DisableCommands
+	}
+	return false
 }
 
 // externalCommandAllowed reports whether a peer on the external channel

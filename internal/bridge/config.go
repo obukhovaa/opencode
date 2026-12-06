@@ -130,9 +130,10 @@ type TelegramChannelConfig struct {
 
 // TelegramIdentity is a single Telegram bot identity.
 type TelegramIdentity struct {
-	ID      string `json:"id"`
-	Token   string `json:"token,omitempty"`
-	Enabled bool   `json:"enabled"`
+	DisableCommands bool   `json:"disableCommands,omitempty"`
+	ID              string `json:"id"`
+	Token           string `json:"token,omitempty"`
+	Enabled         bool   `json:"enabled"`
 	// Access is "private" or "public". In private mode the bot only
 	// responds to peers in the allowlist; public mode accepts any peer
 	// who messages the bot.
@@ -189,11 +190,12 @@ type MattermostChannelConfig struct {
 
 // MattermostIdentity is a single Mattermost server connection.
 type MattermostIdentity struct {
-	ID            string `json:"id"`
-	ServerURL     string `json:"serverUrl,omitempty"`
-	AccessToken   string `json:"accessToken,omitempty"`
-	Enabled       bool   `json:"enabled"`
-	GroupsEnabled bool   `json:"groupsEnabled,omitempty"`
+	DisableCommands bool   `json:"disableCommands,omitempty"`
+	ID              string `json:"id"`
+	ServerURL       string `json:"serverUrl,omitempty"`
+	AccessToken     string `json:"accessToken,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	GroupsEnabled   bool   `json:"groupsEnabled,omitempty"`
 	// Access is "private" or "public" — same semantics as
 	// SlackIdentity.Access. See spec: mattermost-inbound-allowlist.
 	Access string `json:"access,omitempty"`

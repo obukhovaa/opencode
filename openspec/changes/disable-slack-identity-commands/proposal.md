@@ -15,3 +15,5 @@ Add an opt-in boolean on a Slack identity that refuses built-in bridge commands 
 ## Impact
 
 Slack bridge command dispatch, configuration schema, documentation and tests.
+
+The same per-identity option applies to Telegram bots and Mattermost instances.

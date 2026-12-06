@@ -1353,25 +1353,9 @@ func generateSchema() map[string]any {
 				"type":        "object",
 				"description": "Per-platform channel configuration. See docs/bridge.md for field details.",
 				"properties": map[string]any{
-					"telegram": map[string]any{"type": "object", "description": "Telegram channel configuration."},
-					"slack": map[string]any{
-						"type": "object", "description": "Slack channel configuration.",
-						"properties": map[string]any{
-							"apps": map[string]any{
-								"type": "array",
-								"items": map[string]any{
-									"type": "object",
-									"properties": map[string]any{
-										"disableCommands": map[string]any{
-											"type": "boolean", "default": false,
-											"description": "Refuse built-in chat commands for this Slack identity.",
-										},
-									},
-								},
-							},
-						},
-					},
-					"mattermost": map[string]any{"type": "object", "description": "Mattermost channel configuration."},
+					"telegram":   nativeBridgeChannelSchema("Telegram", "bots"),
+					"slack":      nativeBridgeChannelSchema("Slack", "apps"),
+					"mattermost": nativeBridgeChannelSchema("Mattermost", "instances"),
 					"external": map[string]any{
 						"type":        "object",
 						"description": "External relay channel configuration.",
@@ -1484,5 +1468,18 @@ func allowEnvironmentReferences(node map[string]any) {
 	node["anyOf"] = []map[string]any{
 		literal,
 		{"type": "string", "pattern": `\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\}`, "description": "Environment reference; the resolved value is validated at runtime."},
+	}
+}
+
+func nativeBridgeChannelSchema(platform, collection string) map[string]any {
+	return map[string]any{
+		"type": "object", "description": platform + " channel configuration.",
+		"properties": map[string]any{collection: map[string]any{
+			"type": "array", "items": map[string]any{
+				"type": "object", "properties": map[string]any{
+					"disableCommands": map[string]any{"type": "boolean", "default": false, "description": "Refuse built-in chat commands for this identity."},
+				},
+			},
+		}},
 	}
 }

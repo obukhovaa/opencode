@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
-### Requirement: Slack identities can disable built-in chat commands
+### Requirement: Native bridge identities can disable built-in chat commands
 
-A Slack identity with `disableCommands: true` SHALL refuse every recognized bridge chat command available to that channel before executing its handler. The refusal SHALL consume the command. Ordinary messages and unrecognized slash-prefixed text SHALL retain their usual handling.
+A Slack, Mattermost or Telegram identity with `disableCommands: true` SHALL refuse every recognized bridge chat command available to that channel before executing its handler. The refusal SHALL consume the command. Ordinary messages and unrecognized slash-prefixed text SHALL retain their usual handling.
 
 #### Scenario: Commands on a restricted Slack identity
 

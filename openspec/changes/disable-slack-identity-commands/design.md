@@ -1,6 +1,6 @@
 ## Decisions
 
-Check the live Slack identity configuration after recognizing a built-in command and before invoking its handler. Use the existing configuration read lock. A refusal is a handled reply, including for aliases and heartbeat commands, so it cannot fall through to an agent run. Unrecognized slash-prefixed messages follow the ordinary conversation path. The default boolean value preserves existing apps.
+Check the live channel identity configuration after recognizing a built-in command and before invoking its handler. Use the existing configuration read lock. A refusal is a handled reply, including for aliases and heartbeat commands, so it cannot fall through to an agent run. Unrecognized slash-prefixed messages follow the ordinary conversation path. The default boolean value preserves existing apps.
 
 ## Rollout
 
