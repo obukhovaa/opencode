@@ -2516,14 +2516,86 @@
             },
             "mattermost": {
               "description": "Mattermost channel configuration.",
+              "properties": {
+                "instances": {
+                  "items": {
+                    "properties": {
+                      "disableCommands": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "description": "Environment reference; the resolved value is validated at runtime.",
+                            "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\\}",
+                            "type": "string"
+                          }
+                        ],
+                        "default": false,
+                        "description": "Refuse built-in chat commands for this identity."
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "slack": {
               "description": "Slack channel configuration.",
+              "properties": {
+                "apps": {
+                  "items": {
+                    "properties": {
+                      "disableCommands": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "description": "Environment reference; the resolved value is validated at runtime.",
+                            "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\\}",
+                            "type": "string"
+                          }
+                        ],
+                        "default": false,
+                        "description": "Refuse built-in chat commands for this identity."
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "telegram": {
               "description": "Telegram channel configuration.",
+              "properties": {
+                "bots": {
+                  "items": {
+                    "properties": {
+                      "disableCommands": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "description": "Environment reference; the resolved value is validated at runtime.",
+                            "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\\}",
+                            "type": "string"
+                          }
+                        ],
+                        "default": false,
+                        "description": "Refuse built-in chat commands for this identity."
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             }
           },
