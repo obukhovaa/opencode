@@ -148,6 +148,12 @@ func EnqueueTaskCompletion(ctx context.Context, in CompletionInput) error {
 	if tk != nil && tk.FlowOwned {
 		return nil
 	}
+	// Likewise an explicit session abort (see Task.SuppressResume): the
+	// session was told to stop, not just this one task, so its completion
+	// must not auto-resume it either.
+	if tk != nil && tk.SuppressResume.Load() {
+		return nil
+	}
 	// The resumed turn works for whoever spawned the task, so its
 	// telemetry keeps that turn's requester and job args.
 	r := SkippedResume{ToolCallID: callID}

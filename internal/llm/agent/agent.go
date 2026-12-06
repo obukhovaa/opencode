@@ -252,6 +252,11 @@ type agent struct {
 	// compactionBackoff throttles auto-compaction after a failed summarizer
 	// call; see compaction_backoff.go.
 	compactionBackoff compactionBackoffs
+	// maxParallelTasks is the registry-merged per-agent cap on task-tool
+	// subagents running concurrently anywhere in a session rooted at this
+	// agent (config.Agent.MaxParallelTasks). Zero means unlimited; see
+	// session_task_limit.go.
+	maxParallelTasks int
 
 	titleProvider     provider.Provider
 	summarizeProvider provider.Provider
@@ -383,6 +388,7 @@ func newAgent(
 		summarizerMaxInputTokens: agentInfo.SummarizerMaxInputTokens,
 		toolCallTimeoutSeconds:   agentInfo.ToolCallTimeoutSeconds,
 		selfCompact:              selfCompactSettings(agentInfo),
+		maxParallelTasks:         agentInfo.MaxParallelTasks,
 		answerBeforeQuestion:     agentInfo.RequiresAnswerBeforeQuestion(),
 	}
 
@@ -988,6 +994,16 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 		// (openspec background-tasks: session-and-children scope).
 		ctx = context.WithValue(ctx, tools.ParentSessionIDContextKey, session.ParentSessionID)
 	}
+	// Ordinary (non-flow) sessions get their own hard subagent cap here —
+	// see session_task_limit.go for why this, and not RunWith, is the
+	// install point (it already has the session row) and for the
+	// precedence rule (an existing/flow limiter always wins; only the
+	// session's root run may originate one).
+	rootSessionID := session.RootSessionID
+	if rootSessionID == "" {
+		rootSessionID = sessionID
+	}
+	ctx = installSessionTaskLimit(ctx, rootSessionID, session.ParentSessionID == "", a.maxParallelTasks)
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, sessionID)
 	ctx = context.WithValue(ctx, tools.AgentIDContextKey, a.AgentID())
 	// Propagate the non-interactive marker onto the tool-execution ctx so

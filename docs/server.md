@@ -310,7 +310,14 @@ admission, not accepted from an arbitrary replacement origin body.
 Release takes `sessionId` and `jobId`. It refuses active turns and flow work;
 explicit suspension preserves the durable run for a later owner. Server shutdown
 cancels local execution before closing stores. `/session/{sessionID}/abort` also
-cancels a locally executing conversation flow.
+cancels a locally executing conversation flow, cancels the agent run of every
+descendant session in the subtree rooted at the aborted session (not just the one
+named — a descendant can have been auto-resumed independently on its own context),
+and kills every running `task async` subagent anywhere in that subtree (see
+[background-tasks.md](background-tasks.md#detached-subagents-are-bounded-by-the-step)) —
+an ordinary nested sync subagent is already covered, since it shares the aborted
+turn's own context. The bridge's `/stop` (and `/reset` when it owns the session)
+does the same; TUI Esc only interrupts the turn.
 
 The shared `/event` stream emits **`session.flow.*`**, with run and conversation
 identity, sequence, revision and ownership fence. These events never masquerade

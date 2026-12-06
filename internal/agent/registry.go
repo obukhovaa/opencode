@@ -53,6 +53,11 @@ type AgentInfo struct {
 	// SelfCompact mirrors config.Agent.SelfCompact: whether the agent gets
 	// the compact_session tool, and its token floor. Nil when unset.
 	SelfCompact *config.SelfCompact `yaml:"selfCompact,omitempty"`
+	// MaxParallelTasks mirrors config.Agent.MaxParallelTasks: the hard cap
+	// on task-tool subagents running concurrently anywhere in a session
+	// rooted at this agent. Zero inherits the default (unlimited).
+	MaxParallelTasks int `yaml:"maxParallelTasks,omitempty"`
+
 	// AnswerBeforeQuestion mirrors config.Agent.AnswerBeforeQuestion: the
 	// opt-in guard that holds back a question the user would see without
 	// any reply text since their message.
@@ -551,6 +556,7 @@ func registerBuiltins(agents map[string]AgentInfo, cfg *config.Config) {
 			b.ToolCallTimeoutSeconds = agentCfg.ToolCallTimeoutSeconds
 			b.SelfCompact = agentCfg.SelfCompact
 			b.DynamicFlow = agentCfg.DynamicFlow
+			b.MaxParallelTasks = agentCfg.MaxParallelTasks
 		}
 		agents[b.ID] = b
 	}
@@ -633,6 +639,9 @@ func applyConfigOverrides(agents map[string]AgentInfo, cfg *config.Config) {
 		}
 		if agentCfg.SelfCompact != nil {
 			existing.SelfCompact = agentCfg.SelfCompact
+		}
+		if agentCfg.MaxParallelTasks > 0 {
+			existing.MaxParallelTasks = agentCfg.MaxParallelTasks
 		}
 		if agentCfg.AnswerBeforeQuestion != nil {
 			existing.AnswerBeforeQuestion = agentCfg.AnswerBeforeQuestion
@@ -775,6 +784,9 @@ func mergeMarkdownIntoExisting(existing, md *AgentInfo) {
 	}
 	if md.SelfCompact != nil {
 		existing.SelfCompact = md.SelfCompact
+	}
+	if md.MaxParallelTasks > 0 {
+		existing.MaxParallelTasks = md.MaxParallelTasks
 	}
 	if md.AnswerBeforeQuestion != nil {
 		existing.AnswerBeforeQuestion = md.AnswerBeforeQuestion
@@ -1156,6 +1168,11 @@ func parseAgentMarkdown(path string) (*AgentInfo, error) {
 		logging.Warn("invalid summarizerMaxInputTokens in agent frontmatter, must be positive; ignoring it",
 			"agent", baseName, "path", path, "summarizer_max_input_tokens", agent.SummarizerMaxInputTokens)
 		agent.SummarizerMaxInputTokens = 0
+	}
+	if agent.MaxParallelTasks < 0 {
+		logging.Warn("invalid maxParallelTasks in agent frontmatter, must not be negative; treating as unlimited",
+			"agent", baseName, "path", path, "max_parallel_tasks", agent.MaxParallelTasks)
+		agent.MaxParallelTasks = 0
 	}
 	if agent.ToolCallTimeoutSeconds != nil && *agent.ToolCallTimeoutSeconds < 0 {
 		logging.Warn("invalid toolCallTimeoutSeconds in agent frontmatter, must not be negative; ignoring it",

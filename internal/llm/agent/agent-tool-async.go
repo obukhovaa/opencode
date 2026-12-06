@@ -62,7 +62,7 @@ func (b *agentTool) runAsync(
 
 	release, acquired := tools.AcquireFlowTask(ctx)
 	if !acquired {
-		return tools.NewTextErrorResponse("Dynamic flow parallel subagent limit reached; wait for existing tasks to finish."), nil
+		return tools.NewTextErrorResponse(fmt.Sprintf("Parallel subagent limit reached (%d); wait for a running task to finish.", tools.FlowTaskLimit(ctx))), nil
 	}
 	handedOff := false
 	defer func() {
@@ -141,13 +141,23 @@ func (b *agentTool) runAsync(
 		// The run already started; cancel it and roll up whatever it spent
 		// once it stops, so the claim is released only after its delta.
 		cancel()
+		handedOff = true
 		go func() {
+			defer release()
 			defer logging.RecoverPanic("agent.runAsync.unregistered", nil)
 			b.finishAsyncTaskRun(done, sessionID, taskSession.ID, baseline)
 		}()
 		_ = outputFile.Close()
 		_ = os.Remove(outputPath)
 		return tools.ToolResponse{}, fmt.Errorf("async task: register task: %w", err)
+	}
+
+	// Abort can cancel the spawning turn between RunWith and Register,
+	// before its kill pass could see this task. Finish the handoff so
+	// output, cost and the slot are still finalized by the waiter.
+	if !tk.FlowOwned && ctx.Err() != nil {
+		tk.SuppressResume.Store(true)
+		_ = reg.Kill(taskID)
 	}
 
 	syntheticInput := call.Input

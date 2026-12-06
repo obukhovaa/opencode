@@ -284,3 +284,54 @@ func TestStopKillsBackgroundTasksOfTheSession(t *testing.T) {
 		t.Errorf("another session's task state = %v, want running", other.State())
 	}
 }
+
+func TestStopKillsAsyncSubagentsOfTheWholeSessionTree(t *testing.T) {
+	task.ResetGlobalRegistry()
+	reg := task.NewRegistry(func() string { return t.TempDir() })
+	task.SetGlobalRegistry(reg)
+	t.Cleanup(task.ResetGlobalRegistry)
+
+	ag := &cancelStubAgent{busy: map[string]bool{}}
+	svc, _ := newCancelTestService(t, ag)
+	ctx := context.Background()
+	// The binding's session row may already exist (the store shares the db).
+	if _, err := svc.app.Sessions.Get(ctx, "S1"); err != nil {
+		if _, err := svc.app.Sessions.CreateWithID(ctx, "S1", "root"); err != nil {
+			t.Fatalf("CreateWithID: %v", err)
+		}
+	}
+	if _, err := svc.app.Sessions.CreateTaskSession(ctx, "C1", "S1", "t"); err != nil {
+		t.Fatalf("CreateTaskSession C1: %v", err)
+	}
+	if _, err := svc.app.Sessions.CreateTaskSession(ctx, "C2", "C1", "t"); err != nil {
+		t.Fatalf("CreateTaskSession C2: %v", err)
+	}
+
+	mk := func(sessionID string) *task.Task {
+		tk := &task.Task{ID: task.NewTaskID(task.KindTask), SessionID: sessionID, Kind: task.KindTask, Cancel: func() {}}
+		if err := reg.Register(tk); err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+		return tk
+	}
+	own, nested, unrelated := mk("S1"), mk("C2"), mk("S2")
+
+	reply := svc.handleChatCommand(ctx, bridge.Inbound{Peer: peerD1(), Command: "stop"})
+	if reply == nil || !strings.Contains(reply.Text, "Stopped 2 background task(s)") {
+		t.Fatalf("reply = %+v, want the two tree tasks reported", reply)
+	}
+	for _, tk := range []*task.Task{own, nested} {
+		if tk.State() != task.StateKilled {
+			t.Errorf("task %s state = %v, want killed", tk.ID, tk.State())
+		}
+		if !tk.SuppressResume.Load() {
+			t.Errorf("task %s SuppressResume = false, want true", tk.ID)
+		}
+	}
+	if unrelated.State() != task.StateRunning {
+		t.Errorf("an unrelated session's task state = %v, want running", unrelated.State())
+	}
+	if len(ag.cancelled) != 0 {
+		t.Errorf("Cancel calls = %v, want none (every session idle)", ag.cancelled)
+	}
+}

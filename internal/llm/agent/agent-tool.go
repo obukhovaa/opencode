@@ -213,7 +213,7 @@ func (b *agentTool) Run(ctx context.Context, call tools.ToolCall) (tools.ToolRes
 
 	release, acquired := tools.AcquireFlowTask(ctx)
 	if !acquired {
-		return tools.NewTextErrorResponse("Dynamic flow parallel subagent limit reached; wait for existing tasks to finish."), nil
+		return tools.NewTextErrorResponse(fmt.Sprintf("Parallel subagent limit reached (%d); wait for a running task to finish.", tools.FlowTaskLimit(ctx))), nil
 	}
 	defer release()
 

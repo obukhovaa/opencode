@@ -211,6 +211,12 @@ type Agent struct {
 	// through the compact_session tool. Nil or disabled: the tool is not
 	// registered.
 	SelfCompact *SelfCompact `json:"selfCompact,omitempty"`
+	// MaxParallelTasks caps concurrent task-tool subagents (sync and async)
+	// across a whole root session; 0 (default) is unlimited. Only the root
+	// run sets it, and a flow's own limit wins. The size is fixed when the
+	// session first uses it: later changes only affect new sessions.
+	MaxParallelTasks int `json:"maxParallelTasks,omitempty"`
+
 	// AnswerBeforeQuestion holds back, once per user message, a question
 	// call made after another tool when the user has seen no reply text
 	// since their message; the model is told to answer first.
@@ -1387,6 +1393,14 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 			"summarizer_max_input_tokens", agent.SummarizerMaxInputTokens)
 		updatedAgent := cfg.Agents[name]
 		updatedAgent.SummarizerMaxInputTokens = 0
+		cfg.Agents[name] = updatedAgent
+	}
+	if agent.MaxParallelTasks < 0 {
+		logging.Warn("invalid maxParallelTasks, must not be negative; treating as unlimited",
+			"agent", name,
+			"max_parallel_tasks", agent.MaxParallelTasks)
+		updatedAgent := cfg.Agents[name]
+		updatedAgent.MaxParallelTasks = 0
 		cfg.Agents[name] = updatedAgent
 	}
 	if sc, ok := ValidSelfCompact(agent.SelfCompact); !ok {
