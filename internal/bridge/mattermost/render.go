@@ -149,18 +149,13 @@ func (a *Adapter) SendInteractiveQuestion(ctx context.Context, peer bridge.PeerR
 	for i, c := range choices {
 		token := computeActionToken(a.actionSecret, "mattermost", a.identityID, peer.PeerID, requestID, c.Value)
 		actions = append(actions, map[string]any{
-			"id": fmt.Sprintf("router_q_%d", i),
-			// Mattermost validates message-attachment actions server-side
-			// and requires "type" to be "button" or "select" (server
-			// model.PostAction.IsValid). Without it the server doesn't
-			// hard-reject the post — it only logs "Invalid post props...
-			// invalid action type" and creates the post anyway — but it
-			// also never registers the action as a clickable PostAction:
-			// POST /api/v4/posts/{id}/actions/{actionId} 404s for every
-			// button on the post, so no click ever reaches
-			// /router/mattermost/attachment-action. Found via the local
-			// Mattermost e2e harness (c2-agent's
-			// scripts/test-mattermost-e2e.sh) driving a real click.
+			// Mattermost 11.7's post-action route accepts only
+			// [A-Za-z0-9]+. Underscores or hyphens in this id make the
+			// browser's POST miss the route before integration dispatch.
+			"id": fmt.Sprintf("routerq%d", i),
+			// Mattermost requires type "button" or "select" in
+			// model.PostAction.IsValid. A missing type leaves the action
+			// unusable even though the server may still accept the post.
 			"type": "button",
 			"name": c.Label,
 			"integration": map[string]any{

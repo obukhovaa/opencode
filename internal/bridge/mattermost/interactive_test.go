@@ -54,20 +54,21 @@ func TestMattermostSendInteractiveQuestionPostsButtons(t *testing.T) {
 	if !ok || len(actions) != 2 {
 		t.Fatalf("actions = %+v, want 2 (one per choice)", att["actions"])
 	}
+	wantIDs := []string{"routerq0", "routerq1"}
 	for i, want := range []string{"Yes", "No"} {
 		action, ok := actions[i].(map[string]any)
 		if !ok {
 			t.Fatalf("action[%d] shape = %T", i, actions[i])
+		}
+		if action["id"] != wantIDs[i] {
+			t.Errorf("action[%d].id = %v, want legacy-route-compatible %q", i, action["id"], wantIDs[i])
 		}
 		if action["name"] != want {
 			t.Errorf("action[%d].name = %v, want %q", i, action["name"], want)
 		}
 		// Mattermost server-side validation (model.PostAction.IsValid)
 		// requires "type" to be "button" or "select". A missing type
-		// doesn't hard-reject the post, but the server silently never
-		// registers the action as clickable — every button 404s on
-		// POST /api/v4/posts/{id}/actions/{actionId} — found via the
-		// local Mattermost e2e harness driving a real click.
+		// leaves the action unusable even if the server accepts the post.
 		if action["type"] != "button" {
 			t.Errorf("action[%d].type = %v, want %q", i, action["type"], "button")
 		}
