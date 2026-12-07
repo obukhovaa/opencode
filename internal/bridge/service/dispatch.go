@@ -472,6 +472,9 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 	runCtx = tools.WithPeer(runCtx, tools.Peer{
 		Channel: in.Peer.Channel, Identity: in.Peer.Identity, PeerID: in.Peer.PeerID,
 	})
+	// And who wrote this message, for MCP servers declaring a
+	// peerAuthorHeader.
+	runCtx = tools.WithPeerAuthor(runCtx, in.AuthorID)
 	// A free-text turn of the job this process is running stamps the same
 	// MCP flowArgHeaders as its flow steps. Only a turn provably tied to that
 	// job gets them: a daemon turn, or one of another or unknown job, none.

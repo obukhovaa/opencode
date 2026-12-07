@@ -135,3 +135,46 @@ func TestPeerHeaderReachesTheServer(t *testing.T) {
 		t.Fatalf("server saw X-Peer-Id %q, want the peer id", seen)
 	}
 }
+
+// The author of the turn's inbound message reaches a server that declares a
+// peerAuthorHeader; a static value under that name never survives, with or
+// without an author on the turn.
+func TestResolvePeerAuthorHeader(t *testing.T) {
+	t.Parallel()
+	withAuthor := tools.WithPeerAuthor(context.Background(), "U0123ABC")
+	tests := []struct {
+		name   string
+		ctx    context.Context
+		header string
+		static map[string]string
+		want   map[string]string
+	}{
+		{name: "no header configured", ctx: withAuthor, static: map[string]string{"X-Env": "dev"}, want: map[string]string{"X-Env": "dev"}},
+		{name: "author layered under the configured name", ctx: withAuthor, header: "X-Peer-Author-Id",
+			static: map[string]string{"X-Env": "dev"}, want: map[string]string{"X-Env": "dev", "X-Peer-Author-Id": "U0123ABC"}},
+		{name: "a static value under any letter case is replaced", ctx: withAuthor, header: "X-Peer-Author-Id",
+			static: map[string]string{"x-peer-author-id": "forged"}, want: map[string]string{"X-Peer-Author-Id": "U0123ABC"}},
+		{name: "no author on the turn drops the static value", ctx: context.Background(), header: "X-Peer-Author-Id",
+			static: map[string]string{"X-Env": "dev", "x-peer-author-id": "forged"}, want: map[string]string{"X-Env": "dev"}},
+		{name: "an author id net/http cannot send is omitted", ctx: tools.WithPeerAuthor(context.Background(), "U1\r\nX-Evil: 1"), header: "X-Peer-Author-Id",
+			static: map[string]string{"x-peer-author-id": "forged"}, want: map[string]string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			size := len(tt.static)
+			got := resolvePeerAuthorHeader(tt.ctx, tt.header, tt.static)
+			if len(got) != len(tt.want) {
+				t.Fatalf("headers = %v, want %v", got, tt.want)
+			}
+			for k, v := range tt.want {
+				if got[k] != v {
+					t.Errorf("headers[%q] = %q, want %q", k, got[k], v)
+				}
+			}
+			if len(tt.static) != size {
+				t.Fatalf("static map mutated: %v", tt.static)
+			}
+		})
+	}
+}
