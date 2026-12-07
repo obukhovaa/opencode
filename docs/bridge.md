@@ -159,7 +159,7 @@ Set `disableCommands: true` on an entry in `slack.apps`, `telegram.bots`, or `ma
 - WebSocket + REST hand-rolled (no third-party Mattermost SDK; avoids ~272 transitive deps).
 - Peer ID formats: `<channelId>` (DM/channel — auto-mutates to `<channelId>|<rootPostId>` on first outbound), `<channelId>|<rootPostId>` (existing thread), 26-char user-id (auto-resolved to DM via `channels/direct`).
 - Reconnect: 1s → 30s exponential backoff, 20 attempts max. After exhaustion the adapter is marked `error` in `/router/health`.
-- Interactive question UI: **single-select only**, and only when the pod has an effective action URL. Each choice renders as an `attachment.actions` button whose `integration.url` points at the orchestrator's `/router/mattermost/attachment-action`, with an `integration.context` of `{peerId, requestId, choice, token}`. Configuration:
+- Interactive question UI: **single-select only**, and only when the pod has an effective action URL. Each choice renders as an `attachment.actions` button whose `integration.url` points at the orchestrator's `/router/mattermost/attachment-action`, with an `integration.context` of `{peerId, requestId, choice, token}`. Action IDs are ASCII alphanumeric (`routerq0`, `routerq1`, …): Mattermost 11.7's action route accepts only `[A-Za-z0-9]+`, so `_` or `-` causes a router-level 404 before integration dispatch. Configuration:
 
   | Env var | Purpose |
   |---------|---------|
