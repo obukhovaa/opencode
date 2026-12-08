@@ -75,9 +75,9 @@ type runProgress struct {
 	// Drained by snapshot, one line per failure.
 	pendingFailures []string
 	inflight        map[string]inflightCall // raw tool-call ID → call
-	inflightOrder   []string          // insertion order, for "most recently started"
-	final           string            // "" while running, else progressStatusOK / progressStatusError
-	finished        bool              // final snapshot taken; later updates are ignored
+	inflightOrder   []string                // insertion order, for "most recently started"
+	final           string                  // "" while running, else progressStatusOK / progressStatusError
+	finished        bool                    // final snapshot taken; later updates are ignored
 	// runErrorReason is why the run itself failed (the agent's terminal
 	// error, sanitised by sanitizeRunError), shown on the terminal
 	// "✗ Run failed" line. Empty for a run that ended OK, a cancelled
