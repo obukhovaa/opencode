@@ -50,18 +50,20 @@ func (*mcpComposeTool) ValidateInput(input string) error {
 }
 func (t *mcpComposeTool) Info() ToolInfo {
 	pointer := map[string]any{"type": "string", "maxLength": 1024, "description": "RFC6901 JSON pointer; empty selects the root."}
-	fields := map[string]any{"type": "object", "minProperties": 1, "maxProperties": 32, "additionalProperties": pointer, "propertyNames": map[string]any{"minLength": 1, "maxLength": 64}}
+	paths := map[string]any{"oneOf": []any{pointer, map[string]any{"type": "array", "items": pointer, "minItems": 1, "maxItems": 4, "uniqueItems": true}}, "description": "One pointer or ordered alternative pointers. For rows, choose the first array."}
+	optional := map[string]any{"type": "array", "maxItems": 32, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Aliases from fields that may be absent. Omissions are reported and mark the envelope incomplete."}
+	fields := map[string]any{"type": "object", "minProperties": 1, "maxProperties": 32, "additionalProperties": paths, "propertyNames": map[string]any{"minLength": 1, "maxLength": 64}}
 	id := map[string]any{"type": "string", "pattern": `^[A-Za-z][A-Za-z0-9_-]{0,63}$`}
 	selection := map[string]any{"oneOf": []any{
 		map[string]any{"type": "object", "properties": map[string]any{"shape": pointer}, "required": []string{"shape"}, "additionalProperties": false},
-		map[string]any{"type": "object", "properties": map[string]any{"fields": fields}, "required": []string{"fields"}, "additionalProperties": false},
-		map[string]any{"type": "object", "properties": map[string]any{"rows": pointer, "fields": fields, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "required": []string{"rows", "fields", "limit"}, "additionalProperties": false},
+		map[string]any{"type": "object", "properties": map[string]any{"fields": fields, "optional": optional}, "required": []string{"fields"}, "additionalProperties": false},
+		map[string]any{"type": "object", "properties": map[string]any{"rows": paths, "fields": fields, "optional": optional, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "required": []string{"rows", "fields", "limit"}, "additionalProperties": false},
 	}}
 	childTool := map[string]any{"type": "string", "minLength": 1, "maxLength": 256, "description": "Only configured candidate tools are composable; ordinary tool access alone is insufficient. Each child must also be granted and available. Deferred reads are resolved internally. Use other tools directly."}
 	if len(t.readTools) > 0 {
 		childTool["enum"] = slices.Clone(t.readTools)
 	}
-	return ToolInfo{Name: MCPComposeToolName, Description: "Describe composable MCP reads with describe: {} (or tools or query), or run 1–8 authorized reads with steps and return. Use parallel: true for independent reads. Each step selects required JSON fields, bounded rows, or a shape pointer to see keys and types without values. Use actual MCP response paths. Bindings copy earlier projected values into existing argument locations. Select small fields and rows: 16 KiB projected across all steps. Uses complete post-hook JSON only. Deferred children are resolved without activating their schemas. No pagination occurs.", Parameters: map[string]any{
+	return ToolInfo{Name: MCPComposeToolName, Description: "Send discovery alone as {\"describe\":{}}. Execute with steps and return listing the desired step IDs. A single step defaults to returning itself. Use parallel: true for independent reads. Select required fields, bounded rows or a shape pointer. Use ordered pointers for known variants (e.g. rows: [\"\",\"/items\"]). Mark only nonessential field aliases optional; omissions set complete:false. Use actual MCP response paths. Bindings copy earlier projected values into existing argument locations. Select small fields and rows: 16 KiB projected across all steps. Uses complete post-hook JSON only. Deferred children are resolved without activating their schemas. No pagination occurs.", Parameters: map[string]any{
 		"describe": map[string]any{"type": "object", "additionalProperties": false, "maxProperties": 1, "properties": map[string]any{
 			"tools": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": childTool},
 			"query": map[string]any{"type": "string", "maxLength": 256},
@@ -71,17 +73,18 @@ func (t *mcpComposeTool) Info() ToolInfo {
 			"id": id, "tool": childTool, "arguments": map[string]any{"type": "object"}, "select": selection,
 			"bindings": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"target", "step", "pointer"}, "properties": map[string]any{"target": pointer, "step": id, "pointer": pointer}}},
 		}}},
-		"return": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": id},
+		"return": map[string]any{"description": "Required for multiple steps. List the step IDs to expose, e.g. [\"detail\"]; omitting on a single step returns it.", "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": id},
 	}}
 }
 
 type composeStatus struct {
-	ID           string `json:"id"`
-	Tool         string `json:"tool"`
-	Status       string `json:"status"`
-	TotalRows    *int   `json:"totalRows,omitempty"`
-	ReturnedRows *int   `json:"returnedRows,omitempty"`
-	Limited      *bool  `json:"limited,omitempty"`
+	MissingOptional map[string]int `json:"missingOptional,omitempty"`
+	ID              string         `json:"id"`
+	Tool            string         `json:"tool"`
+	Status          string         `json:"status"`
+	TotalRows       *int           `json:"totalRows,omitempty"`
+	ReturnedRows    *int           `json:"returnedRows,omitempty"`
+	Limited         *bool          `json:"limited,omitempty"`
 }
 type composeError struct {
 	Code      string                    `json:"code"`
@@ -129,7 +132,7 @@ var composeMessages = map[string]string{
 	"hook_blocked":       "A child call was blocked by a hook.",
 	"unsupported_output": "A child response is not complete text-only JSON.",
 	"projection_failed":  "Requested selectors could not be resolved. Inspect error.selection and request a shape on a bounded read. Use observed MCP paths. Missing fields are distinct from null.",
-	"output_limit":       "A byte limit was exceeded; see error.limit. Project fewer fields and bounded rows instead of whole responses or large descriptions. Split the plan if needed; do not retry it unchanged.",
+	"output_limit":       "A byte limit was exceeded; see error.limit. For child_response, narrow the server request (page size or server-side filter) before projection. For projected_values, select fewer fields or split large descriptions across calls.",
 	"cancelled":          "Composition was cancelled.",
 	"active_timeout":     "The active execution budget was exceeded.",
 	"permission_denied":  "A child permission request was rejected.",
@@ -151,6 +154,7 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 		}
 		accounting.HookContext += value
 	}
+	var inputHint string
 	var groupControl error
 	finish := func(index int, code string, control error) (ToolResponse, error) {
 		if control == nil || errors.Is(groupControl, permission.ErrorPermissionDenied) {
@@ -161,6 +165,9 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 			if !ok {
 				code = "child_failed"
 				message = composeMessages[code]
+			}
+			if code == "invalid_input" && inputHint != "" {
+				message = inputHint
 			}
 			step := ""
 			if index >= 0 && index < len(envelope.Steps) {
@@ -175,6 +182,7 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 	}
 	plan, err := parseComposePlan(call.Input)
 	if err != nil {
+		inputHint = MCPComposeInputMessage(err)
 		return finish(-1, "invalid_input", nil)
 	}
 	if plan.Describe != nil {
@@ -244,7 +252,7 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 			}
 			calls = append(calls, child)
 		}
-		children, cancelGroup := dispatchComposeGroup(ctx, runtime, calls)
+		children, cancelGroup := dispatchComposeGroup(ctx, runtime, calls, plan.Steps[start:end])
 		for i := start; i < end; i++ {
 			envelope.Steps[i].Status = "discarded"
 		}
@@ -351,13 +359,36 @@ func (t *mcpComposeTool) Run(parent context.Context, call ToolCall) (ToolRespons
 				envelope.Results[step.ID] = projected
 			}
 			envelope.Steps[i].Status = "ok"
-			if envelope.Steps[i].Limited != nil && *envelope.Steps[i].Limited {
+			if (envelope.Steps[i].Limited != nil && *envelope.Steps[i].Limited) || len(envelope.Steps[i].MissingOptional) > 0 {
 				envelope.Complete = false
 			}
 		}
 		start = end
 	}
 	return finish(-1, "", nil)
+}
+
+// lookup tries only the pointers supplied by the caller, on the post-hook value.
+// A present null satisfies a field; rows require an array (including an empty one).
+func (paths composePaths) lookup(value any, rows bool) (any, string, string) {
+	failed, reason := paths[0], "path_not_found"
+	for _, pointer := range paths {
+		path, _ := composePointer(pointer)
+		selected, err := composeLookup(value, path)
+		if err != nil {
+			continue
+		}
+		if rows {
+			if _, ok := selected.([]any); !ok {
+				if reason == "path_not_found" {
+					failed, reason = pointer, "expected_array"
+				}
+				continue
+			}
+		}
+		return selected, pointer, ""
+	}
+	return nil, failed, reason
 }
 
 func composeProject(value any, selection composeSelect, status *composeStatus) (any, error) {
@@ -379,10 +410,15 @@ func composeProject(value any, selection composeSelect, status *composeStatus) (
 		projected := map[string]any{}
 		var failures []composeSelectionFailure
 		for _, name := range names {
-			pointer := selection.Fields[name]
-			path, _ := composePointer(pointer)
-			selected, err := composeLookup(value, path)
-			if err != nil {
+			selected, pointer, reason := selection.Fields[name].lookup(value, false)
+			if reason != "" {
+				if slices.Contains(selection.Optional, name) {
+					if status.MissingOptional == nil {
+						status.MissingOptional = map[string]int{}
+					}
+					status.MissingOptional[name]++
+					continue
+				}
 				failures = append(failures, composeSelectionFailure{Source: "fields", Field: name, Pointer: pointer, Row: row, Reason: "path_not_found"})
 				continue
 			}
@@ -396,15 +432,11 @@ func composeProject(value any, selection composeSelect, status *composeStatus) (
 	if selection.Rows == nil {
 		return fields(value, nil)
 	}
-	path, _ := composePointer(*selection.Rows)
-	raw, err := composeLookup(value, path)
-	if err != nil {
-		return nil, &composeProjectionError{failures: []composeSelectionFailure{{Source: "rows", Pointer: *selection.Rows, Reason: "path_not_found"}}}
+	raw, pointer, reason := selection.Rows.lookup(value, true)
+	if reason != "" {
+		return nil, &composeProjectionError{failures: []composeSelectionFailure{{Source: "rows", Pointer: pointer, Reason: reason}}}
 	}
-	rows, ok := raw.([]any)
-	if !ok {
-		return nil, &composeProjectionError{failures: []composeSelectionFailure{{Source: "rows", Pointer: *selection.Rows, Reason: "expected_array"}}}
-	}
+	rows := raw.([]any)
 	total := len(rows)
 	count := min(total, *selection.Limit)
 	limited := count < total

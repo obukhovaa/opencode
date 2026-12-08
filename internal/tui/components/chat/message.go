@@ -367,7 +367,7 @@ func renderAssistantMessage(
 	for _, toolCall := range msg.ToolCalls() {
 		toolCallContent := renderToolMessage(
 			toolCall,
-			allMessages,
+			allMessages[min(msgIndex+1, len(allMessages)):],
 			taskMessages,
 			focusedUIMessageId,
 			false,
@@ -382,8 +382,21 @@ func renderAssistantMessage(
 	return messages
 }
 
+func taskChildID(call message.ToolCall) string {
+	if call.Name != agent.TaskToolName {
+		return ""
+	}
+	if call.TaskSessionID != "" {
+		return call.TaskSessionID
+	}
+	return call.ID // historical task sessions were keyed by provider call ID
+}
+
 func findToolResponse(toolCallID string, futureMessages []message.Message) *message.ToolResult {
 	for _, msg := range futureMessages {
+		if _, reused := msg.FindToolCall(toolCallID); reused {
+			break
+		}
 		for _, result := range msg.ToolResults() {
 			if result.ToolCallID == toolCallID {
 				return &result
@@ -1025,7 +1038,7 @@ func renderToolMessage(
 	}
 
 	if toolCall.Name == agent.TaskToolName {
-		if msgs, ok := taskMessages[toolCall.ID]; ok {
+		if msgs, ok := taskMessages[taskChildID(toolCall)]; ok {
 			toolCalls := []message.ToolCall{}
 			for _, v := range msgs {
 				toolCalls = append(toolCalls, v.ToolCalls()...)

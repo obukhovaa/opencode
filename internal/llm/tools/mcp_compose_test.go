@@ -784,3 +784,50 @@ func TestComposeDescribeWideToolStillListed(t *testing.T) {
 		t.Fatal(got.Content)
 	}
 }
+
+func TestComposeSchemaVariants(t *testing.T) {
+	const input = `{"steps":[{"id":"a","tool":"get","arguments":{},"select":{"rows":["","/items"],"limit":10,"fields":{"id":["/id","/identifier"],"line":"/line"},"optional":["line"]}}]}`
+	for _, child := range []string{
+		`[{"id":null,"identifier":42},{"identifier":9007199254740993,"line":12}]`,
+		`{"items":[{"id":null,"identifier":42},{"identifier":9007199254740993,"line":12}]}`,
+	} {
+		resp, env, err := composeRun(t, input, func(context.Context, ToolCall) CompositionChildOutcome { return composeGood(child) })
+		if err != nil || resp.IsError || env.Complete || len(env.Steps) != 1 || env.Steps[0].MissingOptional["line"] != 1 ||
+			!strings.Contains(resp.Content, `"a":[{"id":null},{"id":9007199254740993,"line":12}]`) {
+			t.Fatalf("unexpected result: %s (%v)", resp.Content, err)
+		}
+	}
+	resp, env, _ := composeRun(t, input, func(context.Context, ToolCall) CompositionChildOutcome { return composeGood(`{"items":[{"line":4}]}`) })
+	if !resp.IsError || env.Error.Code != "projection_failed" {
+		t.Fatalf("missing required alias: %s", resp.Content)
+	}
+	for _, malformed := range []string{
+		strings.Replace(input, `"/identifier"`, `null`, 1),
+		strings.Replace(input, `"/identifier"`, `"not-a-pointer"`, 1),
+		strings.Replace(input, `"/identifier"`, `"/id"`, 1),
+		strings.Replace(input, `["line"]`, `["typo"]`, 1),
+		strings.Replace(input, `"steps":`, `"return":null,"steps":`, 1),
+	} {
+		if _, err := parseComposePlan(malformed); err == nil {
+			t.Fatalf("invalid input accepted: %s", malformed)
+		}
+	}
+}
+
+func TestComposeExplainsExecutionAndDiscoveryModes(t *testing.T) {
+	step := `{"id":"a","tool":"get","arguments":{},"select":{"fields":{"id":"/id"}}}`
+	for _, tc := range []struct{ input, hint string }{
+		{`{"steps":[` + step + "," + strings.Replace(step, `"a"`, `"b"`, 1) + `]}`, "Multi-step execution needs return"},
+		{`{"describe":{},"steps":[` + step + `]}`, "Send discovery separately"},
+	} {
+		tool := NewMCPComposeTool()
+		err := tool.(PreHookInputValidator).ValidateInput(tc.input)
+		resp, _, _ := composeRun(t, tc.input, func(context.Context, ToolCall) CompositionChildOutcome {
+			t.Fatal("invalid plan executed")
+			return CompositionChildOutcome{}
+		})
+		if !strings.Contains(MCPComposeInputMessage(err), tc.hint) || !strings.Contains(resp.Content, tc.hint) {
+			t.Fatalf("missing hint: %v, %s", err, resp.Content)
+		}
+	}
+}

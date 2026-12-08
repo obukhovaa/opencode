@@ -470,6 +470,19 @@ def improved_composition_cases(binary, work, provider, fixtures):
     assert "9007199254740993" not in dump(observed)
     print("PASS automatic deferred MCP read without configured names, catalog discovery and observed shape", flush=True)
 
+    fixture = copy.deepcopy(fixtures[0])
+    step = copy.deepcopy(fixture["plan"]["steps"][0])
+    step["select"] = {"rows": ["", "/items"], "limit": 1,
+                      "fields": {"id": ["/identifier", "/id"], "line": "/position/new_line"},
+                      "optional": ["line"]}
+    fixture["plan"] = {"steps": [step]}
+    result = run(binary, work, provider, fixture, "auto", "compatible-single-read")
+    envelope = json.loads(result_text(result["results"][0]))
+    assert envelope["complete"] is False
+    assert envelope["steps"][0]["missingOptional"] == {"line": 1}
+    assert envelope["results"][step["id"]] == [{"id": 9007199254740993}]
+    print("PASS single-step shorthand, alternative pointers and explicit missing metadata", flush=True)
+
     fixture = copy.deepcopy(fixtures[1])
     fixture["plan"]["parallel"] = True
     ordinary = run(binary, work, provider, fixture, "ordinary", "parallel-baseline")

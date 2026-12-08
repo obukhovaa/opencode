@@ -282,6 +282,8 @@ This means the model can react to a previous step's timeout when a flow is re-tr
 
 ## Output files
 
+A new task subagent receives a runtime-generated UUID for its session. Provider tool-call IDs (including short IDs such as `task_54`) only correlate the tool request and result. Use the returned child session handle to resume a task. An async acknowledgement also gives the background registry task ID for `tasklist` and `taskstop`. Existing child session handles remain usable.
+
 Every background task writes its full output to `<config.Data.Directory>/tasks/<task_id>.out`. The path is included in the ack response and in the `tasklist` output. For `bash`/`monitor` tasks the subprocess streams into the file as it runs; for `task async` the subagent's final response is written at completion. The file is the canonical post-completion record — the acks deliberately do not frame it as a progress-polling target (reading it in a sleep loop is the exact anti-pattern the anti-spin interception neutralizes). Files are swept at opencode boot — there is no per-task cleanup on shutdown because the process owns the data directory.
 
 ## What does NOT change in non-interactive mode

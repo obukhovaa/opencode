@@ -19,8 +19,15 @@ func (a *agent) dispatchCompositionChild(ctx context.Context, sessionID string, 
 	if err != nil {
 		return tools.CompositionChildOutcome{FailureCode: "ineligible_tool"}
 	}
+	// A targeted shape probe is a different observation from reading values.
+	// Keep one bounded probe streak per tool, independent of selector names;
+	// probes must also respect a block already established by ordinary reads.
+	trackerName := call.Name
+	if tools.IsComposeShapeProbe(ctx) {
+		trackerName += "\x00shape"
+	}
 	accounting.Lock()
-	blocked := tracker.Blocked(call.Name, call.Input)
+	blocked := tracker.Blocked(call.Name, call.Input) || (trackerName != call.Name && tracker.Blocked(trackerName, call.Input))
 	accounting.Unlock()
 	if blocked {
 		return tools.CompositionChildOutcome{FailureCode: "loop_detected"}
@@ -28,7 +35,7 @@ func (a *agent) dispatchCompositionChild(ctx context.Context, sessionID string, 
 	out := a.dispatchTool(ctx, ctx, sessionID, tool, call, true)
 	if out.Executed && ctx.Err() == nil {
 		accounting.Lock()
-		repeated := tracker.Track(call.Name, call.Input, message.ToolResult{Type: message.ToolResultType(out.Response.Type),
+		repeated := tracker.Track(trackerName, call.Input, message.ToolResult{Type: message.ToolResultType(out.Response.Type),
 			Content: appendHookContext(out.Response.Content, out.HookContext), IsError: out.Response.IsError})
 		accounting.Unlock()
 		if repeated {
