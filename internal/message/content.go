@@ -139,6 +139,9 @@ func (bc BinaryContent) String(provider models.ModelProvider) string {
 func (BinaryContent) isPart() {}
 
 type ToolCall struct {
+	// TaskSessionID is the runtime-reserved ID for a fresh task child. Older
+	// messages used ID (the provider's correlation ID) for both purposes.
+	TaskSessionID    string `json:"task_session_id,omitempty"`
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	Input            string `json:"input"`
@@ -443,14 +446,8 @@ func (m *Message) FinishToolCall(toolCallID string) {
 	for i, part := range m.Parts {
 		if c, ok := part.(ToolCall); ok {
 			if c.ID == toolCallID {
-				m.Parts[i] = ToolCall{
-					ID:               c.ID,
-					Name:             c.Name,
-					Input:            c.Input,
-					Type:             c.Type,
-					Finished:         true,
-					ThoughtSignature: c.ThoughtSignature,
-				}
+				c.Finished = true
+				m.Parts[i] = c
 				return
 			}
 		}
@@ -461,14 +458,8 @@ func (m *Message) AppendToolCallInput(toolCallID string, inputDelta string) {
 	for i, part := range m.Parts {
 		if c, ok := part.(ToolCall); ok {
 			if c.ID == toolCallID {
-				m.Parts[i] = ToolCall{
-					ID:               c.ID,
-					Name:             c.Name,
-					Input:            c.Input + inputDelta,
-					Type:             c.Type,
-					Finished:         c.Finished,
-					ThoughtSignature: c.ThoughtSignature,
-				}
+				c.Input += inputDelta
+				m.Parts[i] = c
 				return
 			}
 		}

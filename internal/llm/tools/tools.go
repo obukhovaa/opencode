@@ -334,9 +334,10 @@ func NewTextErrorResponse(content string) toolResponse {
 }
 
 type ToolCall struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Input string `json:"input"`
+	TaskSessionID string `json:"-"` // Runtime-only reservation for the task tool.
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Input         string `json:"input"`
 }
 
 type BaseTool interface {

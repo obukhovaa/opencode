@@ -78,7 +78,7 @@ type Service interface {
 	CreateWithID(ctx context.Context, id, title string) (Session, error)
 	CreateFlowSession(ctx context.Context, id, rootSessionID, title string) (Session, error)
 	CreateTitleSession(ctx context.Context, parentSessionID string) (Session, error)
-	CreateTaskSession(ctx context.Context, toolCallID, parentSessionID, title string) (Session, error)
+	CreateTaskSession(ctx context.Context, id, parentSessionID, title string) (Session, error)
 	Get(ctx context.Context, id string) (Session, error)
 	List(ctx context.Context) ([]Session, error)
 	Page(ctx context.Context, options PageOptions) (Page, error)
@@ -186,7 +186,7 @@ func (s *service) createWithID(ctx context.Context, id, title string) (Session, 
 	return session, nil
 }
 
-func (s *service) CreateTaskSession(ctx context.Context, toolCallID, parentSessionID, title string) (Session, error) {
+func (s *service) CreateTaskSession(ctx context.Context, id, parentSessionID, title string) (Session, error) {
 	parent, err := s.q.GetSessionByID(ctx, parentSessionID)
 	if err != nil {
 		return Session{}, fmt.Errorf("failed to get parent session: %w", err)
@@ -198,7 +198,7 @@ func (s *service) CreateTaskSession(ctx context.Context, toolCallID, parentSessi
 	}
 
 	dbSession, err := s.q.CreateSession(ctx, db.CreateSessionParams{
-		ID:              toolCallID,
+		ID:              id,
 		ProjectID:       sql.NullString{String: s.projectID, Valid: true},
 		ParentSessionID: sql.NullString{String: parentSessionID, Valid: true},
 		RootSessionID:   sql.NullString{String: rootSessionID, Valid: true},

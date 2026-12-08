@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
@@ -241,8 +243,8 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// There are tool calls from the child task
 			for _, v := range m.messages {
 				for _, c := range v.ToolCalls() {
-					if c.ID == msg.Payload.SessionID {
-						m.taskMessages[c.ID] = append(m.taskMessages[c.ID], msg.Payload)
+					if childID := taskChildID(c); m.matchesTaskSession(v, c, msg.Payload.SessionID) {
+						m.taskMessages[childID] = append(m.taskMessages[childID], msg.Payload)
 						m.invalidateCache(v.ID)
 						needsRerender = true
 					}
@@ -261,10 +263,10 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			for _, v := range m.messages {
 				for _, c := range v.ToolCalls() {
-					if c.ID == msg.Payload.SessionID {
-						for i, tm := range m.taskMessages[c.ID] {
+					if childID := taskChildID(c); m.matchesTaskSession(v, c, msg.Payload.SessionID) {
+						for i, tm := range m.taskMessages[childID] {
 							if tm.ID == msg.Payload.ID {
-								m.taskMessages[c.ID][i] = msg.Payload
+								m.taskMessages[childID][i] = msg.Payload
 								m.invalidateCache(v.ID)
 								needsRerender = true
 								break
@@ -295,10 +297,10 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			for _, v := range m.messages {
 				for _, c := range v.ToolCalls() {
-					if c.ID == msg.Payload.SessionID {
-						for i, tm := range m.taskMessages[c.ID] {
+					if childID := taskChildID(c); m.matchesTaskSession(v, c, msg.Payload.SessionID) {
+						for i, tm := range m.taskMessages[childID] {
 							if tm.ID == msg.Payload.ID {
-								m.taskMessages[c.ID] = append(m.taskMessages[c.ID][:i], m.taskMessages[c.ID][i+1:]...)
+								m.taskMessages[childID] = append(m.taskMessages[childID][:i], m.taskMessages[childID][i+1:]...)
 								m.invalidateCache(v.ID)
 								needsRerender = true
 								break
@@ -802,27 +804,51 @@ func (p pendingToolCounts) total() int {
 	return p.tools + p.subagents
 }
 
+// A provider can reuse a correlation ID in the next turn. Walk events in
+// order so an earlier result does not hide a later call with the same ID.
 func countToolsWithoutResponse(messages []message.Message) pendingToolCounts {
-	results := make(map[string]struct{})
+	pending := map[string]string{}
 	for _, msg := range messages {
+		for _, call := range msg.ToolCalls() {
+			if call.Finished {
+				pending[call.ID] = call.Name
+			}
+		}
 		for _, result := range msg.ToolResults() {
-			results[result.ToolCallID] = struct{}{}
+			delete(pending, result.ToolCallID)
 		}
 	}
 	var counts pendingToolCounts
-	for _, msg := range messages {
-		for _, call := range msg.ToolCalls() {
-			if _, found := results[call.ID]; found || !call.Finished {
-				continue
-			}
-			if call.Name == agent.TaskToolName {
-				counts.subagents++
-			} else {
-				counts.tools++
-			}
+	for _, name := range pending {
+		if name == agent.TaskToolName {
+			counts.subagents++
+		} else {
+			counts.tools++
 		}
 	}
 	return counts
+}
+
+// Never associate an old provider ID or a requested resume with another
+// parent's child merely because its name matches an incoming event.
+func (m *messagesCmp) matchesTaskSession(owner message.Message, call message.ToolCall, incoming string) bool {
+	if call.Name != agent.TaskToolName || incoming == "" || incoming == owner.SessionID {
+		return false
+	}
+	if call.TaskSessionID == incoming {
+		return true
+	}
+	if taskChildID(call) != incoming {
+		if !strings.Contains(call.Input, incoming) {
+			return false
+		}
+		var params agent.TaskParams
+		if json.Unmarshal([]byte(call.Input), &params) != nil || params.TaskID != incoming {
+			return false
+		}
+	}
+	child, err := m.app.Sessions.Get(context.Background(), incoming)
+	return err == nil && child.ParentSessionID == owner.SessionID
 }
 
 func pendingTaskDescription(p pendingToolCounts) string {
@@ -1055,12 +1081,25 @@ func (m *messagesCmp) SetSession(session session.Session) tea.Cmd {
 	m.cachedContent = make(map[string]cacheItem)
 	m.expandedToolDetails = nil
 	m.taskMessages = make(map[string][]message.Message)
-	for _, msg := range m.messages {
+	for i, msg := range m.messages {
 		for _, tc := range msg.ToolCalls() {
-			if tc.Name == agent.TaskToolName {
-				if taskMsgs, err := m.app.Messages.List(context.Background(), tc.ID); err == nil {
-					m.taskMessages[tc.ID] = taskMsgs
+			key := taskChildID(tc)
+			if key == "" {
+				continue
+			}
+			childID := key
+			if result := findToolResponse(tc.ID, m.messages[i+1:]); result != nil {
+				var metadata agent.TaskResponseMetadata
+				if json.Unmarshal([]byte(result.Metadata), &metadata) == nil && metadata.TaskID != "" {
+					childID = metadata.TaskID // includes explicit resumes
 				}
+			}
+			child, err := m.app.Sessions.Get(context.Background(), childID)
+			if err != nil || child.ParentSessionID != msg.SessionID {
+				continue
+			}
+			if taskMsgs, err := m.app.Messages.List(context.Background(), childID); err == nil {
+				m.taskMessages[key] = taskMsgs
 			}
 		}
 	}

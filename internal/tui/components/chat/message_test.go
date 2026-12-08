@@ -182,3 +182,26 @@ func TestRenderUserMessageLeavesStoredContentIntact(t *testing.T) {
 		t.Errorf("stored content changed to %q", msg.Content().String())
 	}
 }
+
+func TestTaskDisplayWhenProviderReusesCallID(t *testing.T) {
+	old := message.ToolCall{ID: "task_54", Name: "task", Finished: true}
+	fresh := old
+	fresh.TaskSessionID = "reserved-child"
+	if taskChildID(old) != old.ID || taskChildID(fresh) != fresh.TaskSessionID {
+		t.Fatal("child session identity lost")
+	}
+	history := []message.Message{
+		{Role: message.Assistant, Parts: []message.ContentPart{old}},
+		{Role: message.Tool, Parts: []message.ContentPart{message.ToolResult{ToolCallID: old.ID, Content: "first"}}},
+		{Role: message.Assistant, Parts: []message.ContentPart{fresh}},
+	}
+	if c := countToolsWithoutResponse(history); c.subagents != 1 {
+		t.Fatalf("new task hidden by old result: %+v", c)
+	}
+	if got := findToolResponse(old.ID, history[1:]); got == nil || got.Content != "first" {
+		t.Fatal("missing first response")
+	}
+	if got := findToolResponse(fresh.ID, history[3:]); got != nil {
+		t.Fatal("pending task matched another turn")
+	}
+}

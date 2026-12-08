@@ -63,13 +63,24 @@ type composePendingChild struct {
 	hook string
 }
 
-func dispatchComposeGroup(ctx context.Context, runtime CompositionRuntime, calls []ToolCall) ([]*composePendingChild, context.CancelFunc) {
+type composeShapeProbeKey struct{}
+
+// IsComposeShapeProbe identifies structural inspection to the child repetition tracker.
+func IsComposeShapeProbe(ctx context.Context) bool {
+	probe, _ := ctx.Value(composeShapeProbeKey{}).(bool)
+	return probe
+}
+
+func dispatchComposeGroup(ctx context.Context, runtime CompositionRuntime, calls []ToolCall, steps []composeStep) ([]*composePendingChild, context.CancelFunc) {
 	groupCtx, cancel := context.WithCancel(ctx)
 	groupCtx, done := permission.WithWaitGroup(groupCtx, len(calls))
 	children := make([]*composePendingChild, 0, len(calls))
-	for _, call := range calls {
+	for i, call := range calls {
 		child := &composePendingChild{done: make(chan CompositionChildOutcome, 1)}
 		childCtx := context.WithValue(groupCtx, permission.HookAllowKey, false)
+		if steps[i].Select.Shape != nil {
+			childCtx = context.WithValue(childCtx, composeShapeProbeKey{}, true)
+		}
 		childCtx = WithCompositionHookContextObserver(childCtx, func(hook string) {
 			child.mu.Lock()
 			defer child.mu.Unlock()

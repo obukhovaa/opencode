@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -142,7 +144,7 @@ func taskCall(ctx context.Context, parentID string) context.Context {
 
 func runTask(ctx context.Context, b *agentTool, parentID, callID, taskID string, async bool) (tools.ToolResponse, error) {
 	input := fmt.Sprintf(`{"prompt":"go","subagent_type":"worker","task_title":"t","task_id":%q,"async":%t}`, taskID, async)
-	return b.Run(taskCall(ctx, parentID), tools.ToolCall{ID: callID, Name: TaskToolName, Input: input})
+	return b.Run(taskCall(ctx, parentID), tools.ToolCall{ID: callID, TaskSessionID: callID, Name: TaskToolName, Input: input})
 }
 
 func newParent(t *testing.T, svc session.Service, own float64) session.Session {
@@ -437,4 +439,51 @@ func TestTaskRollUp_AsyncPanicReleasesLedger(t *testing.T) {
 		t.Fatal("ledger still busy after a recovered panic")
 	}
 	activeTaskRuns.Delete(id)
+}
+
+func TestTaskSessionIndependentOfProviderID(t *testing.T) {
+	svc := newCostSessions(t)
+	first := newParent(t, svc, 0)
+	second := newParent(t, svc, 0)
+	ctx := context.Background()
+	// An unrelated legacy session already holds the short provider ID.
+	if _, err := svc.CreateTaskSession(ctx, "task_54", first.ID, "legacy"); err != nil {
+		t.Fatal(err)
+	}
+	completed := withCompletionCounter(t, 1)
+	sub := &spendingSubagent{sessions: svc, spend: []float64{0, 0, 0, 0}}
+	tool := newCostTaskTool(svc, sub)
+	seen := map[string]bool{"task_54": true}
+	for i, parent := range []string{first.ID, second.ID, second.ID} {
+		tc := message.ToolCall{ID: "task_54", Name: TaskToolName, Input: fmt.Sprintf(`{"prompt":"review","subagent_type":"worker","task_title":"test","async":%t}`, i == 1)}
+		var turn message.Message
+		if i == 1 {
+			turn.AddToolCall(tc)
+		}
+		new(agent).mergeToolCalls(&turn, []message.ToolCall{tc})
+		call := turn.ToolCalls()[0]
+		if call.ID != tc.ID || call.TaskSessionID == "" || seen[call.TaskSessionID] {
+			t.Fatalf("IDs: %+v", call)
+		}
+		seen[call.TaskSessionID] = true
+		resp, err := tool.Run(taskCall(ctx, parent), tools.ToolCall{ID: call.ID, Name: call.Name, Input: call.Input, TaskSessionID: call.TaskSessionID})
+		if err != nil || resp.IsError {
+			t.Fatalf("launch %d: %v %s", i, err, resp.Content)
+		}
+		var metadata TaskResponseMetadata
+		if err := json.Unmarshal([]byte(resp.Metadata), &metadata); err != nil || metadata.TaskID != call.TaskSessionID {
+			t.Fatalf("wrong handle: %s (%v)", resp.Metadata, err)
+		}
+		child, err := svc.Get(ctx, metadata.TaskID)
+		if err != nil || child.ParentSessionID != parent || child.RootSessionID != parent {
+			t.Fatalf("wrong tree: %+v %v", child, err)
+		}
+		if i == 1 {
+			completed.wait(t, 1)
+		}
+	}
+	resp, err := runTask(ctx, tool, first.ID, "task_55", "task_54", false)
+	if err != nil || !strings.Contains(resp.Metadata, `"is_resumed":true`) {
+		t.Fatalf("legacy resume: %s %v", resp.Metadata, err)
+	}
 }

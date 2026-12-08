@@ -95,7 +95,7 @@ func (a *agent) dispatchTool(ctx, hookCtx context.Context, sessionID string, too
 	}
 	if validator, ok := inner.(tools.PreHookInputValidator); ok {
 		if err := validator.ValidateInput(call.Input); err != nil {
-			out.Response = dispatchError("Invalid composition plan")
+			out.Response = dispatchError(tools.MCPComposeInputMessage(err))
 			out.FailureCode = "invalid_input"
 			return
 		}

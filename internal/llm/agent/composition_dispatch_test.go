@@ -428,3 +428,33 @@ func TestCompositionOuterApprovalCannotBypassChildRejection(t *testing.T) {
 		t.Fatalf("partial result lost: %+v", responses)
 	}
 }
+
+func TestCompositionShapeProbeAllowsCorrectedRead(t *testing.T) {
+	registry, leaf := compositionTestSetup(t, permission.ActionAllow, func(context.Context, string) tools.ToolResponse {
+		return compositionText(`{"id":7}`)
+	})
+	a := newLoopAgentWithTools(t, &scriptedProvider{}, []tools.BaseTool{leaf})
+	a.reg = registry
+	tracker := newCallTracker()
+	tracker.threshold = 3
+	var accounting sync.Mutex
+	ctx := tools.WithCompositionRuntime(compositionTestContext("s"), tools.CompositionRuntime{
+		Check: func(context.Context, string) error { return nil },
+		Dispatch: func(ctx context.Context, call tools.ToolCall) tools.CompositionChildOutcome {
+			return a.dispatchCompositionChild(ctx, "s", call, tracker, &accounting)
+		},
+	})
+	for i, tc := range []struct{ selection, want string }{
+		{`{"fields":{"value":"/missing"}}`, "projection_failed"},
+		{`{"shape":""}`, `"complete":true`},
+		{`{"fields":{"value":"/id"}}`, `"value":7`},
+		{`{"fields":{"value":"/id"}}`, "loop_detected"},
+		{`{"shape":""}`, "loop_detected"},
+	} {
+		input := `{"steps":[{"id":"s","tool":"srv_read","arguments":{},"select":` + tc.selection + `}]}`
+		resp, err := tools.NewMCPComposeTool().Run(ctx, tools.ToolCall{ID: fmt.Sprint(i), Input: input})
+		if err != nil || !strings.Contains(resp.Content, tc.want) {
+			t.Fatalf("step %d: %s, %v", i, resp.Content, err)
+		}
+	}
+}

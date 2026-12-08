@@ -14,12 +14,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/opencode-ai/opencode/internal/daemonmode"
+	"github.com/google/uuid"
 
 	agentregistry "github.com/opencode-ai/opencode/internal/agent"
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/contextfile"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/history"
 	"github.com/opencode-ai/opencode/internal/hooks"
 	"github.com/opencode-ai/opencode/internal/inbox"
@@ -2278,7 +2279,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	questionHeldBack := false
 	allToolCalls := make([]tools.ToolCall, len(toolCalls))
 	for i, tc := range toolCalls {
-		allToolCalls[i] = tools.ToolCall{ID: tc.ID, Name: tc.Name, Input: tc.Input}
+		allToolCalls[i] = tools.ToolCall{ID: tc.ID, Name: tc.Name, Input: tc.Input, TaskSessionID: tc.TaskSessionID}
 	}
 
 	for i, toolCall := range toolCalls {
@@ -2654,17 +2655,23 @@ func (a *agent) createErrorToolResults(assistantMsg message.Message) *message.Me
 func (a *agent) mergeToolCalls(assistantMsg *message.Message, accumulated []message.ToolCall) {
 	existing := assistantMsg.ToolCalls()
 	if len(existing) == 0 {
-		// No streaming tool calls — fall back to using the accumulated ones directly
 		assistantMsg.SetToolCalls(accumulated)
-		return
+	} else {
+		// Match by position and preserve the streaming correlation IDs.
+		for i, tc := range existing {
+			if i < len(accumulated) {
+				tc.Input = accumulated[i].Input
+				tc.Finished = true
+				assistantMsg.UpdateToolCall(tc)
+			}
+		}
 	}
-
-	// Match by position: streaming events and accumulated blocks arrive in the same order
-	for i, tc := range existing {
-		if i < len(accumulated) {
-			tc.Input = accumulated[i].Input
-			tc.Finished = true
-			assistantMsg.UpdateToolCall(tc)
+	// Reserve the local session key before publishing the completed calls.
+	// Provider IDs can restart at task_0 on every independent generation.
+	for i, part := range assistantMsg.Parts {
+		if tc, ok := part.(message.ToolCall); ok && tc.Name == TaskToolName {
+			tc.TaskSessionID = uuid.NewString()
+			assistantMsg.Parts[i] = tc
 		}
 	}
 }

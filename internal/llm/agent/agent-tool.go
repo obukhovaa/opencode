@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	agentregistry "github.com/opencode-ai/opencode/internal/agent"
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/contextfile"
@@ -181,7 +183,11 @@ func (b *agentTool) Run(ctx context.Context, call tools.ToolCall) (tools.ToolRes
 		}
 	}
 	if !isResumed {
-		taskSession, err = b.sessions.CreateTaskSession(ctx, call.ID, sessionID, fmt.Sprintf("%s task: %s", subagentType, params.TaskTitle))
+		childID := call.TaskSessionID
+		if childID == "" {
+			childID = uuid.NewString()
+		}
+		taskSession, err = b.sessions.CreateTaskSession(ctx, childID, sessionID, fmt.Sprintf("%s task: %s", subagentType, params.TaskTitle))
 		if err != nil {
 			return tools.ToolResponse{}, fmt.Errorf("error creating session: %s", err)
 		}

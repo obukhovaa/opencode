@@ -19,6 +19,19 @@ const (
 )
 
 var errComposeInput = errors.New("invalid composition plan")
+var errComposeMissingReturn = errors.New(`Multi-step execution needs return, for example "return":["detail"] using an existing step ID.`)
+var errComposeMixedDescribe = errors.New(`Send discovery separately as {"describe":{}}. For execution send steps and return.`)
+
+// MCPComposeInputMessage only publishes known static hints, including before hooks.
+func MCPComposeInputMessage(err error) string {
+	switch err {
+	case errComposeMissingReturn, errComposeMixedDescribe:
+		return err.Error()
+	default:
+		return "Invalid composition plan"
+	}
+}
+
 var composeID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 
 type composePlan struct {
@@ -45,10 +58,44 @@ type composeBinding struct {
 	Pointer string `json:"pointer"`
 }
 type composeSelect struct {
-	Fields map[string]string `json:"fields"`
-	Rows   *string           `json:"rows,omitempty"`
-	Limit  *int              `json:"limit,omitempty"`
-	Shape  *string           `json:"shape,omitempty"`
+	Fields   map[string]composePaths `json:"fields"`
+	Rows     composePaths            `json:"rows,omitempty"`
+	Limit    *int                    `json:"limit,omitempty"`
+	Optional []string                `json:"optional,omitempty"`
+	Shape    *string                 `json:"shape,omitempty"`
+}
+
+// A selector accepts one pointer or a short ordered list of explicitly allowed alternatives.
+type composePaths []string
+
+func (paths *composePaths) UnmarshalJSON(data []byte) error {
+	var candidates []*string
+	if len(data) > 0 && data[0] == '[' {
+		if err := json.Unmarshal(data, &candidates); err != nil {
+			return errComposeInput
+		}
+	} else {
+		var single *string
+		if err := json.Unmarshal(data, &single); err != nil {
+			return errComposeInput
+		}
+		candidates = []*string{single}
+	}
+	if len(candidates) < 1 || len(candidates) > 4 {
+		return errComposeInput
+	}
+	seen := map[string]bool{}
+	for _, pointer := range candidates {
+		if pointer == nil || seen[*pointer] {
+			return errComposeInput
+		}
+		if _, err := composePointer(*pointer); err != nil {
+			return err
+		}
+		seen[*pointer] = true
+		*paths = append(*paths, *pointer)
+	}
+	return nil
 }
 
 // Token decoding detects duplicate keys before a map can overwrite them.
@@ -139,7 +186,10 @@ func parseComposePlan(input string) (composePlan, error) {
 	}
 	if raw, exists := root["describe"]; exists {
 		desc, ok := raw.(map[string]any)
-		if len(root) != 1 || !ok || !composeKeys(desc, "tools", "query") || len(desc) > 1 {
+		if len(root) != 1 {
+			return plan, errComposeMixedDescribe
+		}
+		if !ok || !composeKeys(desc, "tools", "query") || len(desc) > 1 {
 			return plan, errComposeInput
 		}
 		request := &composeDescribe{}
@@ -184,7 +234,7 @@ func parseComposePlan(input string) (composePlan, error) {
 			return plan, errComposeInput
 		}
 		sel, ok := step["select"].(map[string]any)
-		if !ok || !composeKeys(sel, "fields", "rows", "limit", "shape") {
+		if !ok || !composeKeys(sel, "fields", "rows", "limit", "shape", "optional") {
 			return plan, errComposeInput
 		}
 		if raw, exists := sel["shape"]; exists {
@@ -195,19 +245,12 @@ func parseComposePlan(input string) (composePlan, error) {
 			if _, err := composePointer(pointer); err != nil {
 				return plan, err
 			}
-		} else {
-			fieldValues, ok := sel["fields"].(map[string]any)
-			if !ok {
-				return plan, errComposeInput
-			}
-			for _, value := range fieldValues {
-				if _, ok := value.(string); !ok {
-					return plan, errComposeInput
-				}
-			}
 		}
-		if rows, exists := sel["rows"]; exists {
-			if _, ok := rows.(string); !ok {
+		if rows, exists := sel["rows"]; exists && rows == nil {
+			return plan, errComposeInput
+		}
+		if optional, exists := sel["optional"]; exists {
+			if _, ok := optional.([]any); !ok {
 				return plan, errComposeInput
 			}
 		}
@@ -247,19 +290,23 @@ func parseComposePlan(input string) (composePlan, error) {
 		if step.Select.Shape == nil && (len(step.Select.Fields) < 1 || len(step.Select.Fields) > 32) {
 			return plan, errComposeInput
 		}
-		for name, pointer := range step.Select.Fields {
+		for name := range step.Select.Fields {
 			if len(name) < 1 || len(name) > 64 {
 				return plan, errComposeInput
 			}
-			if _, err := composePointer(pointer); err != nil {
-				return plan, err
+		}
+		optional := map[string]bool{}
+		for _, name := range step.Select.Optional {
+			if _, ok := step.Select.Fields[name]; !ok || optional[name] {
+				return plan, errComposeInput
 			}
+			optional[name] = true
 		}
 		if (step.Select.Rows == nil) != (step.Select.Limit == nil) {
 			return plan, errComposeInput
 		}
 		if step.Select.Rows != nil {
-			if _, err := composePointer(*step.Select.Rows); err != nil || *step.Select.Limit < 1 || *step.Select.Limit > 100 {
+			if *step.Select.Limit < 1 || *step.Select.Limit > 100 {
 				return plan, errComposeInput
 			}
 		}
@@ -287,6 +334,12 @@ func parseComposePlan(input string) (composePlan, error) {
 		}
 		seen[step.ID] = true
 		shapeSteps[step.ID] = step.Select.Shape != nil
+	}
+	if _, present := root["return"]; !present {
+		if len(plan.Steps) != 1 {
+			return plan, errComposeMissingReturn
+		}
+		plan.Return = []string{plan.Steps[0].ID}
 	}
 	if len(plan.Return) < 1 || len(plan.Return) > 8 {
 		return plan, errComposeInput
