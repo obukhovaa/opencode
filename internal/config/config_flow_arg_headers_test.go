@@ -22,6 +22,10 @@ func TestValidateMCPServersFlowArgHeaders(t *testing.T) {
 		{name: "AUTHORIZATION", server: MCPServer{FlowArgHeaders: map[string]string{"AUTHORIZATION": "tok"}}, wantErr: "not allowed"},
 		{name: "peerHeader", server: MCPServer{PeerHeader: "X-Peer-Id", FlowArgHeaders: map[string]string{"X-Peer-Id": "peer"}}, wantErr: `mcpServers.web.flowArgHeaders: header "X-Peer-Id" collides with the server's peerHeader`},
 		{name: "peerHeader in another letter case", server: MCPServer{PeerHeader: "X-Peer-Id", FlowArgHeaders: map[string]string{"x-peer-id": "peer"}}, wantErr: "collides"},
+		{name: "peerAuthorHeader", server: MCPServer{PeerAuthorHeader: "X-Peer-Author-Id", FlowArgHeaders: map[string]string{"x-peer-author-id": "a"}}, wantErr: "collides with the server's peerAuthorHeader"},
+		{name: "peerAuthorHeader equal to peerHeader", server: MCPServer{PeerHeader: "X-Peer-Id", PeerAuthorHeader: "x-peer-id"}, wantErr: `mcpServers.web.peerAuthorHeader: header "x-peer-id" collides with the server's peerHeader`},
+		{name: "peerAuthorHeader Authorization", server: MCPServer{PeerAuthorHeader: "authorization"}, wantErr: "mcpServers.web.peerAuthorHeader"},
+		{name: "peerAuthorHeader beside a peerHeader", server: MCPServer{PeerHeader: "X-Peer-Id", PeerAuthorHeader: "X-Peer-Author-Id"}},
 		{name: "same header on a server without that peerHeader", server: MCPServer{PeerHeader: "X-Other", FlowArgHeaders: map[string]string{"X-Peer-Id": "peer"}}},
 		{name: "empty arg name", server: MCPServer{FlowArgHeaders: map[string]string{"X-Tenant": ""}}, wantErr: "non-empty"},
 	}

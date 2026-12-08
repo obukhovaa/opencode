@@ -732,6 +732,25 @@ An MCP server MAY declare `peerHeader`, the name of an HTTP header. A client sta
 - **WHEN** a server declares no `peerHeader`
 - **THEN** its headers are exactly its static configuration and any Authorization override
 
+### Requirement: MCP peer author header
+
+An MCP server MAY declare `peerAuthorHeader`, the name of an HTTP header. A client started for a call made under a bridge turn SHALL send in that header the platform user id of the author of the inbound message that started the turn, as the bridge adapter received it, and SHALL NOT mutate the server's configured headers. A static header of that name, in any letter case, SHALL never be sent: a call whose context carries no author, or an author id that is not a valid HTTP header value, SHALL send no value under that name. Async subagents of the turn SHALL carry the same author. A configuration in which `peerAuthorHeader` is `Authorization`, equals the server's `peerHeader` or is also a `flowArgHeaders` name SHALL be refused at load. Stdio servers receive no headers.
+
+#### Scenario: Header sent from a bridge turn
+
+- **WHEN** a tool of a server with `peerAuthorHeader: "X-Peer-Author-Id"` is called from a turn started by a message of Slack user `U0123ABC`
+- **THEN** the server's requests carry `X-Peer-Author-Id: U0123ABC`
+
+#### Scenario: Configured value cannot name an author
+
+- **WHEN** the server's static `headers` set `x-peer-author-id` and the call is not made from a bridge turn
+- **THEN** no value is sent under that name
+
+#### Scenario: Servers without the field are unchanged
+
+- **WHEN** a server declares no `peerAuthorHeader`
+- **THEN** its headers are exactly what they were without this requirement
+
 ### Requirement: Optional MessageEditor and ProgressRelayer per-adapter capabilities
 
 An adapter MAY implement `MessageEditor`: `SendEditable` posts a plain-text message and returns an opaque token; `EditMessage` replaces that message's text in place. The three production adapters (Slack, Telegram, Mattermost) SHALL implement it, and their queued-acknowledgement methods SHALL be built on it so each platform has one edit path. The `external` relay adapter does not implement it.

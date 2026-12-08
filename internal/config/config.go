@@ -49,6 +49,13 @@ type MCPServer struct {
 	// model, so a server can scope its answer to the conversation the
 	// peer id names. Omitted on calls not made from a bridge turn.
 	PeerHeader string `json:"peerHeader,omitempty"`
+	// PeerAuthorHeader names an HTTP header that carries the platform user
+	// id of the person who wrote the inbound message of the turn making the
+	// call (sse and http servers only), e.g. a Slack `U…` id. Like the peer
+	// id it comes from the bridge's inbound message, never from the model.
+	// A static header of that name is always dropped, so a call not made
+	// from a bridge turn carries none.
+	PeerAuthorHeader string `json:"peerAuthorHeader,omitempty"`
 	// FlowArgHeaders maps an HTTP header name to the name of a top-level job
 	// arg (sse and http servers only). The arg's value, taken from the job
 	// args the orchestrator supplied rather than from the model, is sent in
@@ -105,6 +112,19 @@ const RedactedFlowArgPlaceholder = "[redacted]"
 
 func validateMCPServers(servers map[string]MCPServer) error {
 	for name, server := range servers {
+		if author := strings.TrimSpace(server.PeerAuthorHeader); author != "" {
+			if strings.EqualFold(author, "Authorization") {
+				return fmt.Errorf("mcpServers.%s.peerAuthorHeader: header %q is not allowed (Authorization is managed separately)", name, author)
+			}
+			if strings.EqualFold(author, server.PeerHeader) {
+				return fmt.Errorf("mcpServers.%s.peerAuthorHeader: header %q collides with the server's peerHeader", name, author)
+			}
+			for header := range server.FlowArgHeaders {
+				if strings.EqualFold(header, author) {
+					return fmt.Errorf("mcpServers.%s.flowArgHeaders: header %q collides with the server's peerAuthorHeader", name, header)
+				}
+			}
+		}
 		for header, arg := range server.FlowArgHeaders {
 			if strings.TrimSpace(header) == "" || strings.TrimSpace(arg) == "" {
 				return fmt.Errorf("mcpServers.%s.flowArgHeaders: header and arg names must be non-empty", name)
