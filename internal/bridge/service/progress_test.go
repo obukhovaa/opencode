@@ -1035,3 +1035,201 @@ func TestRunProgress_TerminalStateNamesNothingInFlight(t *testing.T) {
 		t.Errorf("terminal state = %+v; want ok with nothing in flight", s)
 	}
 }
+
+func TestToolCallDescription(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "present", input: `{"description":"Pricing Monthly Digital"}`, want: "Pricing Monthly Digital"},
+		{name: "absent", input: `{"command":"ls"}`, want: ""},
+		{name: "empty object", input: `{}`, want: ""},
+		{name: "number", input: `{"description":42}`, want: ""},
+		{name: "object", input: `{"description":{"text":"hi"}}`, want: ""},
+		{name: "null", input: `{"description":null}`, want: ""},
+		{name: "invalid JSON", input: `{"description":"Pricing`, want: ""},
+		{name: "not an object", input: `["description"]`, want: ""},
+		{name: "empty string", input: `{"description":""}`, want: ""},
+		{name: "whitespace only", input: `{"description":"  \n\t "}`, want: ""},
+		{name: "trimmed", input: `{"description":"  Pricing  "}`, want: "Pricing"},
+		{name: "CRLF and LF flattened", input: `{"description":"Pricing\r\nMonthly\nDigital"}`, want: "Pricing Monthly Digital"},
+		{
+			name:  "capped at 120 runes",
+			input: `{"description":"` + strings.Repeat("é", 130) + `"}`,
+			want:  strings.Repeat("é", toolDescriptionRunes) + "…",
+		},
+		{
+			name:  "other args never leak",
+			input: `{"token":"sk-secret-123","description":"Fetch offers","x":1}`,
+			want:  "Fetch offers",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := toolCallDescription(tt.input)
+			if got != tt.want {
+				t.Errorf("toolCallDescription(%q) = %q; want %q", tt.input, got, tt.want)
+			}
+			if strings.Contains(got, "sk-secret") {
+				t.Errorf("toolCallDescription(%q) = %q; leaked another argument", tt.input, got)
+			}
+		})
+	}
+}
+
+// TestRunProgress_CurrentToolDescription: the description always belongs
+// to the call CurrentTool names, and a terminal state names neither.
+func TestRunProgress_CurrentToolDescription(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		setup    func(p *runProgress)
+		wantTool string
+		wantDesc string
+	}{
+		{
+			name:     "single call with description",
+			setup:    func(p *runProgress) { p.toolStarted("c1", "c3_get_offer", "Pricing Monthly Digital") },
+			wantTool: "c3_get_offer",
+			wantDesc: "Pricing Monthly Digital",
+		},
+		{
+			name: "follows the most recently started call",
+			setup: func(p *runProgress) {
+				p.toolStarted("c1", "c3_get_offer", "first")
+				p.toolStarted("c2", "c3_update_offer", "second")
+			},
+			wantTool: "c3_update_offer",
+			wantDesc: "second",
+		},
+		{
+			name: "falls back to the earlier call when the newest finishes",
+			setup: func(p *runProgress) {
+				p.toolStarted("c1", "c3_get_offer", "first")
+				p.toolStarted("c2", "c3_update_offer", "second")
+				p.toolDone("c2", "c3_update_offer", "#c2", false, "")
+			},
+			wantTool: "c3_get_offer",
+			wantDesc: "first",
+		},
+		{
+			name: "newest call without a description shows none",
+			setup: func(p *runProgress) {
+				p.toolStarted("c1", "c3_get_offer", "first")
+				p.toolStarted("c2", "bash", "")
+			},
+			wantTool: "bash",
+			wantDesc: "",
+		},
+		{
+			name: "repeated ID overwrites the description",
+			setup: func(p *runProgress) {
+				p.toolStarted("c1", "c3_get_offer", "")
+				p.toolStarted("c1", "c3_get_offer", "later")
+			},
+			wantTool: "c3_get_offer",
+			wantDesc: "later",
+		},
+		{
+			name: "nothing in flight",
+			setup: func(p *runProgress) {
+				p.toolStarted("c1", "c3_get_offer", "first")
+				p.toolDone("c1", "c3_get_offer", "#c1", false, "")
+			},
+		},
+		{
+			name: "cleared on ok",
+			setup: func(p *runProgress) {
+				p.toolStarted("c1", "c3_get_offer", "first")
+				p.finish(progressStatusOK)
+			},
+		},
+		{
+			name: "cleared on error",
+			setup: func(p *runProgress) {
+				p.toolStarted("c1", "c3_get_offer", "first")
+				p.finishWithReason(progressStatusError, "boom")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := fixedClock(3 * time.Second)
+			tt.setup(p)
+			s := p.snapshot().state
+			if s.CurrentTool != tt.wantTool || s.CurrentToolDescription != tt.wantDesc {
+				t.Errorf("state tool/description = %q/%q; want %q/%q", s.CurrentTool, s.CurrentToolDescription, tt.wantTool, tt.wantDesc)
+			}
+		})
+	}
+}
+
+// TestRunProgress_DescriptionLeavesCardUnchanged: the chat card shows the
+// tool name only; a description changes nothing a Slack, Telegram or
+// Mattermost peer sees.
+func TestRunProgress_DescriptionLeavesCardUnchanged(t *testing.T) {
+	t.Parallel()
+	with := fixedClock(72 * time.Second)
+	with.toolStarted("c1", "c3_get_offer", "Pricing Monthly Digital")
+	without := fixedClock(72 * time.Second)
+	without.toolStarted("c1", "c3_get_offer", "")
+	got, want := with.snapshot().text, without.snapshot().text
+	if got != want {
+		t.Errorf("card with description = %q; want %q", got, want)
+	}
+	if want != "⏳ 0 tool calls done · running c3_get_offer · 1m12s" {
+		t.Errorf("card = %q; want the unchanged running line", want)
+	}
+}
+
+// TestDispatch_ProgressCard_RelayGetsToolDescription: a ToolCall's
+// `description` argument reaches the relay on the in-flight state, and
+// no other argument does.
+func TestDispatch_ProgressCard_RelayGetsToolDescription(t *testing.T) {
+	old := progressMinInterval
+	progressMinInterval = 10 * time.Millisecond
+	t.Cleanup(func() { progressMinInterval = old })
+
+	svc, _, _ := newProgressTestSvc(t, &bridge.Config{ToolUpdatesEnabled: true})
+	relay := &relayerStubAdapter{stubAdapter: *newStubAdapter("external", "relay")}
+	svc.adapters[adapterKey("external", "relay")] = relay
+	d := newBareDispatch(svc, "S1")
+
+	prog := d.progressStart(context.Background())
+	if prog == nil {
+		t.Fatal("progressStart returned nil at compact with tool updates on")
+	}
+	d.handlePartEvent(partEvent("S1", message.ToolCall{
+		ID: "toolu_01cccccc", Name: "c3_get_offer",
+		Input: `{"description":"Pricing Monthly Digital","x":1}`, Finished: true,
+	}), nil)
+	var inflight bridge.RunProgress
+	waitFor(t, "in-flight state", func() bool {
+		s, _ := relay.States()
+		if len(s) == 0 {
+			return false
+		}
+		inflight = s[len(s)-1]
+		return inflight.Running == 1
+	})
+	d.progressFinish(prog, progressStatusOK, "")
+
+	inflight.Elapsed = 0
+	want := bridge.RunProgress{
+		Status:                 bridge.RunProgressRunning,
+		Running:                1,
+		CurrentTool:            "c3_get_offer",
+		CurrentToolDescription: "Pricing Monthly Digital",
+	}
+	if inflight != want {
+		t.Errorf("in-flight state = %+v; want %+v", inflight, want)
+	}
+	states, _ := relay.States()
+	if last := states[len(states)-1]; last.Status != bridge.RunProgressOK || last.CurrentToolDescription != "" {
+		t.Errorf("terminal state = %+v; want ok with no description", last)
+	}
+}

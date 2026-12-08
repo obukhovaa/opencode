@@ -476,6 +476,54 @@ func TestSendProgressFrameShape(t *testing.T) {
 	}
 }
 
+// currentToolDescription is the one progress key that is omitted when
+// empty, so a frame for a call without a description keeps today's shape.
+func TestSendProgressCurrentToolDescription(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		description string
+		wantPresent bool
+	}{
+		{name: "set", description: "Pricing Monthly Digital", wantPresent: true},
+		{name: "empty is omitted", description: "", wantPresent: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			relay, srv := newCapturingRelay(t, 0)
+			a := newTestAdapter(t, srv)
+
+			if err := a.SendProgress(context.Background(), testPeer(), bridge.RunProgress{
+				Status:                 bridge.RunProgressRunning,
+				Running:                1,
+				CurrentTool:            "c3_update_offer",
+				CurrentToolDescription: tt.description,
+			}); err != nil {
+				t.Fatalf("SendProgress: %v", err)
+			}
+			body := relay.last()
+			if body == nil {
+				t.Fatal("no relay call captured")
+			}
+			got, ok := body["progress"].(map[string]any)
+			if !ok {
+				t.Fatalf("progress = %#v; want an object", body["progress"])
+			}
+			v, present := got["currentToolDescription"]
+			if present != tt.wantPresent {
+				t.Fatalf("currentToolDescription present = %v (%#v); want %v", present, v, tt.wantPresent)
+			}
+			if tt.wantPresent && v != tt.description {
+				t.Errorf("currentToolDescription = %#v; want %q", v, tt.description)
+			}
+			if got["currentTool"] != "c3_update_offer" {
+				t.Errorf("currentTool = %#v; want c3_update_offer", got["currentTool"])
+			}
+		})
+	}
+}
+
 // A rejected progress frame is a failed send, recorded like any other.
 func TestSendProgressNon202IsError(t *testing.T) {
 	t.Parallel()
