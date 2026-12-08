@@ -46,14 +46,14 @@ func TestRunProgress_HeaderStates(t *testing.T) {
 		{
 			name: "first call in flight",
 			setup: func(p *runProgress) {
-				p.toolStarted("toolu_1", "bash")
+				p.toolStarted("toolu_1", "bash", "")
 			},
 			want: "⏳ 0 tool calls done · running bash · 1m12s",
 		},
 		{
 			name: "one call done",
 			setup: func(p *runProgress) {
-				p.toolStarted("toolu_1", "bash")
+				p.toolStarted("toolu_1", "bash", "")
 				p.toolDone("toolu_1", "bash", "#toolu_1", false, "")
 			},
 			want: "⏳ 1 tool call done · 1m12s",
@@ -63,11 +63,11 @@ func TestRunProgress_HeaderStates(t *testing.T) {
 			setup: func(p *runProgress) {
 				for i := 0; i < 5; i++ {
 					id := "toolu_" + string(rune('a'+i))
-					p.toolStarted(id, "read")
+					p.toolStarted(id, "read", "")
 					p.toolDone(id, "read", "#"+id, false, "")
 				}
-				p.toolStarted("toolu_x", "bash")
-				p.toolStarted("toolu_y", "grep")
+				p.toolStarted("toolu_x", "bash", "")
+				p.toolStarted("toolu_y", "grep", "")
 			},
 			want: "⏳ 5 tool calls done · 2 running · 1m12s",
 		},
@@ -191,7 +191,7 @@ func TestRunProgress_IgnoresUpdatesAfterFinish(t *testing.T) {
 		t.Fatal("snapshot after finish should be final")
 	}
 	p.toolDone("b", "read", "#b", false, "")
-	p.toolStarted("c", "bash")
+	p.toolStarted("c", "bash", "")
 	again := p.snapshot()
 	if again.text != final.text {
 		t.Errorf("post-finish update changed the card: %q → %q", final.text, again.text)
@@ -1025,7 +1025,7 @@ func TestDeliverProgress_RelayAcceptsCoalescedFailures(t *testing.T) {
 func TestRunProgress_TerminalStateNamesNothingInFlight(t *testing.T) {
 	t.Parallel()
 	p := fixedClock(3 * time.Second)
-	p.toolStarted("toolu_1", "bash")
+	p.toolStarted("toolu_1", "bash", "")
 	if s := p.snapshot().state; s.Running != 1 || s.CurrentTool != "bash" {
 		t.Errorf("running state = %+v; want bash in flight", s)
 	}

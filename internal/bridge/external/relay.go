@@ -63,16 +63,19 @@ type relayQuestion struct {
 // relayProgress is the "progress" sub-object of a relayFrame with
 // kind == "progress": one paced state of the run's progress card (see
 // bridge.RunProgress). Every key is always present so a consumer never
-// has to tell "zero" from "absent".
+// has to tell "zero" from "absent" — except currentToolDescription,
+// which is present only when set, so a frame for a call without a
+// description is byte-identical to one from before the key existed.
 type relayProgress struct {
-	Status            string `json:"status"`
-	ToolsDone         int    `json:"toolsDone"`
-	Failed            int    `json:"failed"`
-	Running           int    `json:"running"`
-	CurrentTool       string `json:"currentTool"`
-	LastFailedTool    string `json:"lastFailedTool"`
-	LastFailureReason string `json:"lastFailureReason"`
-	ElapsedMs         int64  `json:"elapsedMs"`
+	Status                 string `json:"status"`
+	ToolsDone              int    `json:"toolsDone"`
+	Failed                 int    `json:"failed"`
+	Running                int    `json:"running"`
+	CurrentTool            string `json:"currentTool"`
+	CurrentToolDescription string `json:"currentToolDescription,omitempty"`
+	LastFailedTool         string `json:"lastFailedTool"`
+	LastFailureReason      string `json:"lastFailureReason"`
+	ElapsedMs              int64  `json:"elapsedMs"`
 }
 
 // relayDelivered is the "delivered" sub-object of a relayFrame with

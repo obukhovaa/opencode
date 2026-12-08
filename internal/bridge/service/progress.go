@@ -74,7 +74,7 @@ type runProgress struct {
 	// treated like the card instead (see progressFlush.failureTexts).
 	// Drained by snapshot, one line per failure.
 	pendingFailures []string
-	inflight        map[string]string // raw tool-call ID → tool name
+	inflight        map[string]inflightCall // raw tool-call ID → call
 	inflightOrder   []string          // insertion order, for "most recently started"
 	final           string            // "" while running, else progressStatusOK / progressStatusError
 	finished        bool              // final snapshot taken; later updates are ignored
@@ -110,7 +110,7 @@ func newRunProgress() *runProgress {
 		startedAt: time.Now(),
 		interval:  progressMinInterval,
 		now:       time.Now,
-		inflight:  map[string]string{},
+		inflight:  map[string]inflightCall{},
 		tokens:    map[string]progressPeerCard{},
 		wake:      make(chan struct{}, 1),
 		done:      make(chan struct{}),
@@ -127,9 +127,17 @@ func (p *runProgress) signal() {
 	}
 }
 
+// inflightCall is one tool call in flight: its name and its one-line,
+// rune-capped `description` argument (empty when it has none).
+type inflightCall struct {
+	name        string
+	description string
+}
+
 // toolStarted records a call as in flight. Idempotent for a repeated
-// ID (streaming providers publish a ToolCall more than once).
-func (p *runProgress) toolStarted(callID, name string) {
+// ID (streaming providers publish a ToolCall more than once); the
+// latest name and description win.
+func (p *runProgress) toolStarted(callID, name, description string) {
 	if callID == "" {
 		return
 	}
@@ -141,7 +149,7 @@ func (p *runProgress) toolStarted(callID, name string) {
 	if _, seen := p.inflight[callID]; !seen {
 		p.inflightOrder = append(p.inflightOrder, callID)
 	}
-	p.inflight[callID] = name
+	p.inflight[callID] = inflightCall{name: name, description: description}
 	p.signal()
 }
 
@@ -270,19 +278,20 @@ func (p *runProgress) stateLocked() bridge.RunProgress {
 	// A terminal state names nothing in flight, as headerLocked's
 	// terminal line does: a call still open when the run ends (an async
 	// subagent's, or a result not yet drained) is not this run's to show.
-	running, current := 0, ""
+	running, current := 0, inflightCall{}
 	if n := len(p.inflightOrder); n > 0 && p.final == "" {
 		running, current = n, p.inflight[p.inflightOrder[n-1]]
 	}
 	return bridge.RunProgress{
-		Status:            status,
-		ToolsDone:         p.toolsDone,
-		Failed:            p.failed,
-		Running:           running,
-		CurrentTool:       current,
-		LastFailedTool:    p.lastFailedTool,
-		LastFailureReason: p.lastFailureReason,
-		Elapsed:           p.now().Sub(p.startedAt),
+		Status:                 status,
+		ToolsDone:              p.toolsDone,
+		Failed:                 p.failed,
+		Running:                running,
+		CurrentTool:            current.name,
+		CurrentToolDescription: current.description,
+		LastFailedTool:         p.lastFailedTool,
+		LastFailureReason:      p.lastFailureReason,
+		Elapsed:                p.now().Sub(p.startedAt),
 	}
 }
 
@@ -314,7 +323,7 @@ func (p *runProgress) headerLocked() string {
 		// spec names the MOST RECENTLY started unfinished tool. With
 		// exactly one in flight the two coincide, but indexing from the
 		// front would be wrong the moment this branch widens.
-		running = " · running " + p.inflight[p.inflightOrder[n-1]]
+		running = " · running " + p.inflight[p.inflightOrder[n-1]].name
 	case n > 1:
 		running = " · " + strconv.Itoa(n) + " running"
 	}
