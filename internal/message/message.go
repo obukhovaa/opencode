@@ -149,7 +149,7 @@ func (s *service) Create(ctx context.Context, sessionID string, params CreateMes
 	// whole transaction on that transient conflict. See db.WithTxRetry.
 	var dbMessage db.Message
 	if err := db.WithTxRetry(ctx, func() error {
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("failed to begin transaction: %w", err)
 		}
@@ -228,7 +228,7 @@ func (s *service) CreatePair(ctx context.Context, sessionID string, first, secon
 	// transaction on a transient conflict. See db.WithTxRetry.
 	var dbMsg1, dbMsg2 db.Message
 	if err := db.WithTxRetry(ctx, func() error {
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("failed to begin transaction: %w", err)
 		}

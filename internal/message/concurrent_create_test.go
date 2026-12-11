@@ -3,9 +3,11 @@ package message
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 
@@ -26,8 +28,10 @@ func (q *sqliteQuerier) WithTx(tx *sql.Tx) db.QuerierWithTx {
 // newConcurrentCreateServices builds a message.Service and a session.Service
 // backed by a real, migrated SQLite database in a temp dir, mirroring an
 // agent start: session.NewService and message.NewService share the same
-// db.QuerierWithTx and *sql.DB, exactly as internal/app wires them.
-func newConcurrentCreateServices(t *testing.T) (Service, session.Service, func()) {
+// db.QuerierWithTx and *sql.DB, exactly as internal/app wires them. It also
+// returns that *sql.DB so a test can open its own transaction against it
+// (for example to hold the write lock out from under messages.Create).
+func newConcurrentCreateServices(t *testing.T) (Service, session.Service, *sql.DB, func()) {
 	t.Helper()
 	provider := db.NewSQLiteProvider(t.TempDir())
 	sqlDB, err := provider.Connect()
@@ -48,40 +52,29 @@ func newConcurrentCreateServices(t *testing.T) (Service, session.Service, func()
 		messages.Shutdown()
 		_ = sqlDB.Close()
 	}
-	return messages, sessions, cleanup
+	return messages, sessions, sqlDB, cleanup
 }
 
 // TestConcurrentCreateUnderParallelSessionStart reproduces a parent agent
 // starting several subagent sessions within a few milliseconds of each
 // other. Each goroutine owns its own session and, released together by a
-// start gate, creates that session row and then writes a handful of Seq==0
-// user messages — the session-row INSERT is gated too, because production
-// showed the failure at just four concurrent starts, and the tighter the
-// race window the more reliably a small n reproduces it here.
+// start gate, creates that session row and writes a handful of Seq==0 user
+// messages; the session-row INSERT is gated too, to keep the race window
+// tight so a small n reproduces the failure reliably.
 //
-// On SQLite, (*service).Create's seq-allocation path is BEGIN DEFERRED: it
-// takes its read snapshot at the GetMaxSeqBySession SELECT, and if another
-// connection's session-creation or message-creation write commits before
-// this one reaches its own INSERT, SQLite refuses to upgrade the now-stale
-// snapshot and returns SQLITE_BUSY (confirmed by inspecting the extended
-// error code under this exact test: BUSY_SNAPSHOT and plain BUSY, observed
-// 80-200ms after the start gate opened — never BUSY_TIMEOUT, so the
-// driver's one-minute busy timeout is never in play here). db.WithTxRetry's
-// whole budget (5 attempts, up to ~30ms of jittered backoff, plus the work
-// itself) is tuned for a MySQL deadlock that clears almost instantly, not
-// for this; concurrent session starts can exhaust it and surface "database
-// is locked" to the caller, matching the production log line verbatim.
-//
-// Measured on this machine (go test -count=20, unmodified tree): goroutines=4
-// failed 2/20 runs, goroutines=8 failed 14/20, and goroutines=16 and
-// goroutines=32 failed all 20/20 — all with the exact "database is locked"
-// text production logged.
+// (*service).Create's seq-allocation path is BEGIN DEFERRED: it takes a read
+// snapshot at the GetMaxSeqBySession SELECT, and if another connection's
+// write commits before this one's own INSERT, SQLite refuses to upgrade the
+// stale snapshot and returns SQLITE_BUSY. db.WithTxRetry's budget (5
+// attempts, up to ~30ms of jittered backoff) is sized for a MySQL deadlock
+// that clears almost instantly, not for this, so concurrent session starts
+// can exhaust it and surface "database is locked".
 func TestConcurrentCreateUnderParallelSessionStart(t *testing.T) {
 	const messagesPerSession = 5
 	for _, n := range []int{4, 8, 16, 32} {
 		n := n
 		t.Run(fmt.Sprintf("goroutines=%d", n), func(t *testing.T) {
-			messages, sessions, cleanup := newConcurrentCreateServices(t)
+			messages, sessions, _, cleanup := newConcurrentCreateServices(t)
 			defer cleanup()
 			ctx := context.Background()
 
@@ -120,5 +113,61 @@ func TestConcurrentCreateUnderParallelSessionStart(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCreateCancelsOnContextDeadline holds the write lock out from under
+// messages.Create on the same *sql.DB and checks that a context with a short
+// deadline cuts the wait at BEGIN short instead of sitting out the driver's
+// one-minute busy_timeout: _txlock=immediate takes the write lock at BEGIN,
+// so Create's BeginTx(ctx, nil) must return once ctx is done. Run against
+// the unmodified s.db.Begin() this hangs until the busy_timeout expires.
+func TestCreateCancelsOnContextDeadline(t *testing.T) {
+	messages, sessions, sqlDB, cleanup := newConcurrentCreateServices(t)
+	defer cleanup()
+
+	sess, err := sessions.Create(context.Background(), "lock-holder")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	holder, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("conn: %v", err)
+	}
+	defer holder.Close()
+	if _, err := holder.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("hold write lock: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err = messages.Create(ctx, sess.ID, CreateMessageParams{
+		Role:  User,
+		Parts: []ContentPart{TextContent{Text: "hello"}},
+	})
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("Create: expected an error while the write lock is held, got nil")
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("Create took %s to return, want well under the 60s busy_timeout", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Create err = %v, want errors.Is(err, context.DeadlineExceeded)", err)
+	}
+
+	if _, err := holder.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		t.Fatalf("release write lock: %v", err)
+	}
+
+	if _, err := messages.Create(context.Background(), sess.ID, CreateMessageParams{
+		Role:  User,
+		Parts: []ContentPart{TextContent{Text: "hello again"}},
+	}); err != nil {
+		t.Errorf("Create after lock release: %v", err)
 	}
 }

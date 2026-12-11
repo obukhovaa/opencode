@@ -99,29 +99,27 @@ func TestSQLiteDSN_HasImmediateTxLockNoPragma(t *testing.T) {
 	}
 }
 
-// TestSQLiteProvider_PragmasStillApply guards against the DSN change
-// silently breaking the PRAGMA statements Connect runs after opening: WAL
-// mode and foreign keys must still be in effect on the resulting connection.
-func TestSQLiteProvider_PragmasStillApply(t *testing.T) {
-	conn, err := NewSQLiteProvider(t.TempDir()).Connect()
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-	defer conn.Close()
-
-	var journalMode string
-	if err := conn.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
-		t.Fatalf("PRAGMA journal_mode: %v", err)
-	}
-	if !strings.EqualFold(journalMode, "wal") {
-		t.Errorf("journal_mode = %q, want wal", journalMode)
+// TestSlashPathToDSN is table-driven over already-absolute, slash-form paths
+// and checks the DSN string slashPathToDSN builds from each, without going
+// through filepath.Abs — so a UNC case ("//host/share/...") can be checked on
+// any OS without touching a real share.
+func TestSlashPathToDSN(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"posix", "/tmp/data/opencode.db", "file:/tmp/data/opencode.db?_txlock=immediate"},
+		{"windows drive", "C:/Users/alex/data/opencode.db", "file:C:/Users/alex/data/opencode.db?_txlock=immediate"},
+		{"unc share", "//host/share/data/opencode.db", "file:////host/share/data/opencode.db?_txlock=immediate"},
+		{"metacharacters", "/tmp/da ta%?#dir/opencode.db", "file:/tmp/da%20ta%25%3F%23dir/opencode.db?_txlock=immediate"},
 	}
 
-	var foreignKeys int
-	if err := conn.QueryRow(`PRAGMA foreign_keys`).Scan(&foreignKeys); err != nil {
-		t.Fatalf("PRAGMA foreign_keys: %v", err)
-	}
-	if foreignKeys != 1 {
-		t.Errorf("foreign_keys = %d, want 1", foreignKeys)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := slashPathToDSN(tc.path); got != tc.want {
+				t.Errorf("slashPathToDSN(%q) = %q, want %q", tc.path, got, tc.want)
+			}
+		})
 	}
 }

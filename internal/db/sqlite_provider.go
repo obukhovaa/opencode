@@ -94,14 +94,34 @@ func (p *SQLiteProvider) Connect() (*sql.DB, error) {
 // space, %, ? or #. No "_pragma" is set, which keeps the driver's default
 // one-minute busy_timeout. A Windows path is written "file:C:/...": the
 // driver's SQLite is a WASM build and does not strip the leading slash of
-// "file:///C:/...".
+// "file:///C:/...". A UNC data directory (filepath.Abs("\\\\host\\share\\x")
+// slash-formed to "//host/share/x") instead needs four slashes,
+// "file:////host/share/x": with only two, SQLite's "file:" parser reads
+// "host" as a URI authority and refuses to open it. A writer that cannot
+// take the write lock at BEGIN now waits up to the busy timeout instead of
+// failing immediately (see the transaction sites, which pass their caller's
+// context to BeginTx so that wait can be cancelled).
 func sqliteDSN(dbPath string) (string, error) {
 	abs, err := filepath.Abs(dbPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve absolute path for %q: %w", dbPath, err)
 	}
-	urlPath := filepath.ToSlash(abs)
-	return "file:" + encodeURIPathChars(urlPath) + "?_txlock=immediate", nil
+	return slashPathToDSN(filepath.ToSlash(abs)), nil
+}
+
+// slashPathToDSN turns an already-absolute, slash-form path into the "file:"
+// URI DSN described above. Split out from sqliteDSN so the UNC and
+// percent-encoding cases can be tested as plain strings on any OS, without
+// filepath.Abs resolving against a real filesystem.
+func slashPathToDSN(urlPath string) string {
+	scheme := "file:"
+	if strings.HasPrefix(urlPath, "//") {
+		// A UNC path ("//host/share/x"): "file://host/share/x" would be
+		// parsed as authority "host", so an extra slash is needed to keep
+		// "host" part of the path instead.
+		scheme = "file://"
+	}
+	return scheme + encodeURIPathChars(urlPath) + "?_txlock=immediate"
 }
 
 // encodeURIPathChars percent-encodes exactly the characters that would
