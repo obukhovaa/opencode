@@ -97,9 +97,11 @@ type questionDialogCmp struct {
 	customFocused bool // whether custom text input is focused
 	customInput   textinput.Model
 
-	// contentWidth and maxVisible are cached layout dimensions
+	// contentWidth, maxVisible and messageRows are cached layout dimensions;
+	// messageRows 0 leaves the message uncapped.
 	contentWidth int
 	maxVisible   int
+	messageRows  int
 }
 
 func (q *questionDialogCmp) Init() tea.Cmd {
@@ -268,9 +270,14 @@ func (q *questionDialogCmp) recomputeLayout() {
 
 	// Compute visible slots
 	slots := questionDialogMaxVisible
+	q.messageRows = 0
 	if q.windowSize.Height > 0 {
 		// Reserve space for: border(2) + padding(2) + title(1) + question(2) + help(1) + custom input(2) + spacers(3)
 		chromeRows := 13
+		// The message gets what is left after the chrome, its spacer and one
+		// option slot, so the options and help always fit; the transcript
+		// shows it in full.
+		q.messageRows = max(1, q.windowSize.Height-chromeRows-1-questionDialogItemRows)
 		if message := q.renderMessage(q.contentWidth); message != "" {
 			chromeRows += lipgloss.Height(message) + 1
 		}
@@ -437,17 +444,27 @@ func (q *questionDialogCmp) View() tea.View {
 }
 
 // renderMessage renders the request's message wrapped to width w; empty
-// when the request has none.
+// when the request has none. A message taller than messageRows is cut to
+// its first rows and a trailing "…" row.
 func (q *questionDialogCmp) renderMessage(w int) string {
 	message := strings.TrimSpace(q.request.Message)
 	if message == "" {
 		return ""
 	}
-	return styles.BaseStyle().
+	style := styles.BaseStyle().
 		Foreground(theme.CurrentTheme().Text()).
 		Width(max(1, w)).
-		Padding(0, 1).
-		Render(message)
+		Padding(0, 1)
+	rendered := style.Render(message)
+	if q.messageRows <= 0 {
+		return rendered
+	}
+	lines := strings.Split(rendered, "\n")
+	if len(lines) <= q.messageRows {
+		return rendered
+	}
+	kept := append(lines[:q.messageRows-1:q.messageRows-1], style.Render("…"))
+	return lipgloss.JoinVertical(lipgloss.Left, kept...)
 }
 
 func (q *questionDialogCmp) BindingKeys() []key.Binding {
