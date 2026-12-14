@@ -17,6 +17,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/opencode-ai/opencode/internal/llm/models"
+	"github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/message"
 )
 
@@ -547,4 +548,38 @@ func TestOpenAIReasoningEffortXHigh(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBedrockKimiToolRequiredArrays(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		required := map[string]string{}
+		for _, tool := range gjson.GetBytes(body, "tools").Array() {
+			required[tool.Get("function.name").String()] = tool.Get("function.parameters.required").Raw
+		}
+		for name, want := range map[string]string{"tasklist": "[]", "yield": "[]", "taskstop": `["task_id"]`} {
+			if got := required[name]; got != want {
+				t.Errorf("%s required = %q, want %q", name, got, want)
+			}
+		}
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		_, _ = w.Write(encodeBedrockChunk(t, `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	client := newBedrockKimiTestClient(t, srv, models.BedrockUSKimiK31)
+	available := []tools.BaseTool{tools.NewTaskListTool(), tools.NewYieldTool(), tools.NewTaskStopTool(nil, nil)}
+	for event := range client.stream(context.Background(), bedrockKimiPrompt, available) {
+		if event.Type == EventError {
+			t.Fatal(event.Error)
+		}
+		if event.Type == EventComplete {
+			return
+		}
+	}
+	t.Fatal("stream ended without completion")
 }
