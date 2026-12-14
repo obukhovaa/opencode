@@ -674,10 +674,18 @@ func (r *QuestionRouter) announceQuestion(ctx context.Context, req question.Requ
 	r.mu.Unlock()
 
 	sendCtx := bridge.ContextWithSessionID(ctx, req.SessionID)
-	for _, b := range bindings {
-		if _, err := r.svc.Send(sendCtx, b.AsPeerRef(), msg, "", nil); err != nil {
+	for i := range bindings {
+		res, err := r.svc.Send(sendCtx, bindings[i].AsPeerRef(), msg, "", nil)
+		if err != nil {
 			logging.Warn("bridge: posting the question's message failed",
-				"session", req.SessionID, "reqID", req.ID, "peer", b.PeerID, "err", err)
+				"session", req.SessionID, "reqID", req.ID, "peer", bindings[i].PeerID, "err", err)
+			continue
+		}
+		// Send persisted a channel→thread rewrite of the binding; the
+		// caller's slice shares this array, so the question follows the
+		// message into that thread.
+		if res.Delivered && res.ResolvedPeer != "" {
+			bindings[i].PeerID = res.ResolvedPeer
 		}
 	}
 }

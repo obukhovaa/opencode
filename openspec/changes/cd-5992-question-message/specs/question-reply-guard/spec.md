@@ -77,7 +77,7 @@ The `question` tool description SHALL tell every agent that the person never see
 
 **Reason**: On an adaptive-thinking model the second question was shown without an answer every time the model ignored the hint, and the hint's own advice (reply text before the call) is hidden on that model too.
 
-**Migration**: Replaced by "Hold-backs are bounded per user message": the guard holds back until the answer is visible, up to three times, then drops the call.
+**Migration**: Replaced by "Hold-backs are bounded since the person last saw an answer": the guard holds back until the answer is visible, up to three times in a row, then drops the call, and ends the turn on a further call without `message`.
 
 ## ADDED Requirements
 
@@ -100,15 +100,31 @@ The `question` tool SHALL accept an optional string argument `message`. When the
 - **WHEN** a flow step's question is asked again after a worker restart
 - **THEN** the re-asked request carries the same message
 
-### Requirement: Hold-backs are bounded per user message
+### Requirement: Hold-backs are bounded since the person last saw an answer
 
-The guard SHALL hold back at most three `question` calls per window since the person's latest message. A call the guard would hold back once three are recorded in the window SHALL be dropped instead: it SHALL NOT run, it SHALL be answered with a non-error tool result telling the model that no question will be shown before the person's next message and that it should give its answer as its final reply, and the runtime SHALL log a warning. Held-back and dropped calls SHALL NOT count as progress and SHALL NOT reset loop detection. Nothing is persisted beyond the tool results in the session.
+The guard SHALL count the `question` calls it held back or dropped since the person last saw an answer: since the latest visible text in the window since the person's latest message, or the window's start when there is none. A round the model recovered from (visible text, or a shown `question` with a `message`) SHALL NOT count toward the bound. A call the guard would hold back once three are counted SHALL be dropped instead: it SHALL NOT run, it SHALL be answered with a non-error tool result telling the model that the question is shown only with its answer in `message`, that it should call `question` again with `message` or give its answer as its final reply, and that another `question` without `message` ends its turn, and the runtime SHALL log a warning. A call the guard would hold back once a drop is counted SHALL NOT run either: it SHALL be answered with a non-error tool result saying the turn was ended, the runtime SHALL log a warning, and the run SHALL end after that message's tool results without another model call. A `question` with a non-blank `message` SHALL still be shown after a drop. Held-back and dropped calls SHALL NOT count as progress and SHALL NOT reset loop detection. Nothing is persisted beyond the tool results in the session.
 
 #### Scenario: Model ignores the hint
 
 - **WHEN** after a lookup the model calls `question` without `message` four times, each in its own assistant message with no text
 - **THEN** the first three calls are held back and the fourth is dropped with the drop result and a warning
 - **AND** the question never runs, no tool result is an error, and the run ends normally when the model replies with text
+
+#### Scenario: Model ignores the drop
+
+- **WHEN** after a drop the model calls `question` without `message` again, in the same or a later assistant message
+- **THEN** the call is not shown and is answered with the ended-turn result and a warning
+- **AND** the run ends after that message's tool results, with no further model call and no error result
+
+#### Scenario: Message after a drop
+
+- **WHEN** after a drop the model calls `question` with a non-blank `message`
+- **THEN** the question is shown with its message
+
+#### Scenario: Recovered rounds
+
+- **WHEN** within one user message the model runs four rounds of a lookup, a `question` without `message` and a `question` with `message` that the person answers
+- **THEN** each round's first call is held back and its second is shown, and no call is dropped
 
 #### Scenario: New user message
 

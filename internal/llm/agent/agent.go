@@ -1677,6 +1677,23 @@ OuterLoop:
 				msgHistory = append(msgHistory, agentMessage, *toolResults)
 				preservedTail = []message.Message{agentMessage, *toolResults}
 
+				// The model called question without message again after the
+				// guard dropped such a call: end the turn here instead of
+				// relying on it to follow the drop result (question_guard.go).
+				// Like the other explicit stops, pending reports and reviewer
+				// input wait for the next run.
+				if questionGuardEndedTurn(toolResults) {
+					logging.Warn("Ending turn: question called without message after a drop", "session_id", sessionID, "agent", a.agentID)
+					a.finishMessage(ctx, &agentMessage, message.FinishReasonEndTurn)
+					finalResult = AgentEvent{
+						Type:         AgentEventTypeResponse,
+						Message:      agentMessage,
+						StructOutput: structOutput,
+						Done:         true,
+					}
+					break OuterLoop
+				}
+
 				var reports []message.Message
 				msgHistory, reports = a.appendBackgroundReports(ctx, sessionID, msgHistory, seenBackground)
 				preservedTail = append(preservedTail, reports...)
@@ -2278,10 +2295,10 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	var parallelGroup []toolEntry
 	var sequentialGroup []toolEntry
 
-	// questionsHeld counts this message's question calls the guard held back
-	// or dropped; earlier messages are counted from their results in the
-	// history (question_guard.go).
-	questionsHeld := 0
+	// questionsHeld holds the verdicts of this message's question calls the
+	// guard did not run; earlier messages are counted from their results in
+	// the history (question_guard.go).
+	questionsHeld := map[string]questionGuardVerdict{}
 	allToolCalls := make([]tools.ToolCall, len(toolCalls))
 	for i, tc := range toolCalls {
 		allToolCalls[i] = tools.ToolCall{ID: tc.ID, Name: tc.Name, Input: tc.Input, TaskSessionID: tc.TaskSessionID}
@@ -2324,20 +2341,22 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 		if toolCall.Name == tools.QuestionToolName {
 			verdict, held := a.questionGuardVerdict(sessionID, msgHistory, assistantMsg, i, questionsHeld)
 			if verdict != questionPass {
-				content := questionHeldBackMessage
-				if verdict == questionDrop {
-					content = questionDroppedMessage
+				switch verdict {
+				case questionEndTurn:
+					logging.Warn("Dropping a question the user would see without an answer and ending the turn",
+						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
+				case questionDrop:
 					logging.Warn("Dropping a question the user would see without an answer",
 						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
-				} else {
+				default:
 					logging.Info("Holding back a question the user would see without an answer",
 						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
 				}
-				questionsHeld++
+				questionsHeld[toolCall.ID] = verdict
 				record(i, message.ToolResult{
 					ToolCallID: toolCall.ID,
 					Name:       toolCall.Name,
-					Content:    content,
+					Content:    questionGuardResult(verdict),
 				})
 				unexecuted[i] = true
 				continue

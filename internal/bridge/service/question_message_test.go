@@ -99,6 +99,42 @@ func TestQuestionMessage_CancelledFlowRoutedRequestPostsMessage(t *testing.T) {
 	}
 }
 
+// Posting the message to a channel-only binding opens a thread and rewrites
+// the binding; the question follows the message into that thread, so a reply
+// to it still reaches this session.
+func TestQuestionMessage_ChannelBindingQuestionFollowsMessageThread(t *testing.T) {
+	svc, _ := newOrchestratorForTest(t)
+	svc.ctx = context.Background()
+	svc.cfg = &bridge.Config{}
+	svc.app = &app.App{Messages: &stubMessageSvc{}}
+	ad := newStubAdapter("slack", "default")
+	ad.resolveOnSend = "C1|ts-message"
+	svc.adapters[adapterKey("slack", "default")] = ad
+	if _, err := svc.store.UpsertBinding(context.Background(), store.Binding{ProjectID: "proj", Channel: "slack", IdentityID: "default", PeerID: "C1", SessionID: "S1"}); err != nil {
+		t.Fatalf("UpsertBinding: %v", err)
+	}
+	router := &QuestionRouter{svc: svc, pending: map[string]*pendingQuestion{}}
+	router.handleNewRequest(context.Background(), question.Request{ID: "q1", SessionID: "S1", Questions: takeMeThere(), Message: questionAnswer})
+
+	sends := ad.Sends()
+	if len(sends) != 2 {
+		t.Fatalf("sends = %q; want the message and the question", sendTexts(sends))
+	}
+	if sends[0].Peer.PeerID != "C1" || sends[0].Text != questionAnswer {
+		t.Errorf("first send = %q to %q; want the message to the channel", sends[0].Text, sends[0].Peer.PeerID)
+	}
+	if sends[1].Peer.PeerID != "C1|ts-message" || !strings.Contains(sends[1].Text, "Take you there?") {
+		t.Errorf("second send = %q to %q; want the question in the message's thread", sends[1].Text, sends[1].Peer.PeerID)
+	}
+	bindings, err := svc.store.ListBindingsBySession(context.Background(), "proj", "S1")
+	if err != nil {
+		t.Fatalf("ListBindingsBySession: %v", err)
+	}
+	if len(bindings) != 1 || bindings[0].PeerID != "C1|ts-message" {
+		t.Errorf("bindings = %+v; want S1 bound to the thread", bindings)
+	}
+}
+
 func TestQuestionMessage_NoMessageNoExtraPost(t *testing.T) {
 	svc, _, _, ed := newIntermediateTestSvc(t, &bridge.Config{})
 	router := &QuestionRouter{svc: svc, pending: map[string]*pendingQuestion{}}

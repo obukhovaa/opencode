@@ -92,12 +92,13 @@ func newGuardFixture(t *testing.T, flag bool, turns ...*provider.ProviderRespons
 	return f
 }
 
-func (f *guardFixture) run(t *testing.T, sessionID, userText string) {
+func (f *guardFixture) run(t *testing.T, sessionID, userText string) AgentEvent {
 	t.Helper()
 	res := f.a.processGeneration(context.Background(), sessionID, userText, 20, nil, RunOptions{NonInteractive: true})
 	if res.Error != nil {
 		t.Fatal(res.Error)
 	}
+	return res
 }
 
 func guardTurn(text string, calls ...message.ToolCall) *provider.ProviderResponse {
@@ -431,6 +432,142 @@ func TestQuestionGuard_DropInSameMessage(t *testing.T) {
 	results := questionResults(t, f.a, t.Name())
 	if len(results) != 4 || results[3].Content != questionDroppedMessage {
 		t.Fatalf("question results = %+v; want three hold-backs then a drop", results)
+	}
+}
+
+func TestQuestionGuard_MessageAfterDropPasses(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+		guardTurn("", call(tools.QuestionToolName, 3)),
+		guardTurn("", call(tools.QuestionToolName, 4)),
+		guardTurn("", askWith(5, stepAnswer)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 5 || results[3].Content != questionDroppedMessage {
+		t.Fatalf("question results = %+v; want three hold-backs, a drop, then the shown question", results)
+	}
+	if got := f.question.shownMessages(); len(got) != 1 || got[0] != stepAnswer {
+		t.Errorf("shown question messages = %q; want the answer once (the drop result says a message still passes)", got)
+	}
+}
+
+// A model that ignores the drop result: its next question without message
+// ends the turn, and no further model call is made.
+func TestQuestionGuard_SecondDropEndsTurn(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+		guardTurn("", call(tools.QuestionToolName, 3)),
+		guardTurn("", call(tools.QuestionToolName, 4)),
+		guardTurn("", call("read_onboarding_status", 2)),
+		guardTurn("", call(tools.QuestionToolName, 5)),
+		guardTurn("", call(tools.QuestionToolName, 6)),
+	)
+	res := f.run(t, t.Name(), "which step is my onboarding on?")
+	if got := f.question.calls.Load(); got != 0 {
+		t.Fatalf("questions shown = %d; want 0", got)
+	}
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 5 {
+		t.Fatalf("question results = %d; want 5", len(results))
+	}
+	if results[3].Content != questionDroppedMessage {
+		t.Errorf("fourth result = %q; want the drop result", results[3].Content)
+	}
+	if results[4].Content != questionEndedTurnMessage {
+		t.Errorf("fifth result = %q; want the ended-turn result", results[4].Content)
+	}
+	assertNoErrorResults(t, f.a, t.Name())
+	if got := f.p.callCount(); got != 7 {
+		t.Errorf("model calls = %d; want 7 (no call after the turn ended)", got)
+	}
+	if !res.Done || res.Message.FinishReason() != message.FinishReasonEndTurn {
+		t.Errorf("run done=%v finish=%q; want a finished end_turn", res.Done, res.Message.FinishReason())
+	}
+}
+
+func TestQuestionGuard_SecondDropInSameMessageEndsTurn(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1), call(tools.QuestionToolName, 2), call(tools.QuestionToolName, 3),
+			call(tools.QuestionToolName, 4), call(tools.QuestionToolName, 5)),
+		guardTurn("", call(tools.QuestionToolName, 6)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 5 || results[3].Content != questionDroppedMessage || results[4].Content != questionEndedTurnMessage {
+		t.Fatalf("question results = %+v; want three hold-backs, a drop, then the ended turn", results)
+	}
+	if got := f.p.callCount(); got != 2 {
+		t.Errorf("model calls = %d; want 2", got)
+	}
+}
+
+// Visible text after a drop is an answer the person sees: the counts start
+// over, so a later lookup and question is held back, not dropped.
+func TestQuestionGuard_AnswerAfterDropRearms(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+		guardTurn("", call(tools.QuestionToolName, 3)),
+		guardTurn("", call(tools.QuestionToolName, 4)),
+		guardTurn(stepAnswer, call("read_onboarding_status", 2)),
+		guardTurn("", call(tools.QuestionToolName, 5)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 5 {
+		t.Fatalf("question results = %d; want 5", len(results))
+	}
+	assertHeldBack(t, results[4])
+}
+
+// Four lookup→question rounds in one user message, each recovered with a
+// message the person answers: none of them uses up the bound, so the fourth
+// question without message is held back, not dropped.
+func TestQuestionGuard_RecoveredRoundsDoNotUseUpBound(t *testing.T) {
+	var turns []*provider.ProviderResponse
+	for round := 1; round <= 4; round++ {
+		turns = append(turns,
+			guardTurn("", call("read_onboarding_status", round)),
+			guardTurn("", call(tools.QuestionToolName, 2*round-1)),
+			guardTurn("", askWith(2*round, stepAnswer)),
+		)
+	}
+	f := newGuardFixture(t, true, turns...)
+	f.run(t, t.Name(), "set up my paywall")
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 8 {
+		t.Fatalf("question results = %d; want 8", len(results))
+	}
+	for i := 0; i < len(results); i += 2 {
+		assertHeldBack(t, results[i])
+		if isQuestionGuardMarker(results[i+1].Content) {
+			t.Errorf("round %d: the question with a message was not shown: %q", i/2+1, results[i+1].Content)
+		}
+	}
+	if got := f.question.calls.Load(); got != 4 {
+		t.Errorf("questions shown = %d; want 4", got)
+	}
+}
+
+func TestQuestionWindowState_MessageInSameMessageResetsCount(t *testing.T) {
+	history := []message.Message{
+		{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "which step?"}}},
+		{Role: message.Assistant, Parts: []message.ContentPart{call("read_onboarding_status", 1)}},
+		{Role: message.Tool, Parts: []message.ContentPart{message.ToolResult{ToolCallID: "read_onboarding_status-1", Name: "read_onboarding_status", Content: "{}"}}},
+	}
+	current := message.Message{Role: message.Assistant, Parts: []message.ContentPart{
+		call(tools.QuestionToolName, 1), askWith(2, stepAnswer), call("read_onboarding_status", 2), call(tools.QuestionToolName, 3),
+	}}
+	w := questionWindowState(history, current, 3, map[string]questionGuardVerdict{"question-1": questionHoldBack})
+	if !w.pending || w.held != 0 || w.dropped != 0 {
+		t.Errorf("window = %+v; want pending with no hold-backs since the shown question", w)
 	}
 }
 

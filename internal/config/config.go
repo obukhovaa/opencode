@@ -244,7 +244,8 @@ type Agent struct {
 	// AnswerBeforeQuestion holds back a question call without a message
 	// while a tool call since the user's message has no visible answer
 	// after it; the model is told to put its answer in the message. Bounded
-	// per user message, then the call is dropped.
+	// since the user last saw an answer, then the call is dropped; a second
+	// drop ends the turn.
 	AnswerBeforeQuestion *bool        `json:"answerBeforeQuestion,omitempty"`
 	DynamicFlow          *DynamicFlow `json:"dynamicFlow,omitempty"`
 	// Context scopes which context files feed this agent's system prompt

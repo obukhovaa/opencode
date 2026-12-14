@@ -492,7 +492,7 @@ func generateSchema() map[string]any {
 				},
 				"answerBeforeQuestion": map[string]any{
 					"type":        "boolean",
-					"description": "Hold back a 'question' call without a 'message' whenever another tool call since the user's message has no visible answer after it. The call is not shown; the model gets a non-error result telling it to call 'question' again with its answer in 'message', which the user sees above the question. At most 3 hold-backs per user message, then the call is dropped and a warning logged. Skipped where questions are auto-answered. Flow steps inherit it from their agent.",
+					"description": "Hold back a 'question' call without a 'message' whenever another tool call since the user's message has no visible answer after it. The call is not shown; the model gets a non-error result telling it to call 'question' again with its answer in 'message', which the user sees above the question. At most 3 hold-backs since the user last saw an answer, then the call is dropped and a warning logged; another call without 'message' after a drop ends the turn. Skipped where questions are auto-answered. Flow steps inherit it from their agent.",
 					"default":     false,
 				},
 				"toolCallTimeoutSeconds": map[string]any{

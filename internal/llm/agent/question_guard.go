@@ -8,20 +8,23 @@ import (
 	"github.com/opencode-ai/opencode/internal/message"
 )
 
-// maxQuestionHoldBacks bounds the hold-backs in one window since the
-// person's latest message; the next would-be hold-back drops the call.
+// maxQuestionHoldBacks bounds the hold-backs since the person last saw an
+// answer; the next would-be hold-back drops the call.
 const maxQuestionHoldBacks = 3
 
-// questionHeldBackMessage and questionDroppedMessage are the results of a
-// question call the guard does not run. They are also its markers: the
-// hold-backs in a window are counted from them. Not error results, because
-// the chat bridge posts every error result to the user as a ✗ line.
+// The results of a question call the guard does not run. They are also its
+// markers: the hold-backs and drops in a window are counted from them. Not
+// error results, because the chat bridge posts every error result to the
+// user as a ✗ line.
 const (
 	questionHeldBackMessage = "Not shown to the user. They cannot see your thinking, and text you wrote before " +
 		"this call may not have reached them either. Call `question` again and put your answer or finding, " +
 		"word for word, in its `message` argument; it is shown to them directly above the question."
-	questionDroppedMessage = "Not shown to the user, and no question will be shown to them before their next " +
-		"message. Give your answer as your final reply now and end your turn."
+	questionDroppedMessage = "Not shown to the user. A question is shown to them only with your answer or finding, " +
+		"word for word, in its `message` argument. Call `question` again with `message`, or give your answer as " +
+		"your final reply and end your turn. Another `question` without `message` ends your turn."
+	questionEndedTurnMessage = "Not shown to the user. Your turn was ended: `question` was called again without " +
+		"`message` after a call without it was dropped."
 )
 
 type questionGuardVerdict int
@@ -30,13 +33,16 @@ const (
 	questionPass questionGuardVerdict = iota
 	questionHoldBack
 	questionDrop
+	// questionEndTurn drops the call and ends the run's turn after its
+	// tool results (processGeneration).
+	questionEndTurn
 )
 
 // questionGuardVerdict decides the answerBeforeQuestion guard's verdict for
-// current's call at index callIdx. heldInMessage counts the calls of current
-// the guard already held back or dropped, whose results are not in history
+// current's call at index callIdx. inMessage holds the verdicts of the
+// calls of current the guard did not run, whose results are not in history
 // yet. It also returns the hold-backs counted in the window, for the log.
-func (a *agent) questionGuardVerdict(sessionID string, history []message.Message, current message.Message, callIdx, heldInMessage int) (questionGuardVerdict, int) {
+func (a *agent) questionGuardVerdict(sessionID string, history []message.Message, current message.Message, callIdx int, inMessage map[string]questionGuardVerdict) (questionGuardVerdict, int) {
 	if !a.answerBeforeQuestion || tools.QuestionsAutoAnswered(a.permissions, sessionID) {
 		return questionPass, 0
 	}
@@ -47,26 +53,38 @@ func (a *agent) questionGuardVerdict(sessionID string, history []message.Message
 	if questionCallMessage(calls[callIdx].Input) != "" {
 		return questionPass, 0
 	}
-	pending, held := questionWindowState(history, current, callIdx)
-	if !pending {
-		return questionPass, held + heldInMessage
+	w := questionWindowState(history, current, callIdx, inMessage)
+	switch {
+	case !w.pending:
+		return questionPass, w.held
+	case w.dropped > 0:
+		return questionEndTurn, w.held
+	case w.held >= maxQuestionHoldBacks:
+		return questionDrop, w.held
+	default:
+		return questionHoldBack, w.held
 	}
-	held += heldInMessage
-	if held < maxQuestionHoldBacks {
-		return questionHoldBack, held
-	}
-	return questionDrop, held
+}
+
+// questionWindow is what the guard reads off the window since the person's
+// latest message. pending reports whether a call of a tool other than
+// question has no visible answer after it. held and dropped count the calls
+// the guard did not run since the person last saw an answer; dropped is the
+// subset it dropped.
+type questionWindow struct {
+	pending       bool
+	held, dropped int
 }
 
 // questionWindowState walks the window since the person's latest message:
 // the messages after the last non-synthetic user message in history, then
-// current's text and its calls before callIdx. pending reports whether a
-// call of a tool other than question has no visible text after it. Visible
-// text is a non-blank text part of a later assistant message, or a later
-// question call with a message that the guard did not hold back or drop.
-// Text parts come before the calls of their message, so text never counts
-// as after a call of its own message. held counts the guard's markers.
-func questionWindowState(history []message.Message, current message.Message, callIdx int) (pending bool, held int) {
+// current's text and its calls before callIdx. A visible answer is a
+// non-blank text part of a later assistant message, or a later question
+// call with a message that the guard did not hold back or drop; it clears
+// pending and the counts, so a round the model recovered from does not use
+// up the bound. Text parts come before the calls of their message, so text
+// never counts as after a call of its own message.
+func questionWindowState(history []message.Message, current message.Message, callIdx int, inMessage map[string]questionGuardVerdict) questionWindow {
 	start := 0
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].Role == message.User && !history[i].Synthetic {
@@ -76,29 +94,40 @@ func questionWindowState(history []message.Message, current message.Message, cal
 	}
 	window := history[start:]
 
-	suppressed := map[string]bool{}
+	suppressed := map[string]questionGuardVerdict{}
 	for _, m := range window {
 		if m.Role != message.Tool {
 			continue
 		}
 		for _, tr := range m.ToolResults() {
-			if tr.Name == tools.QuestionToolName && isQuestionGuardMarker(tr.Content) {
-				suppressed[tr.ToolCallID] = true
-				held++
+			if v := questionGuardMarkerVerdict(tr.Content); tr.Name == tools.QuestionToolName && v != questionPass {
+				suppressed[tr.ToolCallID] = v
 			}
 		}
 	}
+	for id, v := range inMessage {
+		suppressed[id] = v
+	}
 
+	var w questionWindow
 	walk := func(m message.Message, calls []message.ToolCall) {
 		if hasVisibleText(m) {
-			pending = false
+			w = questionWindow{}
 		}
 		for _, tc := range calls {
-			switch {
-			case tc.Name != tools.QuestionToolName:
-				pending = true
-			case !suppressed[tc.ID] && questionCallMessage(tc.Input) != "":
-				pending = false
+			if tc.Name != tools.QuestionToolName {
+				w.pending = true
+				continue
+			}
+			if v, ok := suppressed[tc.ID]; ok {
+				w.held++
+				if v != questionHoldBack {
+					w.dropped++
+				}
+				continue
+			}
+			if questionCallMessage(tc.Input) != "" {
+				w = questionWindow{}
 			}
 		}
 	}
@@ -108,18 +137,58 @@ func questionWindowState(history []message.Message, current message.Message, cal
 		}
 	}
 	walk(current, current.ToolCalls()[:callIdx])
-	return pending, held
+	return w
 }
 
 // questionNeedsReplyFirst reports whether, with no hold-backs counted, the
 // guard would hold back a question call placed after every call of current.
 func questionNeedsReplyFirst(history []message.Message, current message.Message) bool {
-	pending, _ := questionWindowState(history, current, len(current.ToolCalls()))
-	return pending
+	return questionWindowState(history, current, len(current.ToolCalls()), nil).pending
+}
+
+// questionGuardResult is the result content of a call the guard did not run.
+func questionGuardResult(v questionGuardVerdict) string {
+	switch v {
+	case questionDrop:
+		return questionDroppedMessage
+	case questionEndTurn:
+		return questionEndedTurnMessage
+	default:
+		return questionHeldBackMessage
+	}
+}
+
+// questionGuardMarkerVerdict maps a question result back to the verdict
+// that produced it; questionPass for a result of a question that ran.
+func questionGuardMarkerVerdict(content string) questionGuardVerdict {
+	switch content {
+	case questionHeldBackMessage:
+		return questionHoldBack
+	case questionDroppedMessage:
+		return questionDrop
+	case questionEndedTurnMessage:
+		return questionEndTurn
+	default:
+		return questionPass
+	}
 }
 
 func isQuestionGuardMarker(content string) bool {
-	return content == questionHeldBackMessage || content == questionDroppedMessage
+	return questionGuardMarkerVerdict(content) != questionPass
+}
+
+// questionGuardEndedTurn reports whether results hold a question call the
+// guard dropped with questionEndTurn.
+func questionGuardEndedTurn(results *message.Message) bool {
+	if results == nil {
+		return false
+	}
+	for _, tr := range results.ToolResults() {
+		if tr.Name == tools.QuestionToolName && tr.Content == questionEndedTurnMessage {
+			return true
+		}
+	}
+	return false
 }
 
 // questionCallMessage returns the trimmed message argument of a question
