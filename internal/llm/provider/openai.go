@@ -231,6 +231,11 @@ func (o *openaiClient) convertTools(ctx context.Context, allTools []tools.BaseTo
 
 	for i, tool := range serializable {
 		info := tool.Info()
+		// Bedrock rejects JSON null for optional-only tools such as tasklist.
+		required := info.Required
+		if required == nil {
+			required = []string{}
+		}
 		openaiTools[i] = openai.ChatCompletionToolParam{
 			Function: openai.FunctionDefinitionParam{
 				Name:        info.Name,
@@ -238,7 +243,7 @@ func (o *openaiClient) convertTools(ctx context.Context, allTools []tools.BaseTo
 				Parameters: openai.FunctionParameters{
 					"type":       "object",
 					"properties": info.Parameters,
-					"required":   info.Required,
+					"required":   required,
 				},
 			},
 		}
