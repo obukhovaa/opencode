@@ -184,6 +184,7 @@ type APIQuestionRequest struct {
 	ID        string              `json:"id"`
 	SessionID string              `json:"sessionID"`
 	Questions []APIQuestionPrompt `json:"questions"`
+	Message   string              `json:"message,omitempty"`
 }
 
 // APIQuestionReply is the request body for replying to a question request.

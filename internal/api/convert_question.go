@@ -26,5 +26,6 @@ func ConvertQuestionRequest(r question.Request) APIQuestionRequest {
 		ID:        r.ID,
 		SessionID: r.SessionID,
 		Questions: prompts,
+		Message:   r.Message,
 	}
 }

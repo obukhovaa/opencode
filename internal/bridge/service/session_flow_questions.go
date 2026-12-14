@@ -56,7 +56,7 @@ func (r *QuestionRouter) flowQuestionBindings(ctx context.Context, req question.
 	if !ok {
 		return nil, "", false, flowrun.ErrLeaseLost
 	}
-	descriptor, err := json.Marshal(question.DurableDescriptor{Questions: req.Questions, ToolCallID: req.ToolCallID})
+	descriptor, err := json.Marshal(question.DurableDescriptor{Questions: req.Questions, ToolCallID: req.ToolCallID, Message: req.Message})
 	if err != nil {
 		return nil, "", false, err
 	}

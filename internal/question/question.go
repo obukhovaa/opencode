@@ -46,6 +46,9 @@ type Request struct {
 	ID         string   `json:"id"`
 	SessionID  string   `json:"session_id"`
 	Questions  []Prompt `json:"questions"`
+	// Message is the agent's answer or finding, shown to the person word
+	// for word directly above the questions.
+	Message string `json:"message,omitempty"`
 }
 
 // Service coordinates question requests between agents and the UI.
@@ -85,6 +88,7 @@ func (s *questionService) Ask(ctx context.Context, sessionID string, questions [
 		ID:         requestID,
 		SessionID:  sessionID,
 		Questions:  questions,
+		Message:    MessageFromContext(ctx),
 	}
 	entry := &pendingEntry{
 		request:      request,
@@ -183,11 +187,23 @@ func ToolCallIDFromContext(ctx context.Context) string {
 	return id
 }
 
+type messageKey struct{}
+
+// WithMessage carries the message Ask puts on the request it publishes.
+func WithMessage(ctx context.Context, message string) context.Context {
+	return context.WithValue(ctx, messageKey{}, message)
+}
+func MessageFromContext(ctx context.Context) string {
+	message, _ := ctx.Value(messageKey{}).(string)
+	return message
+}
+
 // DurableDescriptor and DurableAnswer retain a question's logical tool identity
 // across worker replacement; credentials and transport widgets are not stored.
 type DurableDescriptor struct {
 	Questions  []Prompt `json:"questions"`
 	ToolCallID string   `json:"toolCallId"`
+	Message    string   `json:"message,omitempty"`
 }
 type DurableAnswer struct {
 	Unanswered string     `json:"unanswered,omitempty"`
