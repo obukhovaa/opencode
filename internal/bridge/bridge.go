@@ -541,6 +541,11 @@ type RunProgress struct {
 	// CurrentTool names the most recently started unfinished tool, or
 	// is empty when none is in flight. Empty on a terminal state.
 	CurrentTool string
+	// CurrentToolDescription is the `description` argument of the call
+	// CurrentTool names, flattened to one line and capped at 120 runes.
+	// Empty when that call has no string description, when nothing is in
+	// flight, and on a terminal state. No other argument is carried.
+	CurrentToolDescription string
 	// LastFailedTool and LastFailureReason describe the most recent
 	// failure — the reason flattened to one line and rune-capped, as on
 	// the card. Both are empty until a call fails. When several calls

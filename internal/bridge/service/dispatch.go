@@ -71,6 +71,10 @@ const toolErrorPreviewRunes = 200
 // under full verbosity. Matches the pre-compact behaviour.
 const toolFullPreviewRunes = 1000
 
+// toolDescriptionRunes caps the in-flight call's `description` argument
+// carried on the structured run progress (RunProgress.CurrentToolDescription).
+const toolDescriptionRunes = 120
+
 // sessionDispatch owns the single agent.Run callsite for one bound
 // sessionID. It runs in its own goroutine; all inbound messages for the
 // session route through its inbound channel, ensuring serialization (no
@@ -1111,7 +1115,7 @@ func (d *sessionDispatch) handlePartEvent(ev pubsub.Event[message.PartEvent], gu
 		// per-call.
 		d.recordToolCallStart(part.ID)
 		if prog != nil {
-			prog.toolStarted(part.ID, part.Name)
+			prog.toolStarted(part.ID, part.Name, toolCallDescription(part.Input))
 		}
 		if !shouldEmitToolCallCard(mode) {
 			return
@@ -1269,6 +1273,26 @@ func truncateRunes(s string, maxRunes int) string {
 		count++
 	}
 	return s
+}
+
+// toolCallDescription returns a tool call's `description` argument as one
+// rune-capped line, or "" when the input is not a JSON object, lacks the
+// key, or holds a non-string value. Only that key is decoded, but
+// encoding/json matches it case-insensitively, so `Description` or
+// `DESCRIPTION` is picked up too; no other argument can reach the progress
+// relay.
+func toolCallDescription(input string) string {
+	var args struct {
+		Description any `json:"description"`
+	}
+	if err := json.Unmarshal([]byte(input), &args); err != nil {
+		return ""
+	}
+	s, ok := args.Description.(string)
+	if !ok {
+		return ""
+	}
+	return truncateRunes(strings.TrimSpace(oneLine(s)), toolDescriptionRunes)
 }
 
 // formatDurationMs renders a millisecond duration as a compact
