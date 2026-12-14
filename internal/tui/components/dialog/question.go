@@ -271,6 +271,9 @@ func (q *questionDialogCmp) recomputeLayout() {
 	if q.windowSize.Height > 0 {
 		// Reserve space for: border(2) + padding(2) + title(1) + question(2) + help(1) + custom input(2) + spacers(3)
 		chromeRows := 13
+		if message := q.renderMessage(q.contentWidth); message != "" {
+			chromeRows += lipgloss.Height(message) + 1
+		}
 		fromHeight := max(1, (q.windowSize.Height-chromeRows)/questionDialogItemRows)
 		slots = min(slots, fromHeight)
 	}
@@ -380,14 +383,13 @@ func (q *questionDialogCmp) View() tea.View {
 
 	optionsBlock := baseStyle.Width(w).Render(lipgloss.JoinVertical(lipgloss.Left, optionItems...))
 
-	// Build parts
-	parts := []string{
-		title,
-		blankRow,
-		questionText,
-		blankRow,
-		optionsBlock,
+	// Build parts: the agent's message, when it sent one, sits above the
+	// question it leads to.
+	parts := []string{title, blankRow}
+	if message := q.renderMessage(w); message != "" {
+		parts = append(parts, message, blankRow)
 	}
+	parts = append(parts, questionText, blankRow, optionsBlock)
 
 	// Custom input
 	if prompt.IsCustomEnabled() {
@@ -432,6 +434,20 @@ func (q *questionDialogCmp) View() tea.View {
 	rendered = styles.ForceReplaceBackgroundWithLipgloss(rendered, t.Background())
 
 	return tea.NewView(rendered)
+}
+
+// renderMessage renders the request's message wrapped to width w; empty
+// when the request has none.
+func (q *questionDialogCmp) renderMessage(w int) string {
+	message := strings.TrimSpace(q.request.Message)
+	if message == "" {
+		return ""
+	}
+	return styles.BaseStyle().
+		Foreground(theme.CurrentTheme().Text()).
+		Width(max(1, w)).
+		Padding(0, 1).
+		Render(message)
 }
 
 func (q *questionDialogCmp) BindingKeys() []key.Binding {

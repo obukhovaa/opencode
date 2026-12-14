@@ -49,3 +49,24 @@ func TestQuestionDialogWidthIncludesBordersAndWrapsLongText(t *testing.T) {
 		})
 	}
 }
+
+func TestQuestionDialogShowsMessageAboveQuestion(t *testing.T) {
+	q := NewQuestionDialogCmp()
+	q.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
+	q.SetQuestion(questionpkg.Request{ID: "q", Message: "Your setup is on step 3: configure the paywall.", Questions: []questionpkg.Prompt{{
+		Question: "Take you there?",
+		Options:  []questionpkg.Option{{Label: "Yes", Description: "Open it"}},
+	}}})
+	view := ansi.Strip(q.View().Content)
+	msgAt := strings.Index(view, "Your setup is on step 3")
+	questionAt := strings.Index(view, "Take you there?")
+	if msgAt < 0 || questionAt < 0 || msgAt > questionAt {
+		t.Fatalf("message at %d, question at %d; want the message above the question:\n%s", msgAt, questionAt, view)
+	}
+	want := 100 * 4 / 5
+	for i, line := range strings.Split(view, "\n") {
+		if lipgloss.Width(line) != want {
+			t.Fatalf("row %d has width %d, want %d: %q", i, lipgloss.Width(line), want, line)
+		}
+	}
+}
