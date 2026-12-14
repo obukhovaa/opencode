@@ -2,7 +2,9 @@ package question
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -299,5 +301,40 @@ func TestUnanswered_ClosesWithoutAnswer(t *testing.T) {
 	}
 	if err := svc.Reply(ev.Payload.ID, [][]string{{"late"}}); err == nil {
 		t.Fatal("Reply after Unanswered should find no pending request")
+	}
+}
+
+func TestAskCarriesMessage(t *testing.T) {
+	svc := NewService()
+	ch := svc.Subscribe(context.Background())
+	ctx, cancel := context.WithCancel(WithMessage(context.Background(), "Step 3 of 5."))
+	defer cancel()
+	go func() { _, _ = svc.Ask(ctx, "sess1", []Prompt{{Question: "Go there?"}}) }()
+	select {
+	case ev := <-ch:
+		if ev.Payload.Message != "Step 3 of 5." {
+			t.Errorf("request message = %q; want the context message", ev.Payload.Message)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no request published")
+	}
+}
+
+func TestRequestMessageRoundTrip(t *testing.T) {
+	in := Request{ID: "q1", SessionID: "s1", Questions: []Prompt{{Question: "Go there?"}}, Message: "Step 3 of 5."}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out Request
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Message != in.Message {
+		t.Errorf("round-tripped message = %q; want %q", out.Message, in.Message)
+	}
+	raw, _ = json.Marshal(Request{ID: "q2"})
+	if strings.Contains(string(raw), "message") {
+		t.Errorf("request without a message marshals %s; want no message key", raw)
 	}
 }

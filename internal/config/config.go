@@ -241,9 +241,11 @@ type Agent struct {
 	// session first uses it: later changes only affect new sessions.
 	MaxParallelTasks int `json:"maxParallelTasks,omitempty"`
 
-	// AnswerBeforeQuestion holds back, once per user message, a question
-	// call made after another tool when the user has seen no reply text
-	// since their message; the model is told to answer first.
+	// AnswerBeforeQuestion holds back a question call without a message
+	// while a tool call since the user's message has no visible answer
+	// after it; the model is told to put its answer in the message. Bounded
+	// since the user last saw an answer, then the call is dropped; a second
+	// drop ends the turn.
 	AnswerBeforeQuestion *bool        `json:"answerBeforeQuestion,omitempty"`
 	DynamicFlow          *DynamicFlow `json:"dynamicFlow,omitempty"`
 	// Context scopes which context files feed this agent's system prompt

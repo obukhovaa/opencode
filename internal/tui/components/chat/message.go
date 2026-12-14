@@ -365,6 +365,18 @@ func renderAssistantMessage(
 	}
 
 	for _, toolCall := range msg.ToolCalls() {
+		if questionMessage := questionCallMessage(toolCall); questionMessage != "" {
+			rendered := renderMessage(questionMessage, false, true, width)
+			messages = append(messages, uiMessage{
+				ID:          toolCall.ID + "-message",
+				messageType: assistantMessageType,
+				position:    position,
+				height:      lipgloss.Height(rendered),
+				content:     rendered,
+			})
+			position += lipgloss.Height(rendered)
+			position++ // for the space
+		}
 		toolCallContent := renderToolMessage(
 			toolCall,
 			allMessages[min(msgIndex+1, len(allMessages)):],
@@ -380,6 +392,21 @@ func renderAssistantMessage(
 		position++ // for the space
 	}
 	return messages
+}
+
+// questionCallMessage returns the message a question call shows the user
+// above its question, empty for any other call.
+func questionCallMessage(call message.ToolCall) string {
+	if call.Name != tools.QuestionToolName || call.Input == "" {
+		return ""
+	}
+	var params struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(call.Input), &params) != nil {
+		return ""
+	}
+	return strings.TrimSpace(params.Message)
 }
 
 func taskChildID(call message.ToolCall) string {
@@ -716,6 +743,19 @@ func renderToolParams(paramWidth int, toolCall message.ToolCall, expanded bool) 
 		json.Unmarshal([]byte(toolCall.Input), &params)
 		filePath := removeWorkingDirPrefix(params.Path)
 		return renderParams(paramWidth, filePath)
+	case tools.QuestionToolName:
+		// The questions only: the message is rendered above the call.
+		var params struct {
+			Questions []struct {
+				Question string `json:"question"`
+			} `json:"questions"`
+		}
+		json.Unmarshal([]byte(toolCall.Input), &params)
+		asked := make([]string, 0, len(params.Questions))
+		for _, q := range params.Questions {
+			asked = append(asked, strings.ReplaceAll(q.Question, "\n", " "))
+		}
+		return renderParams(paramWidth, strings.Join(asked, " / "))
 	default:
 		input := strings.ReplaceAll(toolCall.Input, "\n", " ")
 		params = renderParams(paramWidth, input)

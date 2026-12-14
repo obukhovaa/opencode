@@ -13,6 +13,10 @@ import (
 
 const QuestionToolName = "question"
 
+// QuestionDismissedMessage is the error result of a question the user
+// dismissed or whose run was cancelled while it waited.
+const QuestionDismissedMessage = "The user dismissed the question"
+
 const questionDescription = `Use this tool when you need to ask the user questions during execution. This allows you to:
 1. Gather user preferences or requirements
 2. Clarify ambiguous instructions
@@ -23,7 +27,7 @@ Usage notes:
 - When ` + "`custom`" + ` is enabled (default), a "Type your own answer" option is added automatically; don't include "Other" or catch-all options
 - Answers are returned as arrays of labels; set ` + "`multiple: true`" + ` to allow selecting more than one
 - If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label
-- The user sees only your reply text and this question, never your thinking. Put any answer or finding in your reply before you ask.`
+- The user never sees your thinking, and text you write before this call may not reach them. Put any answer or finding in ` + "`message`" + `; it is shown to the user word for word directly above the question.`
 
 type questionTool struct {
 	service     question.Service
@@ -31,6 +35,7 @@ type questionTool struct {
 }
 
 type questionParams struct {
+	Message   string            `json:"message,omitempty"`
 	Questions []question.Prompt `json:"questions"`
 }
 
@@ -39,6 +44,10 @@ func (q *questionTool) Info() ToolInfo {
 		Name:        QuestionToolName,
 		Description: questionDescription,
 		Parameters: map[string]any{
+			"message": map[string]any{
+				"type":        "string",
+				"description": "Your answer or finding, word for word. The user sees it as a plain chat message directly above the question. Put the answer here, not in reply text before this call.",
+			},
 			"questions": map[string]any{
 				"type":        "array",
 				"description": "Questions to ask the user",
@@ -137,7 +146,11 @@ func (q *questionTool) Run(ctx context.Context, call ToolCall) (ToolResponse, er
 		return q.formatResponse(params.Questions, answers), nil
 	}
 
-	answers, err := q.service.Ask(question.WithToolCallID(ctx, call.ID), sessionID, params.Questions)
+	askCtx := question.WithToolCallID(ctx, call.ID)
+	if message := strings.TrimSpace(params.Message); message != "" {
+		askCtx = question.WithMessage(askCtx, message)
+	}
+	answers, err := q.service.Ask(askCtx, sessionID, params.Questions)
 	if err != nil {
 		// A question closed as unanswered is not a failure: the user spoke
 		// about something else, and the note says so.
@@ -145,7 +158,7 @@ func (q *questionTool) Run(ctx context.Context, call ToolCall) (ToolResponse, er
 		if errors.As(err, &unanswered) {
 			return NewTextResponse(unanswered.Note), nil
 		}
-		return NewTextErrorResponse("The user dismissed the question"), nil
+		return NewTextErrorResponse(QuestionDismissedMessage), nil
 	}
 
 	response := q.formatResponse(params.Questions, answers)

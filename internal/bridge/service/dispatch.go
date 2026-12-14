@@ -1120,28 +1120,40 @@ func (d *sessionDispatch) handlePartEvent(ev pubsub.Event[message.PartEvent], gu
 		hint, fallback := toolCallRender(part.Name, callIDSuffix(part.ID), part.Input, full)
 		d.emitToolRender(hint, fallback)
 	case message.ToolResult:
+		failed := part.IsError && !isClosedQuestionResult(part)
 		// Gate non-error results behind tu (matches today's behaviour).
-		if !part.IsError && !tu {
+		if !failed && !tu {
 			return
 		}
 		durationMs := d.consumeToolCallDuration(part.ToolCallID)
 		if prog != nil {
 			reason := ""
-			if part.IsError {
+			if failed {
 				reason = truncateRunes(oneLine(part.Content), toolErrorPreviewRunes)
 			}
-			prog.toolDone(part.ToolCallID, part.Name, callIDSuffix(part.ToolCallID), part.IsError, reason)
+			prog.toolDone(part.ToolCallID, part.Name, callIDSuffix(part.ToolCallID), failed, reason)
 		}
 		// Consumed on every path, like the start-time map, so it cannot
 		// grow when per-call rendering is suppressed.
 		_, hadCard := d.pendingToolCards.LoadAndDelete(part.ToolCallID)
-		if !shouldEmitToolResultCard(mode, prog != nil, part.IsError, hadCard) {
+		if !shouldEmitToolResultCard(mode, prog != nil, failed, hadCard) {
 			return
 		}
 		hint, fallback := toolResultRender(
-			part.Name, callIDSuffix(part.ToolCallID), part.IsError, part.Content, durationMs, full)
+			part.Name, callIDSuffix(part.ToolCallID), failed, part.Content, durationMs, full)
 		d.emitToolRender(hint, fallback)
 	}
+}
+
+// isClosedQuestionResult reports whether tr is a question call's error
+// result that only says the question was dismissed or its call cancelled
+// (the run was stopped while it waited). The person ended it, or the run
+// it belonged to is gone: neither is a failure to show them. The check is
+// on the content because the result reaches this goroutine before the
+// run's cancel error does.
+func isClosedQuestionResult(tr message.ToolResult) bool {
+	return tr.Name == tools.QuestionToolName && tr.IsError &&
+		(tr.Content == tools.QuestionDismissedMessage || tr.Content == agent.ToolExecutionCanceledMessage)
 }
 
 // shouldEmitToolCallCard reports whether a tool call's pending card is
@@ -1316,6 +1328,8 @@ func formatToolParamMap(name, input string) map[string]string {
 		"sourcegraph": {primary: "query"},
 		"task":        {primary: "prompt", secondary: []string{"subagent_type"}},
 		"router_send": {primary: "peerId", secondary: []string{"channel", "identity"}},
+		// Never the message: the router posts it on its own.
+		"question": {secondary: []string{"questions"}},
 	}
 	spec, known := keys[name]
 	if !known {
@@ -1390,6 +1404,8 @@ func formatToolParams(name, input string) string {
 		"sourcegraph": {primary: "query"},
 		"task":        {primary: "prompt", secondary: []string{"subagent_type"}},
 		"router_send": {primary: "peerId", secondary: []string{"channel", "identity"}},
+		// Never the message: the router posts it on its own.
+		"question": {secondary: []string{"questions"}},
 	}
 	spec, known := keys[name]
 	var parts []string

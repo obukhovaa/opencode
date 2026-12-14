@@ -367,7 +367,7 @@ func TestQuestionToolRun_Unanswered(t *testing.T) {
 
 func TestQuestionToolDescriptionSaysThinkingIsHidden(t *testing.T) {
 	desc := NewQuestionTool(nil, nil).Info().Description
-	if !strings.Contains(desc, "The user sees only your reply text and this question, never your thinking.") {
+	if !strings.Contains(desc, "The user never sees your thinking, and text you write before this call may not reach them.") {
 		t.Errorf("description lacks the hidden-thinking note:\n%s", desc)
 	}
 }
@@ -402,5 +402,54 @@ func TestQuestionsAutoAnswered(t *testing.T) {
 	}
 	if QuestionsAutoAnswered(nil, "s") {
 		t.Error("no permission service must mean a person answers")
+	}
+}
+
+func TestQuestionToolInfoHasOptionalMessage(t *testing.T) {
+	info := NewQuestionTool(&mockQuestionService{}, nil).Info()
+	prop, ok := info.Parameters["message"].(map[string]any)
+	if !ok || prop["type"] != "string" {
+		t.Fatalf("message parameter = %#v; want a string property", info.Parameters["message"])
+	}
+	if len(info.Required) != 1 || info.Required[0] != "questions" {
+		t.Errorf("required = %v; want only questions", info.Required)
+	}
+	if !strings.Contains(info.Description, "`message`") {
+		t.Error("description does not name `message`")
+	}
+}
+
+func TestQuestionToolRunPassesMessage(t *testing.T) {
+	var got string
+	svc := &mockQuestionService{askFn: func(ctx context.Context, _ string, _ []question.Prompt) ([][]string, error) {
+		got = question.MessageFromContext(ctx)
+		return [][]string{{"A"}}, nil
+	}}
+	input, _ := json.Marshal(questionParams{
+		Message:   "  Your setup is on step 3.\n",
+		Questions: []question.Prompt{{Question: "Go there?", Options: []question.Option{{Label: "A", Description: "A"}}}},
+	})
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	if _, err := NewQuestionTool(svc, nil).Run(ctx, ToolCall{ID: "1", Name: QuestionToolName, Input: string(input)}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "Your setup is on step 3." {
+		t.Errorf("Ask message = %q; want the trimmed message", got)
+	}
+}
+
+func TestQuestionToolRunWithoutMessage(t *testing.T) {
+	got := "unset"
+	svc := &mockQuestionService{askFn: func(ctx context.Context, _ string, _ []question.Prompt) ([][]string, error) {
+		got = question.MessageFromContext(ctx)
+		return [][]string{{"A"}}, nil
+	}}
+	input := `{"message":"   ","questions":[{"question":"Go there?","options":[{"label":"A","description":"A"}]}]}`
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	if _, err := NewQuestionTool(svc, nil).Run(ctx, ToolCall{ID: "1", Name: QuestionToolName, Input: input}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Errorf("Ask message = %q; want none for a blank message", got)
 	}
 }

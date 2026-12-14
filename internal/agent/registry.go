@@ -60,7 +60,7 @@ type AgentInfo struct {
 
 	// AnswerBeforeQuestion mirrors config.Agent.AnswerBeforeQuestion: the
 	// opt-in guard that holds back a question the user would see without
-	// any reply text since their message.
+	// an answer after the agent's latest lookup.
 	AnswerBeforeQuestion *bool               `yaml:"answerBeforeQuestion,omitempty"`
 	DynamicFlow          *config.DynamicFlow `yaml:"dynamicFlow,omitempty"`
 	// LangfusePromptPath references this agent's system prompt in Langfuse

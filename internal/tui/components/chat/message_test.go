@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/opencode-ai/opencode/internal/message"
 )
 
@@ -203,5 +205,38 @@ func TestTaskDisplayWhenProviderReusesCallID(t *testing.T) {
 	}
 	if got := findToolResponse(fresh.ID, history[3:]); got != nil {
 		t.Fatal("pending task matched another turn")
+	}
+}
+
+func TestRenderAssistantMessage_QuestionMessageAboveCall(t *testing.T) {
+	msg := message.Message{ID: "test-msg", Role: message.Assistant, Parts: []message.ContentPart{
+		message.ToolCall{ID: "q1", Name: "question", Finished: true,
+			Input: `{"message":"Your setup is on step 3.","questions":[{"question":"Take you there?","options":[]}]}`},
+	}}
+	results := renderAssistantMessage(msg, 0, []message.Message{msg}, nil, "", false, 80, 0, false)
+	if len(results) != 2 {
+		t.Fatalf("rendered %d entries; want the message, then the call", len(results))
+	}
+	if results[0].messageType != assistantMessageType || !strings.Contains(ansi.Strip(results[0].content), "Your setup is on step 3.") {
+		t.Errorf("first entry = %q; want the message as assistant text", ansi.Strip(results[0].content))
+	}
+	if results[1].messageType != toolMessageType {
+		t.Fatalf("second entry type = %v; want the question call", results[1].messageType)
+	}
+	call := ansi.Strip(results[1].content)
+	if strings.Contains(call, "step 3") || !strings.Contains(call, "Take you there?") {
+		t.Errorf("question call render = %q; want its question and not the message", call)
+	}
+	if results[1].position <= results[0].position {
+		t.Errorf("call position %d not below message position %d", results[1].position, results[0].position)
+	}
+}
+
+func TestRenderAssistantMessage_QuestionWithoutMessage(t *testing.T) {
+	msg := message.Message{ID: "test-msg", Role: message.Assistant, Parts: []message.ContentPart{
+		message.ToolCall{ID: "q1", Name: "question", Finished: true, Input: `{"questions":[{"question":"Take you there?","options":[]}]}`},
+	}}
+	if results := renderAssistantMessage(msg, 0, []message.Message{msg}, nil, "", false, 80, 0, false); len(results) != 1 {
+		t.Fatalf("rendered %d entries; want the call only", len(results))
 	}
 }

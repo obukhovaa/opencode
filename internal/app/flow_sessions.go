@@ -1989,7 +1989,7 @@ func (app *App) restoreFlowQuestions(ctx context.Context, run *dynamicRun) error
 			if app.Questions == nil {
 				return fmt.Errorf("question service unavailable during recovery")
 			}
-			answers, askErr := app.Questions.Ask(question.WithToolCallID(ctx, descriptor.ToolCallID), saved.SessionID, descriptor.Questions)
+			answers, askErr := app.Questions.Ask(question.WithMessage(question.WithToolCallID(ctx, descriptor.ToolCallID), descriptor.Message), saved.SessionID, descriptor.Questions)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -2304,7 +2304,7 @@ func (app *App) pendingFlowQuestion(ctx context.Context, record flowrun.Run) (qu
 		if !errors.Is(err, flowrun.ErrNotFound) {
 			return empty, flowrun.Question{}, "", err
 		}
-		descriptor, err := json.Marshal(question.DurableDescriptor{Questions: request.Questions, ToolCallID: request.ToolCallID})
+		descriptor, err := json.Marshal(question.DurableDescriptor{Questions: request.Questions, ToolCallID: request.ToolCallID, Message: request.Message})
 		if err != nil {
 			return empty, flowrun.Question{}, "", err
 		}
@@ -2476,7 +2476,7 @@ func (app *App) startStoredQuestion(ctx context.Context, run *dynamicRun, reques
 		}
 	}
 	sum := sha256.Sum256([]byte(record.ID + "\x00" + request.SessionID + "\x00" + request.ToolCallID))
-	descriptor, err := json.Marshal(question.DurableDescriptor{Questions: request.Questions, ToolCallID: request.ToolCallID})
+	descriptor, err := json.Marshal(question.DurableDescriptor{Questions: request.Questions, ToolCallID: request.ToolCallID, Message: request.Message})
 	if err != nil {
 		return err
 	}

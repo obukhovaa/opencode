@@ -40,6 +40,10 @@ import (
 	"github.com/opencode-ai/opencode/internal/version"
 )
 
+// ToolExecutionCanceledMessage is the error result of a tool call the run's
+// cancellation ended or kept from running.
+const ToolExecutionCanceledMessage = "Tool execution canceled by user"
+
 // Common errors
 var (
 	ErrRequestCancelled = errors.New("request cancelled by user")
@@ -1677,6 +1681,23 @@ OuterLoop:
 				msgHistory = append(msgHistory, agentMessage, *toolResults)
 				preservedTail = []message.Message{agentMessage, *toolResults}
 
+				// The model called question without message again after the
+				// guard dropped such a call: end the turn here instead of
+				// relying on it to follow the drop result (question_guard.go).
+				// Like the other explicit stops, pending reports and reviewer
+				// input wait for the next run.
+				if questionGuardEndedTurn(toolResults) {
+					logging.Warn("Ending turn: question called without message after a drop", "session_id", sessionID, "agent", a.agentID)
+					a.finishMessage(ctx, &agentMessage, message.FinishReasonEndTurn)
+					finalResult = AgentEvent{
+						Type:         AgentEventTypeResponse,
+						Message:      agentMessage,
+						StructOutput: structOutput,
+						Done:         true,
+					}
+					break OuterLoop
+				}
+
 				var reports []message.Message
 				msgHistory, reports = a.appendBackgroundReports(ctx, sessionID, msgHistory, seenBackground)
 				preservedTail = append(preservedTail, reports...)
@@ -2281,9 +2302,10 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	var parallelGroup []toolEntry
 	var sequentialGroup []toolEntry
 
-	// questionHeldBack keeps the guard to one call per message; across
-	// messages its own earlier result in the history does (question_guard.go).
-	questionHeldBack := false
+	// questionsHeld holds the verdicts of this message's question calls the
+	// guard did not run; earlier messages are counted from their results in
+	// the history (question_guard.go).
+	questionsHeld := map[string]questionGuardVerdict{}
 	allToolCalls := make([]tools.ToolCall, len(toolCalls))
 	for i, tc := range toolCalls {
 		allToolCalls[i] = tools.ToolCall{ID: tc.ID, Name: tc.Name, Input: tc.Input, TaskSessionID: tc.TaskSessionID}
@@ -2323,16 +2345,29 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			continue
 		}
 
-		if toolCall.Name == tools.QuestionToolName && !questionHeldBack && a.holdBackQuestion(sessionID, msgHistory, assistantMsg) {
-			questionHeldBack = true
-			logging.Info("Holding back a question the user would see without a reply", "session_id", sessionID, "agent", a.agentID)
-			record(i, message.ToolResult{
-				ToolCallID: toolCall.ID,
-				Name:       toolCall.Name,
-				Content:    questionHeldBackMessage,
-			})
-			unexecuted[i] = true
-			continue
+		if toolCall.Name == tools.QuestionToolName {
+			verdict, held := a.questionGuardVerdict(sessionID, msgHistory, assistantMsg, i, questionsHeld)
+			if verdict != questionPass {
+				switch verdict {
+				case questionEndTurn:
+					logging.Warn("Dropping a question the user would see without an answer and ending the turn",
+						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
+				case questionDrop:
+					logging.Warn("Dropping a question the user would see without an answer",
+						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
+				default:
+					logging.Info("Holding back a question the user would see without an answer",
+						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
+				}
+				questionsHeld[toolCall.ID] = verdict
+				record(i, message.ToolResult{
+					ToolCallID: toolCall.ID,
+					Name:       toolCall.Name,
+					Content:    questionGuardResult(verdict),
+				})
+				unexecuted[i] = true
+				continue
+			}
 		}
 
 		// The forced tool (struct_output on a forcing wrap-up turn) is the run's
@@ -2445,7 +2480,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 				record(i, message.ToolResult{
 					ToolCallID: tc.ID,
 					Name:       tc.Name,
-					Content:    "Tool execution canceled by user",
+					Content:    ToolExecutionCanceledMessage,
 					IsError:    true,
 				})
 			}
@@ -2459,7 +2494,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			record(entry.index, message.ToolResult{
 				ToolCallID: entry.toolCall.ID,
 				Name:       entry.toolCall.Name,
-				Content:    "Tool execution canceled by user",
+				Content:    ToolExecutionCanceledMessage,
 				IsError:    true,
 			})
 		}
@@ -2469,7 +2504,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 				record(entry.index, message.ToolResult{
 					ToolCallID: entry.toolCall.ID,
 					Name:       entry.toolCall.Name,
-					Content:    "Tool execution canceled by user",
+					Content:    ToolExecutionCanceledMessage,
 					IsError:    true,
 				})
 			}
@@ -2486,7 +2521,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			record(entry.index, message.ToolResult{
 				ToolCallID: entry.toolCall.ID,
 				Name:       entry.toolCall.Name,
-				Content:    "Tool execution canceled by user",
+				Content:    ToolExecutionCanceledMessage,
 				IsError:    true,
 			})
 			// Fill remaining sequential entries
@@ -2495,7 +2530,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 					record(remaining.index, message.ToolResult{
 						ToolCallID: remaining.toolCall.ID,
 						Name:       remaining.toolCall.Name,
-						Content:    "Tool execution canceled by user",
+						Content:    ToolExecutionCanceledMessage,
 						IsError:    true,
 					})
 				}
@@ -2530,7 +2565,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			for _, remaining := range sequentialGroup {
 				if toolResults[remaining.index].ToolCallID == "" {
 					record(remaining.index, message.ToolResult{ToolCallID: remaining.toolCall.ID, Name: remaining.toolCall.Name,
-						Content: "Tool execution canceled by user", IsError: true})
+						Content: ToolExecutionCanceledMessage, IsError: true})
 				}
 			}
 			a.finishMessage(context.Background(), &assistantMsg, reason)
