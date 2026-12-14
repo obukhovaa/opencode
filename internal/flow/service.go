@@ -1014,7 +1014,8 @@ func (s *service) runStep(
 	ctx = context.WithValue(ctx, tools.FlowIDContextKey, f.ID)
 	ctx = context.WithValue(ctx, tools.FlowStepIDContextKey, step.ID)
 	ctx = context.WithValue(ctx, tools.FlowStepIterationContextKey, iteration)
-	ctx = withFlowArgs(ctx, args)
+	suppliedArgs, _ := tools.JobArgsFromContext(ctx)
+	ctx = withFlowArgs(ctx, withSuppliedTelemetryArgs(args, suppliedArgs))
 
 	// DEBUG: trace interactive step path. Remove after diagnosing
 	// flow.waiting_for_input non-emission.
@@ -2898,6 +2899,51 @@ func withFlowArgs(ctx context.Context, args map[string]any) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, tools.FlowArgsContextKey, extracted)
+}
+
+// withSuppliedTelemetryArgs returns args with every arg telemetry.flowArgs
+// matches replaced by the value the current run supplied, so a step resumed
+// from a persisted row, and every step after it, is stamped with the run that
+// executes it. args itself is not modified: prompts, routing and
+// flow_states.args keep the step's values. A blank supplied value does not
+// replace the step's (CD-6432).
+func withSuppliedTelemetryArgs(args, supplied map[string]any) map[string]any {
+	cfg := config.Get()
+	if cfg == nil || cfg.Telemetry == nil || len(cfg.Telemetry.FlowArgs) == 0 || len(supplied) == 0 {
+		return args
+	}
+	var out map[string]any
+	for k, v := range supplied {
+		if isBlankArg(v) || !matchesAnyPattern(cfg.Telemetry.FlowArgs, k) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]any, len(args)+1)
+			maps.Copy(out, args)
+		}
+		out[k] = v
+	}
+	if out == nil {
+		return args
+	}
+	return out
+}
+
+func isBlankArg(v any) bool {
+	if v == nil {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && strings.TrimSpace(s) == ""
+}
+
+func matchesAnyPattern(patterns []string, name string) bool {
+	for _, p := range patterns {
+		if permission.MatchWildcard(p, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func dbFlowStateToFlowState(fs db.FlowState, steps []Step) *FlowState {

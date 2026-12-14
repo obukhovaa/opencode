@@ -186,6 +186,7 @@ type stubAgent struct {
 	sessionIDs  []string              // per-call session id (to assert retries reuse one session)
 	maxTurns    []int                 // per-call turn budget (to assert each retry gets a full one)
 	jobArgs     []map[string]any      // per-call job args carried on the run ctx (nil when none)
+	flowArgs    []map[string]string   // per-call telemetry flow args carried on the run ctx (nil when none)
 }
 
 func newStubAgent() *stubAgent {
@@ -215,6 +216,14 @@ func (a *stubAgent) snapshotJobArgs() []map[string]any {
 	defer a.mu.Unlock()
 	out := make([]map[string]any, len(a.jobArgs))
 	copy(out, a.jobArgs)
+	return out
+}
+
+func (a *stubAgent) snapshotFlowArgs() []map[string]string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]map[string]string, len(a.flowArgs))
+	copy(out, a.flowArgs)
 	return out
 }
 
@@ -260,6 +269,8 @@ func (a *stubAgent) RunWith(ctx context.Context, sessionID string, prompt string
 	a.ctxDeadline = append(a.ctxDeadline, hasDeadline)
 	jobArgs, _ := tools.JobArgsFromContext(ctx)
 	a.jobArgs = append(a.jobArgs, jobArgs)
+	flowArgs, _ := ctx.Value(tools.FlowArgsContextKey).(map[string]string)
+	a.flowArgs = append(a.flowArgs, flowArgs)
 	ch := make(chan agentpkg.AgentEvent, 1)
 	var event agentpkg.AgentEvent
 	if len(a.responses) > 0 {

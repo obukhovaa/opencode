@@ -225,6 +225,74 @@ func TestResumedStepStampsFromSuppliedArgsNotFromState(t *testing.T) {
 	}
 }
 
+// A woken step's trace names the job that runs it (CD-6432), while its prompt
+// and its row keep the persisted args.
+func TestResumedStepStampsTelemetryArgsFromTheRunNotFromState(t *testing.T) {
+	setIncludeWorkspace(t, t.TempDir())
+	config.Get().Telemetry = &config.TelemetryConfig{FlowArgs: []string{"c2_job_id", "team"}}
+	f := singleStepFlow("test-telemetry-resume", Step{ID: "step-one", Prompt: "job ${args.c2_job_id}"})
+	registerTestFlow(t, f)
+
+	rootSessionID := "prefix-test-telemetry-resume-step-one"
+	q := &stubQuerier{flowStates: []db.FlowState{{
+		SessionID: rootSessionID, RootSessionID: rootSessionID, FlowID: f.ID, StepID: "step-one",
+		Status:    string(FlowStatusRunning),
+		Args:      sql.NullString{String: `{"c2_job_id":"first","team":"composer"}`, Valid: true},
+		CreatedAt: time.Now().Unix(), UpdatedAt: time.Now().Unix(),
+	}}}
+	agent := newStubAgent()
+	svc := NewService(&stubSessions{}, nil, q, &stubPermissions{}, &stubAgentFactory{agent: agent})
+
+	agentEvents, flowStates, err := svc.RunWithOptions(context.Background(), "prefix", f.ID,
+		map[string]any{"c2_job_id": "second", "team": " "}, RunOptions{RecoverRunning: true})
+	if err != nil {
+		t.Fatalf("RunWithOptions: %v", err)
+	}
+	drainFlow(t, agentEvents, flowStates)
+
+	flowArgs := agent.snapshotFlowArgs()
+	if len(flowArgs) != 1 || flowArgs[0]["c2_job_id"] != "second" {
+		t.Fatalf("trace flow args = %v, want c2_job_id of the run that resumed the step", flowArgs)
+	}
+	if flowArgs[0]["team"] != "composer" {
+		t.Errorf("trace team = %q, want the step's value kept over a blank supplied one", flowArgs[0]["team"])
+	}
+	prompts := agent.snapshotPrompts()
+	if len(prompts) != 1 || prompts[0] != "job first" {
+		t.Errorf("prompts = %q, want the persisted c2_job_id", prompts)
+	}
+	rows := q.snapshotFlowStates()
+	if len(rows) == 0 {
+		t.Fatal("no flow state persisted")
+	}
+	for _, r := range rows {
+		if !strings.Contains(r.Args.String, `"c2_job_id":"first"`) || strings.Contains(r.Args.String, "second") {
+			t.Errorf("flow_states.args = %s, want the persisted c2_job_id kept", r.Args.String)
+		}
+	}
+}
+
+func TestWithSuppliedTelemetryArgs(t *testing.T) {
+	setIncludeWorkspace(t, t.TempDir())
+	step := map[string]any{"c2_job_id": "first", "ticket": "T-1"}
+
+	if got := withSuppliedTelemetryArgs(step, map[string]any{"c2_job_id": "second"}); got["c2_job_id"] != "first" {
+		t.Errorf("without telemetry.flowArgs: %v, want the step's args", got)
+	}
+
+	config.Get().Telemetry = &config.TelemetryConfig{FlowArgs: []string{"c2_*"}}
+	got := withSuppliedTelemetryArgs(step, map[string]any{"c2_job_id": "second", "ticket": "T-2", "c2_env": "dev"})
+	if got["c2_job_id"] != "second" || got["c2_env"] != "dev" {
+		t.Errorf("matched args = %v, want the supplied values", got)
+	}
+	if got["ticket"] != "T-1" {
+		t.Errorf("unmatched arg = %v, want the step's value", got["ticket"])
+	}
+	if step["c2_job_id"] != "first" {
+		t.Error("the step's args were modified")
+	}
+}
+
 // A step re-entered from a row that lacks the mapped arg gets it back from the
 // current run's args, so routing predicates on it keep working.
 func TestWithRedactedArgsOverlaysTheRunsArgs(t *testing.T) {
