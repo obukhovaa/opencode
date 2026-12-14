@@ -15,6 +15,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/daemonmode"
 
 	"github.com/spf13/viper"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/contextfile"
@@ -112,7 +113,10 @@ const RedactedFlowArgPlaceholder = "[redacted]"
 
 func validateMCPServers(servers map[string]MCPServer) error {
 	for name, server := range servers {
-		if author := strings.TrimSpace(server.PeerAuthorHeader); author != "" {
+		if author := server.PeerAuthorHeader; author != "" {
+			if !httpguts.ValidHeaderFieldName(author) {
+				return fmt.Errorf("mcpServers.%s.peerAuthorHeader: invalid HTTP header name %q", name, author)
+			}
 			if strings.EqualFold(author, "Authorization") {
 				return fmt.Errorf("mcpServers.%s.peerAuthorHeader: header %q is not allowed (Authorization is managed separately)", name, author)
 			}

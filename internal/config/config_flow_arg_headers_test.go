@@ -22,6 +22,7 @@ func TestValidateMCPServersFlowArgHeaders(t *testing.T) {
 		{name: "AUTHORIZATION", server: MCPServer{FlowArgHeaders: map[string]string{"AUTHORIZATION": "tok"}}, wantErr: "not allowed"},
 		{name: "peerHeader", server: MCPServer{PeerHeader: "X-Peer-Id", FlowArgHeaders: map[string]string{"X-Peer-Id": "peer"}}, wantErr: `mcpServers.web.flowArgHeaders: header "X-Peer-Id" collides with the server's peerHeader`},
 		{name: "peerHeader in another letter case", server: MCPServer{PeerHeader: "X-Peer-Id", FlowArgHeaders: map[string]string{"x-peer-id": "peer"}}, wantErr: "collides"},
+		{name: "padded author header", server: MCPServer{PeerAuthorHeader: " X-Author "}, wantErr: "invalid HTTP header"},
 		{name: "peerAuthorHeader", server: MCPServer{PeerAuthorHeader: "X-Peer-Author-Id", FlowArgHeaders: map[string]string{"x-peer-author-id": "a"}}, wantErr: "collides with the server's peerAuthorHeader"},
 		{name: "peerAuthorHeader equal to peerHeader", server: MCPServer{PeerHeader: "X-Peer-Id", PeerAuthorHeader: "x-peer-id"}, wantErr: `mcpServers.web.peerAuthorHeader: header "x-peer-id" collides with the server's peerHeader`},
 		{name: "peerAuthorHeader Authorization", server: MCPServer{PeerAuthorHeader: "authorization"}, wantErr: "mcpServers.web.peerAuthorHeader"},
@@ -65,8 +66,11 @@ func TestConfig_FlowArgHeadersViperRoundTrip(t *testing.T) {
 
 	t.Run("round trips and names the redacted args", func(t *testing.T) {
 		if err := load(t, `{"mcpServers": {"web": {"type": "http", "url": "http://x.test/mcp",
-			"flowArgHeaders": {"X-Tenant-Id": "tenantId", "X-Run": "Run_Id"}}}}`); err != nil {
+			"peerAuthorHeader": "X-Author", "flowArgHeaders": {"X-Tenant-Id": "tenantId", "X-Run": "Run_Id"}}}}`); err != nil {
 			t.Fatalf("Load: %v", err)
+		}
+		if author := Get().MCPServers["web"].PeerAuthorHeader; author != "X-Author" {
+			t.Fatalf("peerAuthorHeader = %q", author)
 		}
 		got := Get().MCPServers["web"].FlowArgHeaders
 		if len(got) != 2 || got["x-tenant-id"] != "tenantId" || got["x-run"] != "Run_Id" {

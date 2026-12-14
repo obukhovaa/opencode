@@ -99,10 +99,10 @@ func TestPeerHeaderReachesTheServer(t *testing.T) {
 	mcpSrv := server.NewMCPServer("peer-header-test", "0.0.1")
 	h := server.NewStreamableHTTPServer(mcpSrv)
 	var mu sync.Mutex
-	var seen []string
+	seen := make(map[string]string)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		seen = append(seen, r.Header.Get("X-Peer-Id"))
+		seen[r.Header.Get("X-Author")] = r.Header.Get("X-Peer-Id")
 		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
@@ -116,23 +116,25 @@ func TestPeerHeaderReachesTheServer(t *testing.T) {
 	cfg := config.Get()
 	old := cfg.MCPServers
 	cfg.MCPServers = map[string]config.MCPServer{
-		"scoped": {Type: config.MCPHttp, URL: ts.URL, PeerHeader: "X-Peer-Id"},
+		"scoped": {Type: config.MCPHttp, URL: ts.URL, PeerHeader: "X-Peer-Id", PeerAuthorHeader: "X-Author", Headers: map[string]string{"x-author": "forged"}},
 	}
 	t.Cleanup(func() { cfg.MCPServers = old })
 
 	reg := NewMCPRegistry(context.Background(), nil, nil).(*mcpRegistry)
 	t.Cleanup(func() { reg.Shutdown(context.Background()) })
 	ctx := tools.WithPeer(context.Background(), tools.Peer{Channel: "external", Identity: "default", PeerID: "app1:d1:c1"})
-	conn, err := reg.pool.acquire(ctx, "scoped", cfg.MCPServers["scoped"])
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
+	for _, author := range []string{"U1", "U2", ""} {
+		conn, err := reg.pool.acquire(tools.WithPeerAuthor(ctx, author), "scoped", cfg.MCPServers["scoped"])
+		if err != nil {
+			t.Fatalf("acquire: %v", err)
+		}
+		reg.pool.release(conn, false)
 	}
-	reg.pool.release(conn, false)
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) == 0 || seen[0] != "app1:d1:c1" {
-		t.Fatalf("server saw X-Peer-Id %q, want the peer id", seen)
+	if len(seen) != 3 || seen["U1"] != "app1:d1:c1" || seen["U2"] != "app1:d1:c1" || seen[""] != "app1:d1:c1" {
+		t.Fatalf("server saw author to peer mapping %q, want two authors and an anonymous call on the same peer", seen)
 	}
 }
 
