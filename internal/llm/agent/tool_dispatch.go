@@ -20,11 +20,33 @@ import (
 type compositionChildKey struct{}
 type compositionSpanKey struct{}
 
+// humanInputTools are the tools whose call waits for a person's answer.
+var humanInputTools = map[string]struct{}{
+	tools.QuestionToolName: {},
+}
+
+// humanWaitInterrupted reports whether a call of the named tool that ended
+// with err was cut off by the run's cancellation while it waited for a
+// person's input: a process shutdown (a redeploy) or the caller's cancel, not
+// a failure (CD-5615). A deadline is not a cancellation: a step that times out
+// while it waits stays an error.
+func humanWaitInterrupted(ctx context.Context, name string, err error) bool {
+	if _, ok := humanInputTools[name]; !ok || err == nil {
+		return false
+	}
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
 // dispatchTool owns the single-call hook, permission and watchdog boundary.
 // Publication and run-wide accounting remain with the caller.
 func (a *agent) dispatchTool(ctx, hookCtx context.Context, sessionID string, tool tools.BaseTool, call tools.ToolCall, hidden bool) (out tools.CompositionChildOutcome) {
 	start := time.Now()
 	originalInput := call.Input
+	// interrupted marks a wait for a person's input that the run's
+	// cancellation cut off. The model and the session still get the error
+	// result (durable question recovery reads it), but the trace records an
+	// interruption, not a failure.
+	var interrupted error
 	if hidden {
 		ctx = context.WithValue(ctx, permission.HookAllowKey, false)
 		ctx = context.WithValue(ctx, compositionChildKey{}, true)
@@ -56,7 +78,9 @@ func (a *agent) dispatchTool(ctx, hookCtx context.Context, sessionID string, too
 				}
 				span.SetOutput(map[string]any{"status": status, "inputBytes": len(call.Input), "outputBytes": outputBytes, "durationMs": time.Since(start).Milliseconds()})
 			}
-			if out.Response.IsError || out.ControlErr != nil || (hidden && out.FailureCode != "") {
+			if interrupted != nil {
+				span.SetInterrupted("interrupted while waiting for user input: " + interrupted.Error())
+			} else if out.Response.IsError || out.ControlErr != nil || (hidden && out.FailureCode != "") {
 				if hidden {
 					span.SetError(fmt.Errorf("%s", out.FailureCode))
 				} else {
@@ -189,7 +213,13 @@ func (a *agent) dispatchTool(ctx, hookCtx context.Context, sessionID string, too
 				out.Response = dispatchError("Tool execution failed")
 			}
 		} else {
-			logging.Error("Tool call failed", "tool", call.Name, "ID", call.ID, "input", originalInput, "error", err.Error(), "gauge", time.Since(start).Milliseconds())
+			if humanWaitInterrupted(ctx, call.Name, err) {
+				interrupted = err
+				runTraceFrom(ctx).noteWaitInterrupted()
+				logging.Info("Tool call interrupted while waiting for user input", "tool", call.Name, "ID", call.ID, "error", err.Error(), "gauge", time.Since(start).Milliseconds())
+			} else {
+				logging.Error("Tool call failed", "tool", call.Name, "ID", call.ID, "input", originalInput, "error", err.Error(), "gauge", time.Since(start).Milliseconds())
+			}
 			out.Response = dispatchError(fmt.Sprintf("Tool returned error: %s", err))
 		}
 		return

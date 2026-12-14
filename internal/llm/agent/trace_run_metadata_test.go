@@ -35,7 +35,10 @@ func TestTraceFinishReason(t *testing.T) {
 		name   string
 		ev     AgentEvent
 		runErr error
-		want   string
+		// waitInterrupted: the run's cancellation cut off a wait for a
+		// person's input (a question open during a redeploy, CD-5615).
+		waitInterrupted bool
+		want            string
 	}{
 		{name: "natural end of turn", ev: AgentEvent{Message: finishedWith(message.FinishReasonEndTurn)}, want: "end_turn"},
 		{name: "accepted struct_output ends on a tool call", ev: AgentEvent{Message: finishedWith(message.FinishReasonToolUse)}, want: "end_turn"},
@@ -59,10 +62,20 @@ func TestTraceFinishReason(t *testing.T) {
 		{name: "step deadline while waiting on background tasks", ev: AgentEvent{Message: finishedWith(message.FinishReasonEndTurn)}, runErr: context.DeadlineExceeded, want: "error"},
 		{name: "step deadline during tool execution", ev: AgentEvent{Message: finishedWith(message.FinishReasonCanceled)}, runErr: context.DeadlineExceeded, want: "error"},
 		{name: "exhausted flag outranks a cancelled wrap-up", ev: AgentEvent{Message: finishedWith(message.FinishReasonEndTurn), TurnsExhausted: true}, runErr: context.Canceled, want: "turns_exhausted"},
+		// A cancellation that cut off a wait for a person's input is an
+		// interruption, not a cancellation of work in flight. Only a run that
+		// would read canceled changes.
+		{name: "shutdown during a question wait", ev: AgentEvent{Error: context.Canceled}, runErr: context.Canceled, waitInterrupted: true, want: "interrupted"},
+		{name: "user cancel during a question wait", ev: AgentEvent{Error: ErrRequestCancelled}, waitInterrupted: true, want: "interrupted"},
+		{name: "cancelled tool message after a question wait", ev: AgentEvent{Message: finishedWith(message.FinishReasonCanceled)}, runErr: context.Canceled, waitInterrupted: true, want: "interrupted"},
+		{name: "deadline during a question wait stays an error", ev: AgentEvent{Error: context.DeadlineExceeded}, waitInterrupted: true, want: "error"},
+		{name: "provider error stays an error", ev: AgentEvent{Error: errors.New("boom")}, waitInterrupted: true, want: "error"},
+		{name: "exhausted flag outranks an interrupted wait", ev: AgentEvent{Message: finishedWith(message.FinishReasonEndTurn), TurnsExhausted: true}, runErr: context.Canceled, waitInterrupted: true, want: "turns_exhausted"},
+		{name: "interrupted wait without a cancelled run", ev: AgentEvent{Message: finishedWith(message.FinishReasonEndTurn)}, waitInterrupted: true, want: "end_turn"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := traceFinishReason(tt.ev, tt.runErr); got != tt.want {
+			if got := traceFinishReason(tt.ev, tt.runErr, tt.waitInterrupted); got != tt.want {
 				t.Errorf("traceFinishReason = %q, want %q", got, tt.want)
 			}
 		})

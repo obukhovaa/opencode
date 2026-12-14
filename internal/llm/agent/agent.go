@@ -1037,13 +1037,17 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 
 	ctx = a.startRunTrace(ctx, session, traceInputFor(content, hasUserTurn, len(attachmentParts)), effectiveMaxTurns)
 	defer langfuse.EndTrace(ctx)
+	// What the trace needs that result does not carry: the last reply text
+	// and whether a cancellation cut off a wait for a person's input.
+	ctx, rt := withRunTrace(ctx)
 	// Model calls made by this RunWith call, across every outer cycle
 	// (cycles resets per outer cycle); the forced wrap-up counts.
 	turnsUsed := 0
 	// Registered after EndTrace so it runs first (LIFO) — attributes must
 	// land before the span ends.
 	defer func() {
-		finishReason := traceFinishReason(result, ctx.Err())
+		lastText, waitInterrupted := rt.snapshot()
+		finishReason := traceFinishReason(result, ctx.Err(), waitInterrupted)
 		if p := recover(); p != nil {
 			// A panic leaves result zero, which reads as a natural finish.
 			// Record the error RunWith turns it into, then let it propagate
@@ -1051,7 +1055,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 			finishReason = string(message.FinishReasonError)
 			defer panic(p)
 		}
-		a.setTraceOutput(ctx, func() any { return traceOutputFromEvent(result) })
+		a.setTraceOutput(ctx, func() any { return traceRunOutput(result, finishReason, lastText) })
 		stampTraceMetadata(ctx, map[string]any{traceKeyTurnsUsed: turnsUsed, traceKeyFinishReason: finishReason})
 	}()
 
@@ -2206,6 +2210,9 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			return assistantMsg, nil, ctx.Err()
 		}
 	}
+	// The person has read this text by now; an interrupted run keeps it as
+	// its trace output (traceRunOutput).
+	runTraceFrom(ctx).noteAssistantText(assistantText(&assistantMsg))
 
 	// Process tool calls
 	toolResults := make([]message.ToolResult, len(assistantMsg.ToolCalls()))

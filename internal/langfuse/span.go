@@ -104,6 +104,19 @@ func (s *Span) SetError(err error) {
 	s.span.SetStatus(codes.Error, msg)
 }
 
+// SetInterrupted records that the observation was cut short by a shutdown or
+// a cancellation rather than failing: the reason becomes its status message,
+// and its level and span status stay unset (Langfuse level DEFAULT), so
+// filters on ERROR do not count it.
+func (s *Span) SetInterrupted(reason string) {
+	if s == nil || reason == "" {
+		return
+	}
+	s.span.SetAttributes(
+		attribute.String("langfuse.observation.status_message", redactString(reason)),
+	)
+}
+
 // SetOutput records the output on the span (truncated to maxIOSize).
 func (s *Span) SetOutput(output any) {
 	s.setOutput(output, maxIOSize)

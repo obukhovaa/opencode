@@ -148,6 +148,30 @@ func TestSpanErrorRedacted(t *testing.T) {
 	}
 }
 
+// An interruption is not a failure: its reason is the status message, but the
+// level and span status stay unset, so Langfuse files it at level DEFAULT.
+func TestSpanInterruptedIsNotAnError(t *testing.T) {
+	withRedaction(t, nil)
+	c, sr := newTestClient()
+
+	span := c.ToolStart(context.Background(), ToolParams{Name: "question"})
+	span.SetInterrupted("interrupted while waiting for user input: context canceled")
+	span.End()
+
+	spans := sr.Ended()
+	if level, ok := attrValue(spans, "question", "langfuse.observation.level"); ok {
+		t.Errorf("level = %q, want none (DEFAULT)", level)
+	}
+	if msg, _ := attrValue(spans, "question", "langfuse.observation.status_message"); !strings.Contains(msg, "interrupted") {
+		t.Errorf("status_message = %q, want the interruption reason", msg)
+	}
+	for _, s := range spans {
+		if s.Name() == "question" && s.Status().Description != "" {
+			t.Errorf("span status = %v, want unset", s.Status())
+		}
+	}
+}
+
 // Redaction must run BEFORE truncation. A credential straddling the cap would
 // otherwise be cut in half and its prefix shipped in the clear.
 func TestRedactBeforeTruncate(t *testing.T) {
