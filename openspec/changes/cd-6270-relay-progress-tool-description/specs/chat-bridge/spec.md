@@ -4,7 +4,7 @@
 
 The bridge SHALL hand every state it renders for a run's progress card, as a `RunProgress`, to each bound peer whose adapter implements `ProgressRelayer` and not `MessageEditor`, with the session id on the context and with the card's own pacing, coalescing and ordering. The first state SHALL be the `Thinking...` state, and at most one terminal state SHALL be sent; a terminal state SHALL report no call in flight, as the card's terminal line does. A failed `SendProgress` SHALL be logged and not retried; the next state supersedes it, and a lost terminal state is not replaced, so delivery is best-effort.
 
-A running state SHALL carry, as `CurrentToolDescription`, the `description` argument of the call `CurrentTool` names: the most recently started unfinished call. The value SHALL be used only when it is a JSON string, flattened to one line, trimmed and capped at 120 runes; otherwise it SHALL be empty. No other argument of the call SHALL be carried. A terminal state SHALL carry no description. The rendered card SHALL NOT change.
+A running state SHALL carry, as `CurrentToolDescription`, the `description` argument of the call `CurrentTool` names: the most recently started unfinished call. The value SHALL be used only when it is a JSON string; it SHALL be flattened to one line and trimmed, and a value longer than 120 runes SHALL be cut at 120 runes with `…` appended (at most 121 runes); otherwise it SHALL be empty. The argument SHALL be taken from a call to any tool, built-in or MCP, as given: the bridge SHALL NOT require or check that it is a short label, so it MAY hold written content rather than a summary of the call, and a consumer that shows it to end users is expected to filter by `CurrentTool`. No other argument of the call SHALL be carried. A terminal state SHALL carry no description. The rendered card SHALL NOT change.
 
 #### Scenario: A run's states reach the relay
 
@@ -25,6 +25,11 @@ A running state SHALL carry, as `CurrentToolDescription`, the `description` argu
 
 - **WHEN** a second call with its own description starts while the first is in flight, and then finishes first
 - **THEN** the state names the second call and its description while both are in flight, then the first call and its description
+
+#### Scenario: A long description is cut
+
+- **WHEN** the in-flight call's `description` is 130 runes long
+- **THEN** the state's `CurrentToolDescription` is its first 120 runes followed by `…`
 
 #### Scenario: No description, no value
 

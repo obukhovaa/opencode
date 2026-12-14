@@ -6,8 +6,9 @@ The bridge already decodes every tool call's input at the point it marks the cal
 
 ## What Changes
 
-- `bridge.RunProgress` gains `CurrentToolDescription`: the `description` argument of the call `CurrentTool` names, flattened to one line, trimmed and capped at 120 runes. It is empty when that call has no string `description`, when nothing is in flight, and on a terminal state.
+- `bridge.RunProgress` gains `CurrentToolDescription`: the `description` argument of the call `CurrentTool` names, flattened to one line, trimmed, and cut at 120 runes with `…` appended when longer (at most 121 runes). It is empty when that call has no string `description`, when nothing is in flight, and on a terminal state.
 - Only that key is decoded from the call's input, and only a JSON string is used. No other argument is stored, logged or relayed.
+- The key is read from a call to any tool, built-in or MCP. Not every tool uses `description` as a short label of the call (some take written content there), so the value is not guaranteed to be one; a consumer that shows it to end users filters by `currentTool`.
 - The `external` adapter adds `currentToolDescription` to the `progress` object, present only when set. A frame for a call without a description is byte-identical to today's; this is the one exception to "every key always present".
 - The rendered progress card (Slack, Telegram, Mattermost) is unchanged: it names the tool only.
 
