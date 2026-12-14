@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/opencode-ai/opencode/internal/llm/provider"
@@ -31,13 +34,38 @@ func (p streamingProvider) StreamResponse(ctx context.Context, msgs []message.Me
 	return ch
 }
 
+// shownQuestionTool stands in for the question tool: each Run is a question
+// that reached the user, and it keeps the input it was shown with.
+type shownQuestionTool struct {
+	repeatResultTool
+	mu     sync.Mutex
+	inputs []string
+}
+
+func (q *shownQuestionTool) Run(ctx context.Context, call tools.ToolCall) (tools.ToolResponse, error) {
+	q.mu.Lock()
+	q.inputs = append(q.inputs, call.Input)
+	q.mu.Unlock()
+	return q.repeatResultTool.Run(ctx, call)
+}
+
+func (q *shownQuestionTool) shownMessages() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := make([]string, 0, len(q.inputs))
+	for _, in := range q.inputs {
+		out = append(out, questionCallMessage(in))
+	}
+	return out
+}
+
 // guardFixture is a Piano AI-shaped agent: a lookup tool and a question tool
 // whose Run calls count the questions that reached the user.
 type guardFixture struct {
 	a        *agent
 	p        *scriptedProvider
 	lookup   *repeatResultTool
-	question *repeatResultTool
+	question *shownQuestionTool
 }
 
 func newGuardFixture(t *testing.T, flag bool, turns ...*provider.ProviderResponse) *guardFixture {
@@ -47,11 +75,11 @@ func newGuardFixture(t *testing.T, flag bool, turns ...*provider.ProviderRespons
 		lookup: &repeatResultTool{name: "read_onboarding_status", result: func(int) (tools.ToolResponse, error) {
 			return tools.NewTextResponse(`{"step":"configure paywall"}`), nil
 		}},
-		question: &repeatResultTool{name: tools.QuestionToolName, result: func(int) (tools.ToolResponse, error) {
+		question: &shownQuestionTool{repeatResultTool: repeatResultTool{name: tools.QuestionToolName, result: func(int) (tools.ToolResponse, error) {
 			r := tools.NewTextResponse(`User has answered your questions: "Go there?"="Not now".`)
 			r.UserInputDelivered = true
 			return r, nil
-		}},
+		}}},
 	}
 	f.p = &scriptedProvider{respond: func(n int, _ bool) *provider.ProviderResponse {
 		if n <= len(turns) {
@@ -81,6 +109,15 @@ func guardTurn(text string, calls ...message.ToolCall) *provider.ProviderRespons
 	}
 }
 
+// askWith is a question call whose message argument carries msg.
+func askWith(n int, msg string) message.ToolCall {
+	input, _ := json.Marshal(map[string]any{
+		"message":   msg,
+		"questions": []map[string]any{{"question": "Take you there?", "options": []map[string]string{{"label": "Yes", "description": "Go"}}}},
+	})
+	return message.ToolCall{ID: fmt.Sprintf("%s-%d", tools.QuestionToolName, n), Name: tools.QuestionToolName, Input: string(input), Finished: true}
+}
+
 func questionResults(t *testing.T, a *agent, sessionID string) []message.ToolResult {
 	t.Helper()
 	var out []message.ToolResult
@@ -102,6 +139,17 @@ func assertHeldBack(t *testing.T, r message.ToolResult) {
 	}
 }
 
+func assertNoErrorResults(t *testing.T, a *agent, sessionID string) {
+	t.Helper()
+	for _, r := range toolResultsOf(t, a, sessionID) {
+		if r.IsError {
+			t.Errorf("%s result is an error: %q", r.Name, r.Content)
+		}
+	}
+}
+
+const stepAnswer = "Your setup is on step 3: configure the paywall."
+
 func TestQuestionGuard_AgentWithoutFlag(t *testing.T) {
 	f := newGuardFixture(t, false,
 		guardTurn("", call("read_onboarding_status", 1)),
@@ -113,24 +161,60 @@ func TestQuestionGuard_AgentWithoutFlag(t *testing.T) {
 	}
 }
 
+func TestQuestionGuard_AgentWithoutFlagCarriesMessage(t *testing.T) {
+	f := newGuardFixture(t, false,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", askWith(1, stepAnswer)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	if got := f.question.shownMessages(); len(got) != 1 || got[0] != stepAnswer {
+		t.Errorf("shown question messages = %q; want the answer once", got)
+	}
+}
+
 // CD-5992: after the user's message the agent looks the answer up, then
-// emits reasoning with no text and a question.
-func TestQuestionGuard_AnswerOnlyInReasoningThenOffer(t *testing.T) {
+// emits reasoning with no text and a question, and retries the same way.
+func TestQuestionGuard_AnswerOnlyInReasoningHeldBackTwice(t *testing.T) {
 	f := newGuardFixture(t, true,
 		guardTurn("", call("read_onboarding_status", 1)),
 		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
 	)
 	f.run(t, t.Name(), "which step is my onboarding on?")
 	if got := f.question.calls.Load(); got != 0 {
 		t.Fatalf("questions shown = %d; want 0", got)
 	}
 	results := questionResults(t, f.a, t.Name())
-	if len(results) != 1 {
-		t.Fatalf("question results = %d; want 1", len(results))
+	if len(results) != 2 {
+		t.Fatalf("question results = %d; want 2", len(results))
+	}
+	for _, r := range results {
+		assertHeldBack(t, r)
+	}
+	if got := f.p.callCount(); got != 4 {
+		t.Errorf("model calls = %d; want 4 (each held-back call gets the model another turn)", got)
+	}
+}
+
+func TestQuestionGuard_RetryWithMessagePasses(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+		guardTurn("", askWith(3, stepAnswer)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	if got := f.question.shownMessages(); len(got) != 1 || got[0] != stepAnswer {
+		t.Fatalf("shown question messages = %q; want the answer once", got)
+	}
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 3 {
+		t.Fatalf("question results = %d; want 3", len(results))
 	}
 	assertHeldBack(t, results[0])
-	if got := f.p.callCount(); got != 3 {
-		t.Errorf("model calls = %d; want 3 (the held-back call gets the model another turn)", got)
+	assertHeldBack(t, results[1])
+	if isQuestionGuardMarker(results[2].Content) {
+		t.Error("the question with a message was not shown")
 	}
 }
 
@@ -138,7 +222,7 @@ func TestQuestionGuard_ModelRecovers(t *testing.T) {
 	f := newGuardFixture(t, true,
 		guardTurn("", call("read_onboarding_status", 1)),
 		guardTurn("", call(tools.QuestionToolName, 1)),
-		guardTurn("Your setup is on step 3: configure the paywall.", call(tools.QuestionToolName, 2)),
+		guardTurn(stepAnswer, call(tools.QuestionToolName, 2)),
 	)
 	f.run(t, t.Name(), "which step is my onboarding on?")
 	if got := f.question.calls.Load(); got != 1 {
@@ -154,10 +238,74 @@ func TestQuestionGuard_ModelRecovers(t *testing.T) {
 	}
 }
 
-func TestQuestionGuard_TextAlreadyShown(t *testing.T) {
+func TestQuestionGuard_TwoQuestionsBothHeldBack(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1), call(tools.QuestionToolName, 2)),
+		guardTurn("", askWith(3, stepAnswer)),
+		guardTurn("", call("read_onboarding_status", 2)),
+		guardTurn("", call(tools.QuestionToolName, 4)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 4 {
+		t.Fatalf("question results = %d; want 4", len(results))
+	}
+	assertHeldBack(t, results[0])
+	assertHeldBack(t, results[1])
+	if isQuestionGuardMarker(results[2].Content) {
+		t.Error("the question with a message was not shown")
+	}
+	// The 9 and 13 Dec gap: a later lookup with no answer after it.
+	assertHeldBack(t, results[3])
+	if got := f.question.calls.Load(); got != 1 {
+		t.Errorf("questions shown = %d; want 1", got)
+	}
+}
+
+func TestQuestionGuard_TwoQuestionsInOneMessage(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1), call(tools.QuestionToolName, 2)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	held := 0
+	for _, r := range questionResults(t, f.a, t.Name()) {
+		if r.Content == questionHeldBackMessage {
+			held++
+		}
+	}
+	if held != 2 {
+		t.Errorf("held-back questions = %d; want 2", held)
+	}
+}
+
+func TestQuestionGuard_TextBeforeLookupDoesNotCount(t *testing.T) {
 	f := newGuardFixture(t, true,
 		guardTurn("Let me check your setup.", call("read_onboarding_status", 1)),
 		guardTurn("", call(tools.QuestionToolName, 1)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	if got := f.question.calls.Load(); got != 0 {
+		t.Fatalf("questions shown = %d; want 0 (the text came before the lookup)", got)
+	}
+	assertHeldBack(t, questionResults(t, f.a, t.Name())[0])
+}
+
+func TestQuestionGuard_SameMessageTextPrecedesLookup(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn(stepAnswer, call("read_onboarding_status", 1), call(tools.QuestionToolName, 1)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	if got := f.question.calls.Load(); got != 0 {
+		t.Errorf("questions shown = %d; want 0 (the text precedes the lookup of its own message)", got)
+	}
+}
+
+func TestQuestionGuard_TextAfterLatestLookupPasses(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn(stepAnswer, call(tools.QuestionToolName, 1)),
 	)
 	f.run(t, t.Name(), "which step is my onboarding on?")
 	if got := f.question.calls.Load(); got != 1 {
@@ -165,14 +313,26 @@ func TestQuestionGuard_TextAlreadyShown(t *testing.T) {
 	}
 }
 
+func TestQuestionGuard_TextAlreadyShown(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn(stepAnswer, call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	if got := f.question.calls.Load(); got != 2 {
+		t.Errorf("questions shown = %d; want 2 (no lookup since the text)", got)
+	}
+}
+
 func TestQuestionGuard_BlankTextDoesNotCount(t *testing.T) {
 	f := newGuardFixture(t, true,
-		guardTurn(" \n\t", call("read_onboarding_status", 1)),
-		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn(" \n\t", askWith(1, " \n ")),
 	)
 	f.run(t, t.Name(), "which step is my onboarding on?")
 	if got := f.question.calls.Load(); got != 0 {
-		t.Errorf("questions shown = %d; want 0 (whitespace is no reply)", got)
+		t.Errorf("questions shown = %d; want 0 (whitespace is no answer)", got)
 	}
 }
 
@@ -224,29 +384,53 @@ func TestQuestionGuard_ModelIgnoresHint(t *testing.T) {
 	f := newGuardFixture(t, true,
 		guardTurn("", call("read_onboarding_status", 1)),
 		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("Let me look again.", call("read_onboarding_status", 2)),
 		guardTurn("", call(tools.QuestionToolName, 2)),
 	)
 	f.run(t, t.Name(), "which step is my onboarding on?")
-	if got := f.question.calls.Load(); got != 1 {
-		t.Errorf("questions shown = %d; want 1 (the guard fires once per user message)", got)
+	if got := f.question.calls.Load(); got != 0 {
+		t.Errorf("questions shown = %d; want 0 (the guard holds back until the answer is visible)", got)
 	}
 }
 
-func TestQuestionGuard_TwoQuestionsInOneMessage(t *testing.T) {
+func TestQuestionGuard_ModelKeepsOmittingMessage(t *testing.T) {
 	f := newGuardFixture(t, true,
 		guardTurn("", call("read_onboarding_status", 1)),
-		guardTurn("", call(tools.QuestionToolName, 1), call(tools.QuestionToolName, 2)),
+		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+		guardTurn("", call(tools.QuestionToolName, 3)),
+		guardTurn("", call(tools.QuestionToolName, 4)),
+		endTurn(),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	if got := f.question.calls.Load(); got != 0 {
+		t.Fatalf("questions shown = %d; want 0", got)
+	}
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 4 {
+		t.Fatalf("question results = %d; want 4", len(results))
+	}
+	for _, r := range results[:3] {
+		assertHeldBack(t, r)
+	}
+	if results[3].Content != questionDroppedMessage {
+		t.Errorf("fourth result = %q; want the drop result", results[3].Content)
+	}
+	assertNoErrorResults(t, f.a, t.Name())
+	if got := f.p.callCount(); got != 6 {
+		t.Errorf("model calls = %d; want 6 (the drop lets the model end its turn)", got)
+	}
+}
+
+func TestQuestionGuard_DropInSameMessage(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1), call(tools.QuestionToolName, 2), call(tools.QuestionToolName, 3), call(tools.QuestionToolName, 4)),
 	)
 	f.run(t, t.Name(), "which step is my onboarding on?")
 	results := questionResults(t, f.a, t.Name())
-	held := 0
-	for _, r := range results {
-		if r.Content == questionHeldBackMessage {
-			held++
-		}
-	}
-	if held != 1 {
-		t.Errorf("held-back questions = %d; want 1", held)
+	if len(results) != 4 || results[3].Content != questionDroppedMessage {
+		t.Fatalf("question results = %+v; want three hold-backs then a drop", results)
 	}
 }
 
@@ -270,6 +454,26 @@ func TestQuestionGuard_NewUserMessageRearms(t *testing.T) {
 	for _, r := range results {
 		assertHeldBack(t, r)
 	}
+}
+
+func TestQuestionGuard_NewUserMessageResetsCount(t *testing.T) {
+	f := newGuardFixture(t, true,
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", call(tools.QuestionToolName, 1)),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+		guardTurn("", call(tools.QuestionToolName, 3)),
+		guardTurn("", call(tools.QuestionToolName, 4)),
+		endTurn(),
+		guardTurn("", call("read_onboarding_status", 2)),
+		guardTurn("", call(tools.QuestionToolName, 5)),
+	)
+	f.run(t, t.Name(), "which step is my onboarding on?")
+	f.run(t, t.Name(), "and now?")
+	results := questionResults(t, f.a, t.Name())
+	if len(results) != 5 {
+		t.Fatalf("question results = %d; want 5", len(results))
+	}
+	assertHeldBack(t, results[4])
 }
 
 func TestQuestionGuard_DoesNotResetLoopTracker(t *testing.T) {
