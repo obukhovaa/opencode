@@ -25,4 +25,4 @@ None.
 
 ## Impact
 
-`internal/llm/tools/question.go`, `internal/question`, `internal/llm/agent` (`question_guard.go`, phase 1 of tool dispatch), `internal/app/flow_sessions.go` (durable re-ask), `internal/api` (question request DTO), `internal/bridge/service` (question router, dispatcher), `internal/tui` (question dialog, chat list), `docs/agents.md`, `docs/bridge.md`, `AGENTS.md`. No new `.opencode.json` field, no migration, no change to the external relay frame schema. Agents without `answerBeforeQuestion` only gain the optional argument.
+`internal/llm/tools/question.go`, `internal/question`, `internal/llm/agent` (`question_guard.go`, sequential tool dispatch), `internal/app/flow_sessions.go` (durable re-ask), `internal/api` (question request DTO), `internal/bridge/service` (question router, dispatcher), `internal/tui` (question dialog, chat list), `docs/agents.md`, `docs/bridge.md`, `AGENTS.md`. No new `.opencode.json` field, no migration, no change to the external relay frame schema. Agents without `answerBeforeQuestion` only gain the optional argument.

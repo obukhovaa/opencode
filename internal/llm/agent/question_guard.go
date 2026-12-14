@@ -39,10 +39,9 @@ const (
 )
 
 // questionGuardVerdict decides the answerBeforeQuestion guard's verdict for
-// current's call at index callIdx. inMessage holds the verdicts of the
-// calls of current the guard did not run, whose results are not in history
-// yet. It also returns the hold-backs counted in the window, for the log.
-func (a *agent) questionGuardVerdict(sessionID string, history []message.Message, current message.Message, callIdx int, inMessage map[string]questionGuardVerdict) (questionGuardVerdict, int) {
+// current's call at index callIdx. inMessage contains earlier tool results
+// from this batch, which are not in history yet. It also returns the hold-backs counted in the window, for the log.
+func (a *agent) questionGuardVerdict(sessionID string, history []message.Message, current message.Message, callIdx int, inMessage []message.ToolResult) (questionGuardVerdict, int) {
 	if !a.answerBeforeQuestion || tools.QuestionsAutoAnswered(a.permissions, sessionID) {
 		return questionPass, 0
 	}
@@ -86,7 +85,7 @@ type questionWindow struct {
 // other than a dismissal (failed validation, loop detected) was never asked,
 // so its message was not shown. Text parts come before the calls of their
 // message, so text never counts as after a call of its own message.
-func questionWindowState(history []message.Message, current message.Message, callIdx int, inMessage map[string]questionGuardVerdict) questionWindow {
+func questionWindowState(history []message.Message, current message.Message, callIdx int, inMessage []message.ToolResult) questionWindow {
 	start := 0
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].Role == message.User && !history[i].Synthetic {
@@ -98,23 +97,25 @@ func questionWindowState(history []message.Message, current message.Message, cal
 
 	suppressed := map[string]questionGuardVerdict{}
 	notShown := map[string]bool{}
-	for _, m := range window {
-		if m.Role != message.Tool {
-			continue
+	observe := func(tr message.ToolResult) {
+		if tr.Name != tools.QuestionToolName {
+			return
 		}
-		for _, tr := range m.ToolResults() {
-			if tr.Name != tools.QuestionToolName {
-				continue
-			}
-			if v := questionGuardMarkerVerdict(tr.Content); v != questionPass {
-				suppressed[tr.ToolCallID] = v
-			} else if tr.IsError && tr.Content != tools.QuestionDismissedMessage {
-				notShown[tr.ToolCallID] = true
+		if v := questionGuardMarkerVerdict(tr.Content); v != questionPass {
+			suppressed[tr.ToolCallID] = v
+		} else if tr.IsError && tr.Content != tools.QuestionDismissedMessage {
+			notShown[tr.ToolCallID] = true
+		}
+	}
+	for _, m := range window {
+		if m.Role == message.Tool {
+			for _, tr := range m.ToolResults() {
+				observe(tr)
 			}
 		}
 	}
-	for id, v := range inMessage {
-		suppressed[id] = v
+	for _, tr := range inMessage {
+		observe(tr)
 	}
 
 	var w questionWindow

@@ -71,7 +71,7 @@ A run that would read `canceled` SHALL read `interrupted` instead when its cance
 
 ### Requirement: An interrupted wait for the user's answer is not a failure
 
-When a run's cancellation (not a deadline) cuts off a tool call waiting for a person's input, the system SHALL record that tool's observation without level `ERROR` and without an error span status, with the reason in its status message. The run's trace output SHALL be the text of the last assistant message the run finished streaming that had non-blank text, or a neutral marker when it wrote none, and SHALL NOT be the cancellation error.
+When a run's cancellation (not a deadline) cuts off a tool call waiting for a person's input, the system SHALL record that tool's observation without level `ERROR` and without an error span status, with the reason in its status message. The trace output SHALL prefer the interrupted question's non-blank `message`, then the last non-blank assistant reply, then a neutral marker. It SHALL NOT be the cancellation error.
 
 The model and the session SHALL still receive the same error tool result as before, and the run SHALL still return the cancellation error. A real tool failure, a deadline, and the cancellation of a tool that does not wait for a person SHALL stay errors.
 

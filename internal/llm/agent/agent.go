@@ -2302,10 +2302,6 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	var parallelGroup []toolEntry
 	var sequentialGroup []toolEntry
 
-	// questionsHeld holds the verdicts of this message's question calls the
-	// guard did not run; earlier messages are counted from their results in
-	// the history (question_guard.go).
-	questionsHeld := map[string]questionGuardVerdict{}
 	allToolCalls := make([]tools.ToolCall, len(toolCalls))
 	for i, tc := range toolCalls {
 		allToolCalls[i] = tools.ToolCall{ID: tc.ID, Name: tc.Name, Input: tc.Input, TaskSessionID: tc.TaskSessionID}
@@ -2345,31 +2341,6 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			continue
 		}
 
-		if toolCall.Name == tools.QuestionToolName {
-			verdict, held := a.questionGuardVerdict(sessionID, msgHistory, assistantMsg, i, questionsHeld)
-			if verdict != questionPass {
-				switch verdict {
-				case questionEndTurn:
-					logging.Warn("Dropping a question the user would see without an answer and ending the turn",
-						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
-				case questionDrop:
-					logging.Warn("Dropping a question the user would see without an answer",
-						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
-				default:
-					logging.Info("Holding back a question the user would see without an answer",
-						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
-				}
-				questionsHeld[toolCall.ID] = verdict
-				record(i, message.ToolResult{
-					ToolCallID: toolCall.ID,
-					Name:       toolCall.Name,
-					Content:    questionGuardResult(verdict),
-				})
-				unexecuted[i] = true
-				continue
-			}
-		}
-
 		// The forced tool (struct_output on a forcing wrap-up turn) is the run's
 		// guaranteed terminal action: never let loop detection block it, even if
 		// the model re-emitted byte-identical input across the preceding turns
@@ -2381,7 +2352,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 		// must be checked immediately before execution: earlier results in this
 		// batch can establish a loop or deliver input that clears one.
 		isComposition[i] = tools.IsMCPCompositionTool(tool)
-		parallel := a.allowParallelism && tool.AllowParallelism(allToolCalls[i], allToolCalls)
+		parallel := toolCall.Name != tools.QuestionToolName && a.allowParallelism && tool.AllowParallelism(allToolCalls[i], allToolCalls)
 		if isBlocked, streak := blocked(toolCall.Name, toolCall.Input); parallel && !isComposition[i] && provider.ForcedTool(ctx) != toolCall.Name && isBlocked {
 			logging.Warn("Tool call loop detected",
 				"tool", toolCall.Name,
@@ -2537,6 +2508,33 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			}
 			goto out
 		default:
+		}
+
+		// A prior question in this batch may fail validation or be blocked.
+		// Decide only once its result tells us whether its message was shown.
+		i, toolCall := entry.index, entry.toolCall
+		if toolCall.Name == tools.QuestionToolName {
+			verdict, held := a.questionGuardVerdict(sessionID, msgHistory, assistantMsg, i, toolResults[:i])
+			if verdict != questionPass {
+				switch verdict {
+				case questionEndTurn:
+					logging.Warn("Dropping a question the user would see without an answer and ending the turn",
+						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
+				case questionDrop:
+					logging.Warn("Dropping a question the user would see without an answer",
+						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
+				default:
+					logging.Info("Holding back a question the user would see without an answer",
+						"session_id", sessionID, "agent", a.agentID, "hold_backs", held)
+				}
+				record(i, message.ToolResult{
+					ToolCallID: toolCall.ID,
+					Name:       toolCall.Name,
+					Content:    questionGuardResult(verdict),
+				})
+				unexecuted[i] = true
+				continue
+			}
 		}
 
 		if isBlocked, streak := blocked(entry.toolCall.Name, entry.toolCall.Input); !isComposition[entry.index] && provider.ForcedTool(ctx) != entry.toolCall.Name && isBlocked {

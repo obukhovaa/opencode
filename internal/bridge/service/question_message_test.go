@@ -208,6 +208,7 @@ func TestQuestionMessage_ExternalRelayFrames(t *testing.T) {
 // held-back and dropped results, post nothing to chat.
 func TestQuestionMessage_ClosedAndGuardedResultsPostNothing(t *testing.T) {
 	results := []message.ToolResult{
+		{ToolCallID: "cancel-in-flight", Name: tools.QuestionToolName, Content: "Tool returned error: context canceled", IsError: true},
 		{ToolCallID: "toolu_01aaaaaa", Name: tools.QuestionToolName, Content: tools.QuestionDismissedMessage, IsError: true},
 		{ToolCallID: "toolu_02bbbbbb", Name: tools.QuestionToolName, Content: agent.ToolExecutionCanceledMessage, IsError: true},
 		{ToolCallID: "toolu_03cccccc", Name: tools.QuestionToolName, Content: "Not shown to the user. Call `question` again and put your answer in its `message` argument."},
