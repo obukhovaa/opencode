@@ -47,6 +47,7 @@ type (
 	requesterContextKey         string
 	parentSessionIDContextKey   string
 	peerContextKey              string
+	peerAuthorContextKey        string
 	jobArgsContextKey           string
 )
 
@@ -102,6 +103,15 @@ const (
 	// and by the MCP client (a server's `peerHeader`). Use WithPeer /
 	// PeerFromContext.
 	PeerContextKey peerContextKey = "bridge_peer"
+	// PeerAuthorContextKey carries the platform user id of the person who
+	// wrote the inbound message a turn serves (a Slack `U…` id), exactly as
+	// the bridge adapter received it and never from the model or the message
+	// text. It is not part of Peer: one peer (a thread) has many authors,
+	// and Peer values are compared to decide who owns a session. Set per
+	// turn by the chat bridge; carried onto async subagents. Its only reader
+	// is the MCP client (a server's `peerAuthorHeader`). Use WithPeerAuthor /
+	// PeerAuthorFromContext.
+	PeerAuthorContextKey peerAuthorContextKey = "bridge_peer_author"
 	// JobArgsContextKey carries the top-level args of the job the turn
 	// belongs to, exactly as the orchestrator supplied them (POST /flow
 	// `args`, or --flow-args). Unlike FlowArgsContextKey it is neither
@@ -161,6 +171,24 @@ func PeerFromContext(ctx context.Context) (Peer, bool) {
 	}
 	p, ok := ctx.Value(PeerContextKey).(Peer)
 	return p, ok
+}
+
+// WithPeerAuthor returns ctx carrying the inbound message's author id under
+// PeerAuthorContextKey. An empty id returns ctx unchanged.
+func WithPeerAuthor(ctx context.Context, authorID string) context.Context {
+	if authorID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, PeerAuthorContextKey, authorID)
+}
+
+// PeerAuthorFromContext returns the author id carried by ctx, or "".
+func PeerAuthorFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	a, _ := ctx.Value(PeerAuthorContextKey).(string)
+	return a
 }
 
 // WithJobArgs returns ctx carrying a copy of args under JobArgsContextKey.

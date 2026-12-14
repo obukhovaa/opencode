@@ -257,6 +257,26 @@ func resolvePeerHeader(ctx context.Context, header string, headers map[string]st
 	return layerHeader(headers, header, peer.PeerID)
 }
 
+// resolvePeerAuthorHeader layers the author of the calling turn's inbound
+// message (tools.PeerAuthorFromContext) under the server's configured
+// peerAuthorHeader. Unlike the peer header, a static value under that name
+// is dropped even when the turn has no author: a server reads the header as
+// "this person wrote the message", so configuration must never supply one.
+func resolvePeerAuthorHeader(ctx context.Context, header string, headers map[string]string) map[string]string {
+	if header == "" {
+		return headers
+	}
+	author := tools.PeerAuthorFromContext(ctx)
+	if author == "" {
+		return withoutHeader(headers, header)
+	}
+	if !validHeaderValue(author) {
+		logging.Warn("MCP peer author header omitted: author id is not a valid header value", "header", header)
+		return withoutHeader(headers, header)
+	}
+	return layerHeader(headers, header, author)
+}
+
 // resolveFlowArgHeaders layers the job args of the calling turn
 // (tools.JobArgsFromContext) under the server's flowArgHeaders (header name ->
 // top-level arg name). Every mapped header is first stripped from headers in

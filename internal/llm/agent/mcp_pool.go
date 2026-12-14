@@ -207,6 +207,7 @@ func (p *mcpClientPool) acquire(ctx context.Context, name string, m config.MCPSe
 	restricted, _ := ctx.Value(compositionChildKey{}).(bool)
 	restricted = restricted || compositionServerDiagnostics(name)
 	headers := resolvePeerHeader(ctx, m.PeerHeader, resolveMCPHeaders(ctx, name, m.Headers))
+	headers = resolvePeerAuthorHeader(ctx, m.PeerAuthorHeader, headers)
 	if isRemoteMCP(m) {
 		headers = resolveFlowArgHeaders(ctx, m.FlowArgHeaders, headers)
 	}

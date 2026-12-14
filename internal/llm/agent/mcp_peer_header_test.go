@@ -99,10 +99,10 @@ func TestPeerHeaderReachesTheServer(t *testing.T) {
 	mcpSrv := server.NewMCPServer("peer-header-test", "0.0.1")
 	h := server.NewStreamableHTTPServer(mcpSrv)
 	var mu sync.Mutex
-	var seen []string
+	seen := make(map[string]string)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		seen = append(seen, r.Header.Get("X-Peer-Id"))
+		seen[r.Header.Get("X-Author")] = r.Header.Get("X-Peer-Id")
 		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
@@ -116,22 +116,67 @@ func TestPeerHeaderReachesTheServer(t *testing.T) {
 	cfg := config.Get()
 	old := cfg.MCPServers
 	cfg.MCPServers = map[string]config.MCPServer{
-		"scoped": {Type: config.MCPHttp, URL: ts.URL, PeerHeader: "X-Peer-Id"},
+		"scoped": {Type: config.MCPHttp, URL: ts.URL, PeerHeader: "X-Peer-Id", PeerAuthorHeader: "X-Author", Headers: map[string]string{"x-author": "forged"}},
 	}
 	t.Cleanup(func() { cfg.MCPServers = old })
 
 	reg := NewMCPRegistry(context.Background(), nil, nil).(*mcpRegistry)
 	t.Cleanup(func() { reg.Shutdown(context.Background()) })
 	ctx := tools.WithPeer(context.Background(), tools.Peer{Channel: "external", Identity: "default", PeerID: "app1:d1:c1"})
-	conn, err := reg.pool.acquire(ctx, "scoped", cfg.MCPServers["scoped"])
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
+	for _, author := range []string{"U1", "U2", ""} {
+		conn, err := reg.pool.acquire(tools.WithPeerAuthor(ctx, author), "scoped", cfg.MCPServers["scoped"])
+		if err != nil {
+			t.Fatalf("acquire: %v", err)
+		}
+		reg.pool.release(conn, false)
 	}
-	reg.pool.release(conn, false)
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) == 0 || seen[0] != "app1:d1:c1" {
-		t.Fatalf("server saw X-Peer-Id %q, want the peer id", seen)
+	if len(seen) != 3 || seen["U1"] != "app1:d1:c1" || seen["U2"] != "app1:d1:c1" || seen[""] != "app1:d1:c1" {
+		t.Fatalf("server saw author to peer mapping %q, want two authors and an anonymous call on the same peer", seen)
+	}
+}
+
+// The author of the turn's inbound message reaches a server that declares a
+// peerAuthorHeader; a static value under that name never survives, with or
+// without an author on the turn.
+func TestResolvePeerAuthorHeader(t *testing.T) {
+	t.Parallel()
+	withAuthor := tools.WithPeerAuthor(context.Background(), "U0123ABC")
+	tests := []struct {
+		name   string
+		ctx    context.Context
+		header string
+		static map[string]string
+		want   map[string]string
+	}{
+		{name: "no header configured", ctx: withAuthor, static: map[string]string{"X-Env": "dev"}, want: map[string]string{"X-Env": "dev"}},
+		{name: "author layered under the configured name", ctx: withAuthor, header: "X-Peer-Author-Id",
+			static: map[string]string{"X-Env": "dev"}, want: map[string]string{"X-Env": "dev", "X-Peer-Author-Id": "U0123ABC"}},
+		{name: "a static value under any letter case is replaced", ctx: withAuthor, header: "X-Peer-Author-Id",
+			static: map[string]string{"x-peer-author-id": "forged"}, want: map[string]string{"X-Peer-Author-Id": "U0123ABC"}},
+		{name: "no author on the turn drops the static value", ctx: context.Background(), header: "X-Peer-Author-Id",
+			static: map[string]string{"X-Env": "dev", "x-peer-author-id": "forged"}, want: map[string]string{"X-Env": "dev"}},
+		{name: "an author id net/http cannot send is omitted", ctx: tools.WithPeerAuthor(context.Background(), "U1\r\nX-Evil: 1"), header: "X-Peer-Author-Id",
+			static: map[string]string{"x-peer-author-id": "forged"}, want: map[string]string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			size := len(tt.static)
+			got := resolvePeerAuthorHeader(tt.ctx, tt.header, tt.static)
+			if len(got) != len(tt.want) {
+				t.Fatalf("headers = %v, want %v", got, tt.want)
+			}
+			for k, v := range tt.want {
+				if got[k] != v {
+					t.Errorf("headers[%q] = %q, want %q", k, got[k], v)
+				}
+			}
+			if len(tt.static) != size {
+				t.Fatalf("static map mutated: %v", tt.static)
+			}
+		})
 	}
 }

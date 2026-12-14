@@ -97,6 +97,7 @@ func (b *agentTool) runAsync(
 	if peer, ok := tools.PeerFromContext(ctx); ok {
 		runCtx = tools.WithPeer(runCtx, peer)
 	}
+	runCtx = tools.WithPeerAuthor(runCtx, tools.PeerAuthorFromContext(ctx))
 	// And the job args, so its MCP calls stamp the same flowArgHeaders.
 	jobArgs, _ := tools.JobArgsFromContext(ctx)
 	runCtx = tools.WithJobArgs(runCtx, jobArgs)

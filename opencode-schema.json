@@ -2303,6 +2303,10 @@
             "description": "HTTP headers for SSE type MCP servers",
             "type": "object"
           },
+          "peerAuthorHeader": {
+            "description": "Name of an HTTP header carrying the platform user id of the person who wrote the inbound message of the calling turn (sse and http servers), e.g. a Slack user id. A static header of that name is always dropped; omitted on calls not made from a bridge turn. Authorization and the server's peerHeader are rejected",
+            "type": "string"
+          },
           "peerHeader": {
             "description": "Name of an HTTP header carrying the chat-bridge peer id of the calling turn (sse and http servers). Replaces any static header of that name; omitted on calls not made from a bridge turn",
             "type": "string"
