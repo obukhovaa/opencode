@@ -1265,8 +1265,10 @@ func truncateRunes(s string, maxRunes int) string {
 
 // toolCallDescription returns a tool call's `description` argument as one
 // rune-capped line, or "" when the input is not a JSON object, lacks the
-// key, or holds a non-string value. Only that key is decoded, so no other
-// argument can reach the progress relay.
+// key, or holds a non-string value. Only that key is decoded, but
+// encoding/json matches it case-insensitively, so `Description` or
+// `DESCRIPTION` is picked up too; no other argument can reach the progress
+// relay.
 func toolCallDescription(input string) string {
 	var args struct {
 		Description any `json:"description"`
