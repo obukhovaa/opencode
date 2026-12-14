@@ -35,6 +35,7 @@ func (r *QuestionRouter) flowQuestionBindings(ctx context.Context, req question.
 		}
 	}
 	if !live {
+		r.announceUnshownQuestion(ctx, c, req)
 		return nil, "", true, nil
 	}
 	conversation, owned, err := c.SessionFlowConversation(ctx, req.SessionID)
@@ -103,6 +104,24 @@ func (r *QuestionRouter) flowQuestionBindings(ctx context.Context, req question.
 	}
 	bindings, err := r.svc.store.ListBindingsBySession(ctx, r.svc.projectID, conversation)
 	return bindings, record.ID, false, err
+}
+
+// announceUnshownQuestion posts the message of a question that is no
+// longer pending (its run was cancelled, or it was settled first) to the
+// peers it would have reached, since the question itself is not shown.
+func (r *QuestionRouter) announceUnshownQuestion(ctx context.Context, c sessionFlowController, req question.Request) {
+	if strings.TrimSpace(req.Message) == "" {
+		return
+	}
+	target := req.SessionID
+	if conversation, owned, err := c.SessionFlowConversation(ctx, req.SessionID); err == nil && owned {
+		target = conversation
+	}
+	bindings, err := r.svc.store.ListBindingsBySession(ctx, r.svc.projectID, target)
+	if err != nil {
+		return
+	}
+	r.announceQuestion(ctx, req, bindings)
 }
 
 func (r *QuestionRouter) replyFlowQuestion(ctx context.Context, requestID string, answers [][]string) error {

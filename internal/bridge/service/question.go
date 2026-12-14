@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/bridge/store"
 	"github.com/opencode-ai/opencode/internal/inbox"
 	"github.com/opencode-ai/opencode/internal/logging"
 	"github.com/opencode-ai/opencode/internal/pubsub"
@@ -71,6 +72,9 @@ type QuestionRouter struct {
 	pending        map[string]*pendingQuestion // sessionID → pending
 	settledReplies map[string]settledQuestionReply
 	sessionGuards  map[string]*questionSessionGuard
+	// messagesPosted holds, per session, the latest request IDs whose
+	// message was posted, so reprocessing a request never posts it twice.
+	messagesPosted map[string][]string
 
 	// inbox holds reviewer messages that arrived for an interactive flow
 	// session while no question was pending. dispatchInbound queues them
@@ -268,6 +272,9 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 	if len(bindings) == 0 {
 		return
 	}
+	// Before the liveness check: a run cancelled right after asking still
+	// shows the person its answer, just no question.
+	r.announceQuestion(ctx, req, bindings)
 
 	pend := &pendingQuestion{
 		requestID: req.ID,
@@ -369,10 +376,6 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 			return
 		}
 	}
-
-	// The text the agent wrote before calling question must reach chat
-	// before the widget does.
-	r.svc.flushIntermediateText(ctx, req.SessionID)
 
 	interactiveOK := r.shouldUseInteractive(req.Questions)
 	text := renderQuestionPrompt(req.Questions)
@@ -631,11 +634,52 @@ func (r *QuestionRouter) ClearSession(sessionID string) []inbox.Item {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.pending, sessionID)
+	delete(r.messagesPosted, sessionID)
 	if guard := r.sessionGuards[sessionID]; guard != nil {
 		guard.active = false
 		delete(r.sessionGuards, sessionID)
 	}
 	return r.boxLocked().Clear(sessionID)
+}
+
+// maxPostedMessagesPerSession bounds messagesPosted per session. A request
+// is reprocessed only while it is among a session's latest questions.
+const maxPostedMessagesPerSession = 16
+
+// announceQuestion posts what must precede req's question in chat: the
+// text the agent wrote before the call, then req's message, once per
+// request. It runs before anything decides whether the question itself
+// is shown, so the message survives a cancelled run.
+func (r *QuestionRouter) announceQuestion(ctx context.Context, req question.Request, bindings []store.Binding) {
+	r.svc.flushIntermediateText(ctx, req.SessionID)
+	msg := strings.TrimSpace(req.Message)
+	if msg == "" || len(bindings) == 0 {
+		return
+	}
+	r.mu.Lock()
+	for _, id := range r.messagesPosted[req.SessionID] {
+		if id == req.ID {
+			r.mu.Unlock()
+			return
+		}
+	}
+	if r.messagesPosted == nil {
+		r.messagesPosted = map[string][]string{}
+	}
+	posted := append(r.messagesPosted[req.SessionID], req.ID)
+	if len(posted) > maxPostedMessagesPerSession {
+		posted = posted[len(posted)-maxPostedMessagesPerSession:]
+	}
+	r.messagesPosted[req.SessionID] = posted
+	r.mu.Unlock()
+
+	sendCtx := bridge.ContextWithSessionID(ctx, req.SessionID)
+	for _, b := range bindings {
+		if _, err := r.svc.Send(sendCtx, b.AsPeerRef(), msg, "", nil); err != nil {
+			logging.Warn("bridge: posting the question's message failed",
+				"session", req.SessionID, "reqID", req.ID, "peer", b.PeerID, "err", err)
+		}
+	}
 }
 
 // runNudger periodically re-surfaces questions that have gone unanswered
