@@ -327,7 +327,7 @@ func TestStreamStallResend_ForcedWrapUpKeepsAcceptedStructure(t *testing.T) {
 			t.Fatalf("resend %d lost forced tool: %q", i, forced)
 		}
 	}
-	if got := traceFinishReason(res, nil); got != "turns_exhausted" {
+	if got := traceFinishReason(res, nil, false); got != "turns_exhausted" {
 		t.Fatalf("finish reason=%s", got)
 	}
 }
