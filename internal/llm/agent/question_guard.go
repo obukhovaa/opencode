@@ -80,10 +80,12 @@ type questionWindow struct {
 // the messages after the last non-synthetic user message in history, then
 // current's text and its calls before callIdx. A visible answer is a
 // non-blank text part of a later assistant message, or a later question
-// call with a message that the guard did not hold back or drop; it clears
-// pending and the counts, so a round the model recovered from does not use
-// up the bound. Text parts come before the calls of their message, so text
-// never counts as after a call of its own message.
+// call with a message that the guard did not hold back or drop and that
+// reached the person; it clears pending and the counts, so a round the model
+// recovered from does not use up the bound. A question with an error result
+// other than a dismissal (failed validation, loop detected) was never asked,
+// so its message was not shown. Text parts come before the calls of their
+// message, so text never counts as after a call of its own message.
 func questionWindowState(history []message.Message, current message.Message, callIdx int, inMessage map[string]questionGuardVerdict) questionWindow {
 	start := 0
 	for i := len(history) - 1; i >= 0; i-- {
@@ -95,13 +97,19 @@ func questionWindowState(history []message.Message, current message.Message, cal
 	window := history[start:]
 
 	suppressed := map[string]questionGuardVerdict{}
+	notShown := map[string]bool{}
 	for _, m := range window {
 		if m.Role != message.Tool {
 			continue
 		}
 		for _, tr := range m.ToolResults() {
-			if v := questionGuardMarkerVerdict(tr.Content); tr.Name == tools.QuestionToolName && v != questionPass {
+			if tr.Name != tools.QuestionToolName {
+				continue
+			}
+			if v := questionGuardMarkerVerdict(tr.Content); v != questionPass {
 				suppressed[tr.ToolCallID] = v
+			} else if tr.IsError && tr.Content != tools.QuestionDismissedMessage {
+				notShown[tr.ToolCallID] = true
 			}
 		}
 	}
@@ -126,7 +134,7 @@ func questionWindowState(history []message.Message, current message.Message, cal
 				}
 				continue
 			}
-			if questionCallMessage(tc.Input) != "" {
+			if questionCallMessage(tc.Input) != "" && !notShown[tc.ID] {
 				w = questionWindow{}
 			}
 		}

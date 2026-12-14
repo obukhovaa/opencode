@@ -11,6 +11,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/message"
 	"github.com/opencode-ai/opencode/internal/permission"
+	"github.com/opencode-ai/opencode/internal/question"
 )
 
 // streamingProvider replays scriptedProvider's responses the way a streaming
@@ -216,6 +217,86 @@ func TestQuestionGuard_RetryWithMessagePasses(t *testing.T) {
 	assertHeldBack(t, results[1])
 	if isQuestionGuardMarker(results[2].Content) {
 		t.Error("the question with a message was not shown")
+	}
+}
+
+// A question with message that fails validation is never asked, so its
+// message never reaches the person: the corrected retry without message is
+// held back, not shown as a question with no answer.
+func TestQuestionGuard_InvalidQuestionWithMessageDoesNotCount(t *testing.T) {
+	withFreshTaskRegistry(t)
+	var asked []string
+	svc := loopQuestionService{ask: func(ctx context.Context, _ string, _ []question.Prompt) ([][]string, error) {
+		asked = append(asked, question.MessageFromContext(ctx))
+		return [][]string{{"Yes"}}, nil
+	}}
+	lookup := &repeatResultTool{name: "read_onboarding_status", result: func(int) (tools.ToolResponse, error) {
+		return tools.NewTextResponse(`{"step":"configure paywall"}`), nil
+	}}
+	invalid, _ := json.Marshal(map[string]any{"message": stepAnswer, "questions": []any{}})
+	valid := askWith(2, "")
+	turns := []*provider.ProviderResponse{
+		guardTurn("", call("read_onboarding_status", 1)),
+		guardTurn("", message.ToolCall{ID: "question-1", Name: tools.QuestionToolName, Input: string(invalid), Finished: true}),
+		guardTurn("", valid),
+	}
+	p := &scriptedProvider{respond: func(n int, _ bool) *provider.ProviderResponse {
+		if n <= len(turns) {
+			return turns[n-1]
+		}
+		return endTurn()
+	}}
+	a := newLoopAgentWithTools(t, streamingProvider{p}, []tools.BaseTool{lookup, tools.NewQuestionTool(svc, permission.NewPermissionService())})
+	a.answerBeforeQuestion = true
+	if res := a.processGeneration(context.Background(), t.Name(), "which step is my onboarding on?", 20, nil, RunOptions{NonInteractive: true}); res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	if len(asked) != 0 {
+		t.Fatalf("questions asked = %q; want none", asked)
+	}
+	results := questionResults(t, a, t.Name())
+	if len(results) != 2 {
+		t.Fatalf("question results = %d; want 2", len(results))
+	}
+	if !results[0].IsError || isQuestionGuardMarker(results[0].Content) {
+		t.Fatalf("first result = %+v; want the validation error", results[0])
+	}
+	assertHeldBack(t, results[1])
+}
+
+// A loop-detected question with message never runs, so its message never
+// reaches the person either.
+func TestQuestionGuard_LoopDetectedQuestionWithMessageDoesNotCount(t *testing.T) {
+	asked := askWith(1, stepAnswer)
+	f := newGuardFixture(t, true,
+		guardTurn("", asked),
+		guardTurn("", call(tools.QuestionToolName, 2)),
+	)
+	tracker := newCallTracker()
+	for i := 0; i < tracker.threshold; i++ {
+		tracker.Track(tools.QuestionToolName, asked.Input, message.ToolResult{Type: message.ToolResultTypeText, Content: "same"})
+	}
+	history := []message.Message{
+		{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "which step?"}}},
+		{Role: message.Assistant, Parts: []message.ContentPart{call("read_onboarding_status", 1)}},
+		{Role: message.Tool, Parts: []message.ContentPart{message.ToolResult{ToolCallID: "read_onboarding_status-1", Name: "read_onboarding_status", Content: "{}"}}},
+	}
+	toolSet := []tools.BaseTool{f.lookup, f.question}
+	assistant, results, err := f.a.streamAndHandleEvents(context.Background(), t.Name(), history, toolSet, tracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := results.ToolResults()[0]; !r.IsError || r.Content != loopDetectedMessage(tools.QuestionToolName, tracker.Streak(tools.QuestionToolName)) {
+		t.Fatalf("first result = %+v; want the loop warning", r)
+	}
+	history = append(history, assistant, *results)
+	_, results, err = f.a.streamAndHandleEvents(context.Background(), t.Name(), history, toolSet, tracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHeldBack(t, results.ToolResults()[0])
+	if got := f.question.calls.Load(); got != 0 {
+		t.Errorf("questions shown = %d; want 0", got)
 	}
 }
 
