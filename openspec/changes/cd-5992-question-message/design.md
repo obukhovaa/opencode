@@ -33,4 +33,4 @@ See proposal.md - Why. The v0.36 guard lives in `internal/llm/agent/question_gua
 
 ## Migration Plan
 
-Ships in the next opencode release; the c2-agent pin bump and a Piano AI daemon redeploy roll it out. Rollback is the previous pin: old binaries ignore the extra argument because the tool schema is theirs.
+Ships in the next opencode release; the c2-agent pin bump and a Piano AI daemon redeploy roll it out. Rollback is the previous pin: old binaries ignore the extra argument because the tool schema is theirs. One exception: a durable flow question that carries a `message` and is still pending at rollback is never posted again. The old binary re-asks it without `message`, and `PutQuestion` rejects the changed descriptor as a conflict. Answer or cancel such questions before rolling back.
