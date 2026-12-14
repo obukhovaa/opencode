@@ -1054,6 +1054,8 @@ func TestToolCallDescription(t *testing.T) {
 		{name: "empty string", input: `{"description":""}`, want: ""},
 		{name: "whitespace only", input: `{"description":"  \n\t "}`, want: ""},
 		{name: "trimmed", input: `{"description":"  Pricing  "}`, want: "Pricing"},
+		{name: "bare CR and line separator", input: `{"description":"first\rsecond\u2028third"}`, want: "first second third"},
+		{name: "only exact key", input: `{"description":"summary","Description":"sk-secret-123"}`, want: "summary"},
 		{name: "CRLF and LF flattened", input: `{"description":"Pricing\r\nMonthly\nDigital"}`, want: "Pricing Monthly Digital"},
 		{
 			name:  "capped at 120 runes",

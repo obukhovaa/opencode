@@ -786,6 +786,8 @@ A peer whose adapter does not implement `MessageEditor` SHALL receive no rendere
 
 The bridge SHALL hand every state it renders for a run's progress card, as a `RunProgress`, to each bound peer whose adapter implements `ProgressRelayer` and not `MessageEditor`, with the session id on the context and with the card's own pacing, coalescing and ordering. The first state SHALL be the `Thinking...` state, and at most one terminal state SHALL be sent; a terminal state SHALL report no call in flight, as the card's terminal line does. A failed `SendProgress` SHALL be logged and not retried; the next state supersedes it, and a lost terminal state is not replaced, so delivery is best-effort.
 
+A running state SHALL carry, as `CurrentToolDescription`, the `description` argument of the call `CurrentTool` names: the most recently started unfinished call. The value SHALL be used only when it is a JSON string; it SHALL be flattened to one line and trimmed, and a value longer than 120 runes SHALL be cut at 120 runes with `…` appended (at most 121 runes); otherwise it SHALL be empty. The argument SHALL be taken from a call to any tool, built-in or MCP, as given: the bridge SHALL NOT require or check that it is a short label, so it MAY hold written content rather than a summary of the call, and a consumer that shows it to end users is expected to filter by `CurrentTool`. Only the exact, case-sensitive key `description` SHALL be read. No other argument of the call SHALL be carried. A terminal state SHALL carry no description. The rendered card SHALL NOT change.
+
 #### Scenario: A run's states reach the relay
 
 - **WHEN** a run bound to an `external` peer starts at `compact`, calls `read`, then `bash`, which fails, and ends normally
@@ -796,14 +798,44 @@ The bridge SHALL hand every state it renders for a run's progress card, as a `Ru
 - **WHEN** tool updates are disabled, or the run started at `full` verbosity
 - **THEN** the relay receives no progress state
 
+#### Scenario: The in-flight call's description reaches the relay
+
+- **WHEN** a run bound to an `external` peer calls a tool with input `{"description": "Pricing Monthly Digital", "x": 1}`
+- **THEN** the state with that call in flight carries `CurrentToolDescription` "Pricing Monthly Digital" and nothing of `x`, and the terminal state carries no description
+
+#### Scenario: The description follows the call CurrentTool names
+
+- **WHEN** a second call with its own description starts while the first is in flight, and then finishes first
+- **THEN** the state names the second call and its description while both are in flight, then the first call and its description
+
+#### Scenario: A long description is cut
+
+- **WHEN** the in-flight call's `description` is 130 runes long
+- **THEN** the state's `CurrentToolDescription` is its first 120 runes followed by `…`
+
+#### Scenario: No description, no value
+
+- **WHEN** the in-flight call's input has no `description`, or one that is not a string or is blank
+- **THEN** the state's `CurrentToolDescription` is empty
+
 ### Requirement: Relay progress frame
 
-The `external` adapter SHALL implement `ProgressRelayer` by POSTing a relay frame with `kind: "progress"` and a `progress` object carrying `status` (`running`, `ok` or `error`), `toolsDone`, `failed`, `running`, `currentTool`, `lastFailedTool`, `lastFailureReason` and `elapsedMs`, every key always present, and no `text`. A non-202 response SHALL be a failed send, recorded on the adapter's status like any other.
+The `external` adapter SHALL implement `ProgressRelayer` by POSTing a relay frame with `kind: "progress"` and a `progress` object carrying `status` (`running`, `ok` or `error`), `toolsDone`, `failed`, `running`, `currentTool`, `lastFailedTool`, `lastFailureReason` and `elapsedMs`, every key always present, and no `text`. The object SHALL also carry `currentToolDescription` when the state has one, and SHALL omit the key otherwise, so a frame without a description is unchanged. A non-202 response SHALL be a failed send, recorded on the adapter's status like any other.
 
 #### Scenario: Frame shape
 
 - **WHEN** the adapter relays a running state with two calls done and `grep` in flight after 72 seconds
 - **THEN** the POSTed frame has `kind: "progress"`, the session and job ids, and `progress` equal to `{status: "running", toolsDone: 2, failed: 0, running: 1, currentTool: "grep", lastFailedTool: "", lastFailureReason: "", elapsedMs: 72000}`
+
+#### Scenario: Frame with a description
+
+- **WHEN** the adapter relays a running state whose in-flight call has the description "Pricing Monthly Digital"
+- **THEN** the `progress` object carries `currentToolDescription: "Pricing Monthly Digital"` next to `currentTool`
+
+#### Scenario: Frame without a description
+
+- **WHEN** the adapter relays a state with no description
+- **THEN** the `progress` object has no `currentToolDescription` key
 
 ### Requirement: Stop commands cancel the session's run and its queued messages
 
@@ -974,4 +1006,52 @@ A Slack, Mattermost or Telegram identity with `disableCommands: true` SHALL refu
 - **GIVEN** another Slack app on the same runtime omits the option
 - **WHEN** its user requests help
 - **THEN** the existing help handler runs.
+
+### Requirement: A question's message is posted before the question
+
+When a question request carries a non-blank message, the bridge SHALL post that message once per request, as a plain message, to every peer the question is routed to, before the question widget or text prompt and after any intermediate text the agent wrote before the call. When posting the message rewrites a binding to a thread, the question SHALL be posted to the rewritten peer. The bridge SHALL post it even when the request is no longer pending by the time the bridge handles it (the run was cancelled or the question was settled), and SHALL then post no question. On the external relay the message SHALL travel as an ordinary `message` frame ahead of the `question` frame; the frame schema is unchanged. A tool-call card SHALL NOT repeat the message.
+
+#### Scenario: Message then question
+
+- **WHEN** a question request with a message reaches a bound session
+- **THEN** the peer receives the message, then the question
+
+#### Scenario: Intermediate text, message, question
+
+- **WHEN** the agent wrote reply text before calling `question` with a message
+- **THEN** the peer receives the intermediate text, then the message, then the question
+
+#### Scenario: External relay
+
+- **WHEN** the bound peer is an external relay peer
+- **THEN** it receives a `message` frame whose text is the message, then the `question` frame
+
+#### Scenario: Cancelled before the question is shown
+
+- **WHEN** the run is cancelled after the question request was published and before the bridge posts it
+- **THEN** the peer receives the message and no question
+
+#### Scenario: Channel binding opens a thread
+
+- **WHEN** posting the message to a binding without a thread opens one and rewrites the binding to it
+- **THEN** the question is posted in that same thread, and a reply to it reaches the session
+
+#### Scenario: Reprocessed request
+
+- **WHEN** the bridge handles the same question request a second time
+- **THEN** the message is not posted again
+
+### Requirement: A cancelled question posts no failure line
+
+The bridge SHALL NOT post a `✗` line, nor count a failure on the progress card, for a `question` tool result that only reports that the question was dismissed or its call was cancelled. Failure results of every other tool SHALL be surfaced as before.
+
+#### Scenario: Run cancelled while a question is open
+
+- **WHEN** the run is cancelled while its question is waiting, and the question call ends with a dismissed or cancelled error result
+- **THEN** nothing is posted for that result
+
+#### Scenario: Held-back and dropped questions
+
+- **WHEN** the guard answers a question call with its held-back, dropped or ended-turn result
+- **THEN** nothing is posted for that result, no `✗` line included
 

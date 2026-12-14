@@ -20,21 +20,11 @@ import (
 type compositionChildKey struct{}
 type compositionSpanKey struct{}
 
-// humanInputTools are the tools whose call waits for a person's answer.
-var humanInputTools = map[string]struct{}{
-	tools.QuestionToolName: {},
-}
-
-// humanWaitInterrupted reports whether a call of the named tool that ended
-// with err was cut off by the run's cancellation while it waited for a
-// person's input: a process shutdown (a redeploy) or the caller's cancel, not
-// a failure (CD-5615). A deadline is not a cancellation: a step that times out
-// while it waits stays an error.
-func humanWaitInterrupted(ctx context.Context, name string, err error) bool {
-	if _, ok := humanInputTools[name]; !ok || err == nil {
-		return false
-	}
-	return errors.Is(ctx.Err(), context.Canceled)
+// The question tool returns a dismissal when the run stops inside Ask.
+// Cancellation racing with validation or an auto-answer is not an interrupted wait.
+func humanWaitInterrupted(ctx context.Context, name string, response tools.ToolResponse) bool {
+	return name == tools.QuestionToolName && response.IsError &&
+		response.Content == tools.QuestionDismissedMessage && errors.Is(ctx.Err(), context.Canceled)
 }
 
 // dispatchTool owns the single-call hook, permission and watchdog boundary.
@@ -213,9 +203,11 @@ func (a *agent) dispatchTool(ctx, hookCtx context.Context, sessionID string, too
 				out.Response = dispatchError("Tool execution failed")
 			}
 		} else {
-			if humanWaitInterrupted(ctx, call.Name, err) {
+			if humanWaitInterrupted(ctx, call.Name, response) {
 				interrupted = err
-				runTraceFrom(ctx).noteWaitInterrupted()
+				rt := runTraceFrom(ctx)
+				rt.noteAssistantText(questionCallMessage(call.Input))
+				rt.noteWaitInterrupted()
 				logging.Info("Tool call interrupted while waiting for user input", "tool", call.Name, "ID", call.ID, "error", err.Error(), "gauge", time.Since(start).Milliseconds())
 			} else {
 				logging.Error("Tool call failed", "tool", call.Name, "ID", call.ID, "input", originalInput, "error", err.Error(), "gauge", time.Since(start).Milliseconds())

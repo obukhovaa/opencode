@@ -224,6 +224,10 @@ func TestQuestionGuard_RetryWithMessagePasses(t *testing.T) {
 // message never reaches the person: the corrected retry without message is
 // held back, not shown as a question with no answer.
 func TestQuestionGuard_InvalidQuestionWithMessageDoesNotCount(t *testing.T) {
+	t.Run("same batch", func(t *testing.T) { checkInvalidQuestionRetry(t, true) })
+	t.Run("later batch", func(t *testing.T) { checkInvalidQuestionRetry(t, false) })
+}
+func checkInvalidQuestionRetry(t *testing.T, sameBatch bool) {
 	withFreshTaskRegistry(t)
 	var asked []string
 	svc := loopQuestionService{ask: func(ctx context.Context, _ string, _ []question.Prompt) ([][]string, error) {
@@ -239,6 +243,10 @@ func TestQuestionGuard_InvalidQuestionWithMessageDoesNotCount(t *testing.T) {
 		guardTurn("", call("read_onboarding_status", 1)),
 		guardTurn("", message.ToolCall{ID: "question-1", Name: tools.QuestionToolName, Input: string(invalid), Finished: true}),
 		guardTurn("", valid),
+	}
+	if sameBatch {
+		turns[1] = guardTurn("", message.ToolCall{ID: "question-1", Name: tools.QuestionToolName, Input: string(invalid), Finished: true}, valid)
+		turns = turns[:2]
 	}
 	p := &scriptedProvider{respond: func(n int, _ bool) *provider.ProviderResponse {
 		if n <= len(turns) {
@@ -646,7 +654,7 @@ func TestQuestionWindowState_MessageInSameMessageResetsCount(t *testing.T) {
 	current := message.Message{Role: message.Assistant, Parts: []message.ContentPart{
 		call(tools.QuestionToolName, 1), askWith(2, stepAnswer), call("read_onboarding_status", 2), call(tools.QuestionToolName, 3),
 	}}
-	w := questionWindowState(history, current, 3, map[string]questionGuardVerdict{"question-1": questionHoldBack})
+	w := questionWindowState(history, current, 3, []message.ToolResult{{ToolCallID: "question-1", Name: tools.QuestionToolName, Content: questionHeldBackMessage}})
 	if !w.pending || w.held != 0 || w.dropped != 0 {
 		t.Errorf("window = %+v; want pending with no hold-backs since the shown question", w)
 	}

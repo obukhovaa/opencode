@@ -9,7 +9,7 @@
 ## 2. Guard
 
 - [x] 2.1 Rewrite `question_guard.go`: per-call pass / hold back / drop, window walk with visible-text rule, hold-back count, `maxQuestionHoldBacks = 3`, held-back and dropped messages
-- [x] 2.2 Phase 1 in `agent.go`: drop the one-shot flag, count hold-backs and drops of the current message, log a warning on drop, keep both unexecuted and outside loop detection
+- [x] 2.2 Sequential dispatch in `agent.go`: drop the one-shot flag, count hold-backs and drops of the current message, log a warning on drop, keep both unexecuted and outside loop detection
 - [x] 2.3 Rewrite the guard tests to the new rule and add the CD-5992 cases (held back twice, retry with message, two questions, text before lookup, text after latest lookup, model keeps omitting message, flag off with message)
 
 - [x] 2.4 Count hold-backs only since the person last saw an answer (visible text or a shown question with `message`); test four recovered rounds in one user message

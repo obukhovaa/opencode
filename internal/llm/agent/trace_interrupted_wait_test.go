@@ -245,3 +245,16 @@ func TestTraceRunOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestTraceInterruptedQuestionMessage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tool := questionTool(func(qctx context.Context) ([][]string, error) {
+		cancel()
+		return nil, question.ErrQuestionRejected
+	})
+	run := traceRun(t, ctx, tool, askWith(1, stepAnswer))
+	if run.output != stepAnswer || run.finishReason != "interrupted" {
+		t.Errorf("finish_reason=%q output=%q, want interrupted with the question message", run.finishReason, run.output)
+	}
+}

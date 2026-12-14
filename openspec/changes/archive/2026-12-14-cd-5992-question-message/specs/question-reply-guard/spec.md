@@ -57,6 +57,11 @@ Messages the runtime injects on the agent's behalf (synthetic messages, such as 
 - **WHEN** after a lookup one assistant message carries two `question` calls, neither with `message`
 - **THEN** both are held back
 
+#### Scenario: Invalid question before a retry in the same batch
+
+- **WHEN** a lookup is followed by an invalid question with a message and a valid question without a message in the same batch
+- **THEN** the validation failure does not count as a visible answer and the second question is held back
+
 #### Scenario: A later lookup re-arms the guard
 
 - **WHEN** a question with `message` was shown, then the agent calls another lookup and a `question` without `message`

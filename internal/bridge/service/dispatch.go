@@ -1157,7 +1157,8 @@ func (d *sessionDispatch) handlePartEvent(ev pubsub.Event[message.PartEvent], gu
 // run's cancel error does.
 func isClosedQuestionResult(tr message.ToolResult) bool {
 	return tr.Name == tools.QuestionToolName && tr.IsError &&
-		(tr.Content == tools.QuestionDismissedMessage || tr.Content == agent.ToolExecutionCanceledMessage)
+		(tr.Content == tools.QuestionDismissedMessage || tr.Content == agent.ToolExecutionCanceledMessage ||
+			tr.Content == "Tool returned error: "+context.Canceled.Error())
 }
 
 // shouldEmitToolCallCard reports whether a tool call's pending card is
@@ -1277,22 +1278,16 @@ func truncateRunes(s string, maxRunes int) string {
 
 // toolCallDescription returns a tool call's `description` argument as one
 // rune-capped line, or "" when the input is not a JSON object, lacks the
-// key, or holds a non-string value. Only that key is decoded, but
-// encoding/json matches it case-insensitively, so `Description` or
-// `DESCRIPTION` is picked up too; no other argument can reach the progress
-// relay.
+// key, or holds a non-string value. JSON object keys are case-sensitive:
+// a different argument must not overwrite the description on the wire.
 func toolCallDescription(input string) string {
-	var args struct {
-		Description any `json:"description"`
-	}
-	if err := json.Unmarshal([]byte(input), &args); err != nil {
+	var args map[string]json.RawMessage
+	var description string
+	if json.Unmarshal([]byte(input), &args) != nil || json.Unmarshal(args["description"], &description) != nil {
 		return ""
 	}
-	s, ok := args.Description.(string)
-	if !ok {
-		return ""
-	}
-	return truncateRunes(strings.TrimSpace(oneLine(s)), toolDescriptionRunes)
+	line := strings.Join(strings.Fields(description), " ")
+	return truncateRunes(line, toolDescriptionRunes)
 }
 
 // formatDurationMs renders a millisecond duration as a compact
