@@ -115,9 +115,11 @@ const (
 	// JobArgsContextKey carries the top-level args of the job the turn
 	// belongs to, exactly as the orchestrator supplied them (POST /flow
 	// `args`, or --flow-args). Unlike FlowArgsContextKey it is neither
-	// filtered by telemetry.flowArgs nor stringified, and it never reaches
-	// telemetry: its only reader is the MCP client, which stamps the
-	// `flowArgHeaders` of a server. Set by the flow runner, and carried onto
+	// filtered by telemetry.flowArgs nor stringified. It has two readers:
+	// the MCP client, which stamps the `flowArgHeaders` of a server, and the
+	// flow runner, which stamps a flow step's trace metadata with the args
+	// telemetry.flowArgs matches, minus redacted ones, so a value placed in
+	// job args can reach telemetry. Set by the flow runner, and carried onto
 	// subagents, bridge turns and auto-resumed turns of the job. Use
 	// WithJobArgs / JobArgsFromContext.
 	JobArgsContextKey jobArgsContextKey = "job_args"
