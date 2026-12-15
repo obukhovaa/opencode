@@ -294,11 +294,13 @@ When using flows, you can extract business-critical arguments into Langfuse trac
 
 Each matched arg appears as a dedicated metadata field (e.g., `ticket_id`). Values are truncated to 200 characters. Only top-level args are checked.
 
+A matched arg is taken from the args the current run supplied, when it supplied a non-blank value, and from the step's args otherwise. A step resumed from its persisted `flow_states` row (a woken or recovered step), and every step after it, is therefore stamped with the run that executes it: a continuation job's `c2_job_id`, not the first job's. Only the trace metadata follows the run; the step's prompt, its routing predicates and its persisted row keep the step's args.
+
 ### Requester
 
 Every trace carries a `requester` metadata field naming the person the run is working for, so traces can be filtered by who asked for the work even when many people share one agent. The value is chosen per trace, first match wins:
 
-1. A flow arg named `requester` listed in `flowArgs` — set by whatever launched the flow. An empty or whitespace-only value counts as absent.
+1. A flow arg named `requester` listed in `flowArgs` — set by whatever launched the flow, and taken from the current run like every [flow arg](#flow-args), so a resumed step is attributed to the requester of the run that resumed it. An empty or whitespace-only value counts as absent.
 2. The author of the chat message that started the turn, when the agent runs behind the chat bridge. Each turn is attributed separately, so a thread several people post in records each message's author. Slack resolves the author's user id (workspace `U…` or Enterprise Grid `W…`) to an email address via `users.info`, which needs the `users:read` and `users:read.email` scopes; a profile without an email falls back to the Slack user id. Telegram and Mattermost turns carry the raw platform user id (Telegram's numeric user id, Mattermost's user id), and inbound forwarded to `/router/inbound` carries the `authorId` the forwarder sets. A resolved author is cached for an hour. A lookup is bounded by a 3 s timeout, so it delays an author's turn by at most that; a failed lookup falls back to the user id and is cached for 5 minutes, so a missing scope or an unknown user costs one `users.info` call and one warning per author every 5 minutes rather than on every message.
 3. For a scheduled job (the `cron` tool), the requester of the turn that created the job, resolved as for that turn's trace: a `requester` flow arg when the job is created inside a flow step, else the turn's per-turn requester. It is stored with the job (clamped to 320 bytes) and replayed on every run.
 4. The static `telemetry.requester` from config.

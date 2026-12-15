@@ -116,3 +116,22 @@ On a pool pod, a run started through `POST /flow` SHALL publish a `flow:<flowID>
 - **WHEN** a pod starts a flow with `opencode serve --flow A`
 - **THEN** no run identity is published and the configured `flow:` tag is used
 
+### Requirement: A step's trace carries the flow args of the run that executes it
+
+The flow args a step's trace carries (the args `telemetry.flowArgs` matches) SHALL be the step's args with every matched arg the current run supplied with a non-blank value replaced by that value. A redacted arg SHALL still never be carried. The step's prompt, its routing predicates and its persisted `flow_states.args` row SHALL keep the step's own args. (CD-6432.)
+
+#### Scenario: Woken step
+
+- **WHEN** a step's persisted row holds `c2_job_id: first` and a continuation run that supplies `c2_job_id: second` resumes it, with `c2_job_id` in `telemetry.flowArgs`
+- **THEN** the step's trace carries `c2_job_id = second`, while its prompt renders `first` and its row keeps `first`
+
+#### Scenario: Blank supplied value
+
+- **WHEN** the resuming run supplies `team: ""` and the step's args hold `team: composer`
+- **THEN** the trace carries `team = composer`
+
+#### Scenario: Arg the run does not supply
+
+- **WHEN** a matched arg exists only in the step's args (a previous step's output, or the persisted row)
+- **THEN** the trace carries the step's value
+
