@@ -111,7 +111,7 @@ func TestRSTStreamRetryUsesNewConnection(t *testing.T) {
 		}},
 		{"openai", openaiOK, func(srv *resetServer) (ProviderClient, *connResetter) {
 			c := newOpenAIClient(providerClientOptions{apiKey: "k", baseURL: srv.URL, baseTransport: srv.transport(t),
-				model: models.SupportedModels[models.GPT5], maxTokens: 1024}).(*openaiClient)
+				model: models.SupportedModels[models.GPT62Sol], maxTokens: 1024}).(*openaiClient)
 			return c, c.conns
 		}},
 	}

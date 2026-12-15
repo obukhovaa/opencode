@@ -29,9 +29,23 @@ func TestBedrockLiveToolRoundTrip(t *testing.T) {
 	}
 	ids := []models.ModelID{
 		models.BedrockKimiK31, models.BedrockUSKimiK31,
+		models.BedrockGPT63Astra, models.BedrockUSGPT63Astra,
+		models.BedrockGPT62Sol, models.BedrockUSGPT62Sol,
 		models.BedrockGPT61Sol, models.BedrockUSGPT61Sol,
 		models.BedrockGPT61Terra, models.BedrockUSGPT61Terra,
 	}
+	testChatToolRoundTrip(t, ids, strings.TrimSuffix(endpoint, "/")+"/bedrock", key)
+}
+
+func TestOpenAILiveToolRoundTrip(t *testing.T) {
+	key := os.Getenv("OPENAI_API_KEY")
+	if key == "" {
+		t.Skip("OPENAI_API_KEY is required")
+	}
+	testChatToolRoundTrip(t, []models.ModelID{models.GPT63Astra, models.GPT62Sol}, "https://api.openai.com/v1", key)
+}
+
+func testChatToolRoundTrip(t *testing.T, ids []models.ModelID, baseURL, key string) {
 	toolSet := []tools.BaseTool{weatherTool{}}
 	question := []message.Message{{
 		Role:  message.User,
@@ -49,15 +63,19 @@ func TestBedrockLiveToolRoundTrip(t *testing.T) {
 
 	for _, id := range ids {
 		model := models.SupportedModels[id]
-		newClient := func(t *testing.T) BedrockClient {
+		newClient := func(t *testing.T) ProviderClient {
 			loadConfigIn(t, t.TempDir())
-			return newBedrockClient(providerClientOptions{
+			opts := providerClientOptions{
 				apiKey:        key,
-				baseURL:       strings.TrimSuffix(endpoint, "/") + "/bedrock",
+				baseURL:       baseURL,
 				model:         model,
 				maxTokens:     4096,
 				systemMessage: "Answer weather questions with the get_weather tool.",
-			})
+			}
+			if model.Provider == models.ProviderOpenAI {
+				return newOpenAIClient(opts)
+			}
+			return newBedrockClient(opts)
 		}
 		toolCall := func(t *testing.T, resp *ProviderResponse) message.ToolCall {
 			t.Helper()

@@ -33,6 +33,10 @@ const (
 const (
 	BedrockKimiK31      ModelID = "bedrock.kimi-k3.1"
 	BedrockUSKimiK31    ModelID = "bedrock.us-kimi-k3.1"
+	BedrockGPT63Astra   ModelID = "bedrock.gpt-6.3-astra"
+	BedrockUSGPT63Astra ModelID = "bedrock.us-gpt-6.3-astra"
+	BedrockGPT62Sol     ModelID = "bedrock.gpt-6.2-sol"
+	BedrockUSGPT62Sol   ModelID = "bedrock.us-gpt-6.2-sol"
 	BedrockGPT61Sol     ModelID = "bedrock.gpt-6.1-sol"
 	BedrockUSGPT61Sol   ModelID = "bedrock.us-gpt-6.1-sol"
 	BedrockGPT61Terra   ModelID = "bedrock.gpt-6.1-terra"
@@ -591,61 +595,47 @@ var BedrockKimiModels = map[ModelID]Model{
 	},
 }
 
-// gpt61LongContextThreshold is the prompt size above which GPT-6.1 bills the
-// request at gpt61LongContextInputMultiplier on input (cache reads and
-// writes included) and gpt61LongContextOutputMultiplier on output.
-const (
-	gpt61LongContextThreshold        = 272_000
-	gpt61LongContextInputMultiplier  = 2.0
-	gpt61LongContextOutputMultiplier = 1.5
-)
-
-// BedrockOpenAIModels are OpenAI's GPT-6.1 models on Bedrock. Like Kimi they
-// take OpenAI chat-completions bodies on InvokeModel (WireOpenAIChat) and
-// have global and US profiles but no EU one, so they must not see client
-// data. Rates are OpenAI's first-party prices (Bedrock global), the US
-// profile adds the regional premium, cache reads are 0.05x and writes 1.25x
-// input.
-//
-// PENDING TOOL-CALL VERIFICATION: OpenAI documents GPT-6.1 tool calling for
-// the Responses API, while these entries send Chat Completions through the
-// InvokeModel passthrough. Run scripts/probe_bedrock_tools.sh before giving
-// either model weight in a model pool. Attachments stay off until the probe
-// covers them. Sol's effort levels (low..max, default medium) are from
-// OpenAI's model page; Terra's are unconfirmed, so it stops at high and the
-// pool clamp folds xhigh/max down. The 1,050,000-token context is not on the
-// Bedrock cards; it is the window the 272,000-token long-context tier
-// implies — revisit after the probe.
+// BedrockOpenAIModels use Chat Completions through InvokeModel. Each
+// regional profile carries the same premium as the other Bedrock models.
+// Live tool calls on GPT-6.3 Astra and GPT-6.2 Sol await Marketplace access.
+// Verify with TestBedrockLiveToolRoundTrip before enabling pool traffic.
 var BedrockOpenAIModels = map[ModelID]Model{
-	BedrockGPT61Sol:     gpt61Model(BedrockGPT61Sol, "Bedrock: GPT-6.1 Sol", "global.openai.gpt-6.1-sol", 2.0, true, 1),
-	BedrockUSGPT61Sol:   gpt61Model(BedrockUSGPT61Sol, "Bedrock US: GPT-6.1 Sol", "us.openai.gpt-6.1-sol", 2.0, true, bedrockRegionalPremium),
-	BedrockGPT61Terra:   gpt61Model(BedrockGPT61Terra, "Bedrock: GPT-6.1 Terra", "global.openai.gpt-6.1-terra", 1.0, false, 1),
-	BedrockUSGPT61Terra: gpt61Model(BedrockUSGPT61Terra, "Bedrock US: GPT-6.1 Terra", "us.openai.gpt-6.1-terra", 1.0, false, bedrockRegionalPremium),
+	BedrockGPT63Astra:   bedrockGPT(BedrockGPT63Astra, OpenAIModels[GPT63Astra], false),
+	BedrockUSGPT63Astra: bedrockGPT(BedrockUSGPT63Astra, OpenAIModels[GPT63Astra], true),
+	BedrockGPT62Sol:     bedrockGPT(BedrockGPT62Sol, OpenAIModels[GPT62Sol], false),
+	BedrockUSGPT62Sol:   bedrockGPT(BedrockUSGPT62Sol, OpenAIModels[GPT62Sol], true),
+	BedrockGPT61Sol:     bedrockGPT(BedrockGPT61Sol, gpt61Model("gpt-6.1-sol", "GPT-6.1 Sol", 2, true), false),
+	BedrockUSGPT61Sol:   bedrockGPT(BedrockUSGPT61Sol, gpt61Model("gpt-6.1-sol", "GPT-6.1 Sol", 2, true), true),
+	BedrockGPT61Terra:   bedrockGPT(BedrockGPT61Terra, gpt61Model("gpt-6.1-terra", "GPT-6.1 Terra", 1, false), false),
+	BedrockUSGPT61Terra: bedrockGPT(BedrockUSGPT61Terra, gpt61Model("gpt-6.1-terra", "GPT-6.1 Terra", 1, false), true),
 }
 
-// gpt61Model builds a GPT-6.1 entry from its input rate (output is 5x,
-// cache writes 1.25x, cache reads 0.05x) and the regional premium.
-func gpt61Model(id ModelID, name, apiModel string, input float64, topEfforts bool, premium float64) Model {
-	return Model{
-		ID:                              id,
-		Name:                            name,
-		Provider:                        ProviderBedrock,
-		APIModel:                        apiModel,
-		Wire:                            WireOpenAIChat,
-		CostPer1MIn:                     input * premium,
-		CostPer1MInCached:               input * 1.25 * premium,
-		CostPer1MOut:                    input * 5 * premium,
-		CostPer1MOutCached:              input * 0.05 * premium,
-		ContextWindow:                   1_050_000,
-		DefaultMaxTokens:                128_000,
-		CanReason:                       true,
-		SupportsXHighThinking:           topEfforts,
-		SupportsMaximumThinking:         topEfforts,
-		LongContextThreshold:            gpt61LongContextThreshold,
-		LongContextCostMultiplier:       gpt61LongContextInputMultiplier,
-		LongContextOutputCostMultiplier: gpt61LongContextOutputMultiplier,
-		DefaultReasoningEffort:          ReasoningEffortMedium,
+// GPT-6.1 tool calls and attachments are unverified on InvokeModel.
+// Terra only advertises low through high.
+func gpt61Model(id ModelID, name string, input float64, topEfforts bool) Model {
+	m := gpt6Model(id, name, input)
+	m.SupportsXHighThinking = topEfforts
+	m.SupportsMaximumThinking = topEfforts
+	m.SupportsAttachments = false
+	return m
+}
+
+func bedrockGPT(id ModelID, m Model, us bool) Model {
+	m.ID = id
+	m.Provider = ProviderBedrock
+	m.Wire = WireOpenAIChat
+	if us {
+		m.Name = "Bedrock US: " + m.Name
+		m.APIModel = "us.openai." + m.APIModel
+		m.CostPer1MIn *= bedrockRegionalPremium
+		m.CostPer1MOut *= bedrockRegionalPremium
+		m.CostPer1MInCached *= bedrockRegionalPremium
+		m.CostPer1MOutCached *= bedrockRegionalPremium
+	} else {
+		m.Name = "Bedrock: " + m.Name
+		m.APIModel = "global.openai." + m.APIModel
 	}
+	return m
 }
 
 // IsKimiK3 reports whether id is a Kimi K3-family deployment on any provider. K3

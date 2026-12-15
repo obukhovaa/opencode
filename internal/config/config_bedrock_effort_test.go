@@ -3,19 +3,26 @@ package config
 import (
 	"testing"
 
+	"github.com/spf13/viper"
+
 	"github.com/opencode-ai/opencode/internal/llm/models"
 )
 
-// TestValidateAgentBedrockOpenAIWireEffort pins the effort rules for the
-// OpenAI-wire Bedrock models added for GENAI-375: an unset effort resolves to
+// TestValidateAgentOpenAIWireEffort pins the effort rules for the
+// direct and Bedrock OpenAI models: an unset effort resolves to
 // the model's DefaultReasoningEffort, levels the model accepts pass through,
 // and xhigh / max fold to high where the model lacks them.
-func TestValidateAgentBedrockOpenAIWireEffort(t *testing.T) {
+func TestValidateAgentOpenAIWireEffort(t *testing.T) {
 	tests := []struct {
 		model  models.ModelID
 		effort string
 		want   string
 	}{
+		{models.GPT63Astra, "max", "max"},
+		{models.GPT62Sol, "xhigh", "xhigh"},
+		{models.GPT62Sol, "", "medium"},
+		{models.BedrockGPT63Astra, "max", "max"},
+		{models.BedrockUSGPT62Sol, "xhigh", "xhigh"},
 		{models.BedrockKimiK31, "", "max"},
 		{models.BedrockUSKimiK31, "", "max"},
 		{models.BedrockKimiK31, "xhigh", "xhigh"},
@@ -36,7 +43,7 @@ func TestValidateAgentBedrockOpenAIWireEffort(t *testing.T) {
 					AgentCoder: {Model: tt.model, ReasoningEffort: tt.effort},
 				},
 				Providers: map[models.ModelProvider]Provider{
-					models.ProviderBedrock: {APIKey: "test-key"},
+					models.SupportedModels[tt.model].Provider: {APIKey: "test-key"},
 				},
 			}
 			if err := validateAgent(c, AgentCoder, c.Agents[AgentCoder]); err != nil {
@@ -73,5 +80,18 @@ func TestUnsetReasoningEffortDefault(t *testing.T) {
 				t.Fatalf("unsetReasoningEffortDefault = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestOpenAIDefaultsUseSol(t *testing.T) {
+	clearProviderEnv(t)
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	setProviderDefaults()
+	for _, name := range []AgentName{AgentCoder, AgentSummarizer, AgentExplorer, AgentDescriptor, AgentWorkhorse, AgentHivemind} {
+		if got := viper.Get("agents." + string(name) + ".model"); got != models.GPT62Sol {
+			t.Errorf("%s default model = %v, want %s", name, got, models.GPT62Sol)
+		}
 	}
 }

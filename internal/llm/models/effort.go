@@ -42,7 +42,7 @@ func IsReasoningEffort(s string) bool {
 //
 //   - "" is always legal — the provider default applies.
 //   - a model that cannot reason accepts no effort at all.
-//   - every reasoning model accepts low|medium|high (OpenAI, Yandex, local
+//   - every reasoning model accepts low|medium|high (Yandex, local
 //     endpoints and Gemini stop there).
 //   - xhigh needs SupportsXHighThinking and max needs SupportsMaximumThinking:
 //     the adaptive-thinking Claude and Kimi models, plus Kimi K3 on Bedrock,

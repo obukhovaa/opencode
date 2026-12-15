@@ -184,7 +184,7 @@ type Agent struct {
 	Model           models.ModelID  `json:"model"`
 	MaxTokens       int64           `json:"maxTokens"`
 	MaxTurns        int             `json:"maxTurns,omitempty"`
-	ReasoningEffort string          `json:"reasoningEffort"`      // For openai models low,medium,high
+	ReasoningEffort string          `json:"reasoningEffort"`      // Supported levels depend on the model
 	Permission      map[string]any  `json:"permission,omitempty"` // tool name -> "allow" | {"pattern": "action"}
 	Tools           map[string]bool `json:"tools,omitempty"`      // e.g., {"skill": false}
 	// AllowTools is the allow-list counterpart of Tools: when non-empty the
@@ -1216,12 +1216,12 @@ func setProviderDefaults() {
 
 	// OpenAI configuration
 	if key := viper.GetString("providers.openai.apiKey"); strings.TrimSpace(key) != "" {
-		viper.SetDefault("agents.coder.model", models.GPT5)
-		viper.SetDefault("agents.summarizer.model", models.GPT5)
-		viper.SetDefault("agents.explorer.model", models.O4Mini)
-		viper.SetDefault("agents.descriptor.model", models.O4Mini)
-		viper.SetDefault("agents.workhorse.model", models.GPT5)
-		viper.SetDefault("agents.hivemind.model", models.GPT5)
+		viper.SetDefault("agents.coder.model", models.GPT62Sol)
+		viper.SetDefault("agents.summarizer.model", models.GPT62Sol)
+		viper.SetDefault("agents.explorer.model", models.GPT62Sol)
+		viper.SetDefault("agents.descriptor.model", models.GPT62Sol)
+		viper.SetDefault("agents.workhorse.model", models.GPT62Sol)
+		viper.SetDefault("agents.hivemind.model", models.GPT62Sol)
 		return
 	}
 
@@ -1395,6 +1395,17 @@ func ValidCompactionThreshold(v float64) bool {
 	return v > 0 && v <= 1
 }
 
+func validChatEffort(model models.Model, effort string) bool {
+	if model.Provider == models.ProviderLocal {
+		switch strings.ToLower(effort) {
+		case "low", "medium", "high":
+			return true
+		}
+		return false
+	}
+	return models.ValidateReasoningEffort(model, effort) == nil
+}
+
 // It validates model IDs and providers, ensuring they are supported.
 func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 	if err := ValidateAgentPromptSource(string(name), agent.Prompt != "", agent.LangfusePromptPath); err != nil {
@@ -1542,7 +1553,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 	}
 
 	// Validate reasoning effort for models that support reasoning
-	if model.CanReason && provider == models.ProviderOpenAI || provider == models.ProviderLocal {
+	if (model.CanReason && provider == models.ProviderOpenAI) || provider == models.ProviderLocal {
 		if agent.ReasoningEffort == "" {
 			// Set default reasoning effort for models that support it
 			logging.Info("setting default reasoning effort for model that supports reasoning",
@@ -1553,20 +1564,12 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 			updatedAgent := cfg.Agents[name]
 			updatedAgent.ReasoningEffort = "medium"
 			cfg.Agents[name] = updatedAgent
-		} else {
-			// Check if reasoning effort is valid (low, medium, high)
-			effort := strings.ToLower(agent.ReasoningEffort)
-			if effort != "low" && effort != "medium" && effort != "high" {
-				logging.Warn("invalid reasoning effort, setting to medium",
-					"agent", name,
-					"model", agent.Model,
-					"reasoning_effort", agent.ReasoningEffort)
-
-				// Update the agent with valid reasoning effort
-				updatedAgent := cfg.Agents[name]
-				updatedAgent.ReasoningEffort = "medium"
-				cfg.Agents[name] = updatedAgent
-			}
+		} else if !validChatEffort(model, agent.ReasoningEffort) {
+			logging.Warn("invalid reasoning effort, setting to medium",
+				"agent", name, "model", agent.Model, "reasoning_effort", agent.ReasoningEffort)
+			updatedAgent := cfg.Agents[name]
+			updatedAgent.ReasoningEffort = models.ReasoningEffortMedium
+			cfg.Agents[name] = updatedAgent
 		}
 	} else if model.CanReason && (model.SupportsAdaptiveThinking || model.BedrockOpenAIChat()) {
 		// Adaptive-thinking models, plus OpenAI-wire models on Bedrock: they
@@ -2017,26 +2020,11 @@ func setDefaultModelForAgent(agent AgentName) bool {
 	}
 
 	if apiKey := os.Getenv("OPENAI_API_KEY"); apiKey != "" {
-		var model models.ModelID
-		maxTokens := models.OpenAIModels[models.GPT5].DefaultMaxTokens
-		reasoningEffort := ""
-
-		switch agent {
-		case AgentDescriptor:
-			model = models.GPT5
+		maxTokens := models.OpenAIModels[models.GPT62Sol].DefaultMaxTokens
+		if agent == AgentDescriptor {
 			maxTokens = 80
-		case AgentExplorer:
-			model = models.O4Mini
-		default:
-			model = models.GPT5
 		}
-
-		// Check if model supports reasoning
-		if modelInfo, ok := models.SupportedModels[model]; ok && modelInfo.CanReason {
-			reasoningEffort = "medium"
-		}
-
-		setAgentModelDefaults(agent, model, maxTokens, reasoningEffort)
+		setAgentModelDefaults(agent, models.GPT62Sol, maxTokens, models.ReasoningEffortMedium)
 		return true
 	}
 

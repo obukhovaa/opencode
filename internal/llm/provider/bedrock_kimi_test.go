@@ -501,7 +501,7 @@ func TestOpenAIReasoningEffortDefault(t *testing.T) {
 			client := newOpenAIClient(providerClientOptions{
 				apiKey:        "test-key",
 				baseURL:       srv.URL,
-				model:         models.SupportedModels[models.O3],
+				model:         models.SupportedModels[models.GPT63Astra],
 				maxTokens:     256,
 				openaiOptions: tt.opts,
 			})

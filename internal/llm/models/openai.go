@@ -2,53 +2,36 @@ package models
 
 const (
 	ProviderOpenAI ModelProvider = "openai"
-
-	// TODO: add modern
-	O3     ModelID = "o3"
-	O4Mini ModelID = "o4-mini"
-	GPT5   ModelID = "gpt-5"
+	GPT63Astra     ModelID       = "gpt-6.3-astra"
+	GPT62Sol       ModelID       = "gpt-6.2-sol"
 )
 
 var OpenAIModels = map[ModelID]Model{
-	O3: {
-		ID:                  O3,
-		Name:                "o3",
-		Provider:            ProviderOpenAI,
-		APIModel:            "o3",
-		CostPer1MIn:         10.00,
-		CostPer1MInCached:   2.50,
-		CostPer1MOutCached:  0.0,
-		CostPer1MOut:        40.00,
-		ContextWindow:       200_000,
-		CanReason:           true,
-		SupportsAttachments: true,
-	},
-	O4Mini: {
-		ID:                  O4Mini,
-		Name:                "o4 mini",
-		Provider:            ProviderOpenAI,
-		APIModel:            "o4-mini",
-		CostPer1MIn:         1.10,
-		CostPer1MInCached:   0.275,
-		CostPer1MOutCached:  0.0,
-		CostPer1MOut:        4.40,
-		ContextWindow:       128_000,
-		DefaultMaxTokens:    50000,
-		CanReason:           true,
-		SupportsAttachments: true,
-	},
-	GPT5: {
-		ID:                  GPT5,
-		Name:                "GPT 5",
-		Provider:            ProviderOpenAI,
-		APIModel:            "gpt-5",
-		CostPer1MIn:         1.25,
-		CostPer1MInCached:   0.125,
-		CostPer1MOutCached:  0.0,
-		CostPer1MOut:        10,
-		ContextWindow:       400_000,
-		DefaultMaxTokens:    128_000,
-		CanReason:           true,
-		SupportsAttachments: true,
-	},
+	GPT63Astra: gpt6Model(GPT63Astra, "GPT-6.3 Astra", 8),
+	GPT62Sol:   gpt6Model(GPT62Sol, "GPT-6.2 Sol", 2),
+}
+
+// GPT-6.2 Sol and GPT-6.3 Astra share the same ratios. The cache fields
+// represent writes and reads respectively, as consumed by CalculateCost.
+func gpt6Model(id ModelID, name string, input float64) Model {
+	return Model{
+		ID:                              id,
+		Name:                            name,
+		Provider:                        ProviderOpenAI,
+		APIModel:                        string(id),
+		CostPer1MIn:                     input,
+		CostPer1MOut:                    input * 5,
+		CostPer1MInCached:               input * 1.25,
+		CostPer1MOutCached:              input * 0.05,
+		ContextWindow:                   1_050_000,
+		DefaultMaxTokens:                128_000,
+		CanReason:                       true,
+		SupportsXHighThinking:           true,
+		SupportsMaximumThinking:         true,
+		SupportsAttachments:             true,
+		LongContextThreshold:            272_000,
+		LongContextCostMultiplier:       2,
+		LongContextOutputCostMultiplier: 1.5,
+		DefaultReasoningEffort:          ReasoningEffortMedium,
+	}
 }

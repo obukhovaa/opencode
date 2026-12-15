@@ -288,15 +288,8 @@ func (o *openaiClient) preparedParams(messages []openai.ChatCompletionMessagePar
 			params.ReasoningEffort = shared.ReasoningEffortMedium
 		case "high":
 			params.ReasoningEffort = shared.ReasoningEffortHigh
-		case "xhigh":
-			// Not an OpenAI level either; newOpenAIClient lets it through
-			// only for models flagged SupportsXHighThinking.
-			params.ReasoningEffort = shared.ReasoningEffort("xhigh")
-		case "max":
-			// Not an OpenAI level: config admits it only for models flagged
-			// SupportsMaximumThinking (Kimi K3 on Bedrock, where it is the
-			// model's documented default).
-			params.ReasoningEffort = shared.ReasoningEffort("max")
+		case "xhigh", "max":
+			params.ReasoningEffort = shared.ReasoningEffort(effort)
 		case "":
 			// No effort configured. OpenAI keeps the historical client
 			// default; on Bedrock, for a model without a
@@ -329,10 +322,16 @@ func (o *openaiClient) send(ctx context.Context, messages []message.Message, too
 	attempts := 0
 	for {
 		attempts++
-		openaiResponse, err := o.client.Chat.Completions.New(
-			ctx,
-			params,
-		)
+		var openaiResponse *openai.ChatCompletion
+		if o.needsResponses(params) {
+			result, requestErr := o.client.Responses.New(ctx, responseParams(params))
+			if requestErr == nil {
+				return completedResponse(result)
+			}
+			err = requestErr
+		} else {
+			openaiResponse, err = o.client.Chat.Completions.New(ctx, params)
+		}
 		// If there is an error we are going to see if we can retry the call
 		if err != nil {
 			retry, after, retryErr := o.shouldRetry(attempts, err)
@@ -401,111 +400,19 @@ func (o *openaiClient) stream(ctx context.Context, messages []message.Message, t
 		for {
 			attempts++
 			connGen := o.conns.Generation()
-			openaiStream := o.client.Chat.Completions.NewStreaming(
-				ctx,
-				params,
-			)
-
-			acc := openai.ChatCompletionAccumulator{}
-			currentContent := ""
-			var reasoning scalarReasoningCapture
-			toolCalls := make([]message.ToolCall, 0)
-			// The accumulator sums only the top-level token counts and drops
-			// prompt_tokens_details, so keep the usage chunk itself for its
-			// cache read/write split.
-			var streamUsage *openai.CompletionUsage
-
-			reader := newStreamReader(ctx, func() (openai.ChatCompletionChunk, bool) {
-				if !openaiStream.Next() {
-					return openai.ChatCompletionChunk{}, false
-				}
-				return openaiStream.Current(), true
-			}, func() {
-				openaiStream.Close()
-			})
-
-			var streamErr error
-			for {
-				chunk, ok, recvErr := reader.Recv()
-				if recvErr != nil {
-					streamErr = recvErr
-					break
-				}
-				if !ok {
-					break
-				}
-
-				acc.AddChunk(chunk)
-				if chunk.JSON.Usage.Valid() {
-					usage := chunk.Usage
-					streamUsage = &usage
-				}
-
-				for _, choice := range chunk.Choices {
-					if choice.Index != 0 {
-						continue
-					}
-					if thinking := reasoning.add(choice.Delta.RawJSON()); thinking != "" {
-						emittedOutput = true
-						eventChan <- ProviderEvent{
-							Type:     EventThinkingDelta,
-							Thinking: thinking,
-						}
-					}
-					if choice.Delta.Content != "" {
-						emittedOutput = true
-						eventChan <- ProviderEvent{
-							Type:    EventContentDelta,
-							Content: choice.Delta.Content,
-						}
-						currentContent += choice.Delta.Content
-					}
-				}
+			var err error
+			if o.needsResponses(params) {
+				emittedOutput, err = o.streamResponses(ctx, responseParams(params), eventChan)
+			} else {
+				emittedOutput, err = o.streamChat(ctx, params, eventChan)
 			}
-			reader.Close()
-
-			if errors.Is(streamErr, ErrStreamStalled) {
-				logging.Warn("OpenAI stream stalled", "attempt", attempts, "emitted_output", emittedOutput)
-				eventChan <- ProviderEvent{Type: EventError, Error: streamErr}
+			if err == nil {
 				close(eventChan)
 				return
 			}
-
-			err := streamErr
-			if err == nil {
-				// Recv reached the closed channel, so the SDK reader has
-				// stopped. After cancellation it may still be writing Err.
-				err = openaiStream.Err()
-			}
-			if err == nil || errors.Is(err, io.EOF) {
-				// Guard against truncated streams where Choices may be empty
-				finishReason := message.FinishReasonEndTurn
-				if len(acc.ChatCompletion.Choices) > 0 {
-					finishReason = o.finishReason(string(acc.ChatCompletion.Choices[0].FinishReason))
-					if len(acc.ChatCompletion.Choices[0].Message.ToolCalls) > 0 {
-						toolCalls = append(toolCalls, o.toolCalls(acc.ChatCompletion)...)
-					}
-				} else {
-					logging.Warn("OpenAI stream closed with empty Choices (truncated response)")
-				}
-				if len(toolCalls) > 0 {
-					finishReason = message.FinishReasonToolUse
-				}
-				usage := acc.ChatCompletion.Usage
-				if streamUsage != nil {
-					usage = *streamUsage
-				}
-
-				eventChan <- ProviderEvent{
-					Type: EventComplete,
-					Response: &ProviderResponse{
-						Content:      currentContent,
-						Reasoning:    o.completedScalarReasoning(reasoning, acc.ChatCompletion),
-						ToolCalls:    toolCalls,
-						Usage:        o.usage(usage),
-						FinishReason: finishReason,
-					},
-				}
+			if errors.Is(err, ErrStreamStalled) {
+				logging.Warn("OpenAI stream stalled", "attempt", attempts, "emitted_output", emittedOutput)
+				eventChan <- ProviderEvent{Type: EventError, Error: err}
 				close(eventChan)
 				return
 			}
@@ -600,6 +507,112 @@ func (o *openaiClient) stream(ctx context.Context, messages []message.Message, t
 	}()
 
 	return eventChan
+}
+
+func (o *openaiClient) streamChat(ctx context.Context, params openai.ChatCompletionNewParams, eventChan chan<- ProviderEvent) (bool, error) {
+	emittedOutput := false
+	openaiStream := o.client.Chat.Completions.NewStreaming(
+		ctx,
+		params,
+	)
+
+	acc := openai.ChatCompletionAccumulator{}
+	currentContent := ""
+	var reasoning scalarReasoningCapture
+	toolCalls := make([]message.ToolCall, 0)
+	// The accumulator sums only the top-level token counts and drops
+	// prompt_tokens_details, so keep the usage chunk itself for its
+	// cache read/write split.
+	var streamUsage *openai.CompletionUsage
+
+	reader := newStreamReader(ctx, func() (openai.ChatCompletionChunk, bool) {
+		if !openaiStream.Next() {
+			return openai.ChatCompletionChunk{}, false
+		}
+		return openaiStream.Current(), true
+	}, func() {
+		openaiStream.Close()
+	})
+
+	var streamErr error
+	for {
+		chunk, ok, recvErr := reader.Recv()
+		if recvErr != nil {
+			streamErr = recvErr
+			break
+		}
+		if !ok {
+			break
+		}
+
+		acc.AddChunk(chunk)
+		if chunk.JSON.Usage.Valid() {
+			usage := chunk.Usage
+			streamUsage = &usage
+		}
+
+		for _, choice := range chunk.Choices {
+			if choice.Index != 0 {
+				continue
+			}
+			if thinking := reasoning.add(choice.Delta.RawJSON()); thinking != "" {
+				emittedOutput = true
+				eventChan <- ProviderEvent{
+					Type:     EventThinkingDelta,
+					Thinking: thinking,
+				}
+			}
+			if choice.Delta.Content != "" {
+				emittedOutput = true
+				eventChan <- ProviderEvent{
+					Type:    EventContentDelta,
+					Content: choice.Delta.Content,
+				}
+				currentContent += choice.Delta.Content
+			}
+		}
+	}
+	reader.Close()
+
+	err := streamErr
+	if err == nil {
+		// Recv reached the closed channel, so the SDK reader has
+		// stopped. After cancellation it may still be writing Err.
+		err = openaiStream.Err()
+	}
+	if err == nil || errors.Is(err, io.EOF) {
+		// Guard against truncated streams where Choices may be empty
+		finishReason := message.FinishReasonEndTurn
+		if len(acc.ChatCompletion.Choices) > 0 {
+			finishReason = o.finishReason(string(acc.ChatCompletion.Choices[0].FinishReason))
+			if len(acc.ChatCompletion.Choices[0].Message.ToolCalls) > 0 {
+				toolCalls = append(toolCalls, o.toolCalls(acc.ChatCompletion)...)
+			}
+		} else {
+			logging.Warn("OpenAI stream closed with empty Choices (truncated response)")
+		}
+		if len(toolCalls) > 0 {
+			finishReason = message.FinishReasonToolUse
+		}
+		usage := acc.ChatCompletion.Usage
+		if streamUsage != nil {
+			usage = *streamUsage
+		}
+
+		eventChan <- ProviderEvent{
+			Type: EventComplete,
+			Response: &ProviderResponse{
+				Content:      currentContent,
+				Reasoning:    o.completedScalarReasoning(reasoning, acc.ChatCompletion),
+				ToolCalls:    toolCalls,
+				Usage:        o.usage(usage),
+				FinishReason: finishReason,
+			},
+		}
+		return true, nil
+	}
+
+	return emittedOutput, err
 }
 
 func (o *openaiClient) applyMetadata(ctx context.Context, params *openai.ChatCompletionNewParams) {
@@ -723,7 +736,7 @@ func WithLegacyMaxTokens() OpenAIOption {
 // WithReasoningEffort sets the reasoning_effort sent for reasoning models.
 // "" means no configured effort: the OpenAI default (medium) applies, or on
 // Bedrock the model's own default (see preparedParams). An unknown value
-// falls back to that. "xhigh" and "max" are not OpenAI levels; config lets
+// falls back to that. For "xhigh" and "max", config lets
 // them through only for models flagged SupportsXHighThinking /
 // SupportsMaximumThinking, and newOpenAIClient sends "high" for an "xhigh"
 // the model lacks.

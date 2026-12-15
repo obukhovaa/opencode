@@ -208,7 +208,7 @@ func TestSendsToolResultImages(t *testing.T) {
 	}{
 		{"anthropic", models.ProviderAnthropic, models.Claude55Sonnet, true},
 		{"bedrock claude", models.ProviderBedrock, models.BedrockEUSonnet5, true},
-		{"openai", models.ProviderOpenAI, models.GPT5, false},
+		{"openai", models.ProviderOpenAI, models.GPT62Sol, false},
 	}
 	for _, tc := range cases {
 		p, err := NewProvider(tc.provider, WithAPIKey("k"), WithModel(models.SupportedModels[tc.model]), WithMaxTokens(1024))
