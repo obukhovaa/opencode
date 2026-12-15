@@ -117,7 +117,12 @@ func (s *Service) newQuestionRouter() *QuestionRouter {
 		inbox:   routerInbox(),
 	}
 	if s.app != nil && s.app.Questions != nil {
-		s.launchSupervised("question-router", r.run)
+		// Register before Start returns. The broker only delivers questions
+		// published after subscription, including the first one on a cold run.
+		sub := s.app.Questions.Subscribe(s.ctx)
+		s.launchSupervised("question-router", func(ctx context.Context) {
+			r.run(ctx, sub)
+		})
 		s.launchSupervised("question-stale-cache-sweeper", r.runSweeper)
 		s.launchSupervised("question-nudger", r.runNudger)
 	}
@@ -219,15 +224,8 @@ func (r *QuestionRouter) wasRecentlyAnswered(sessionID, text string) (time.Durat
 	return age, true
 }
 
-// run subscribes to question.Service.Subscribe and forwards each new
-// Request to the bound peers for the request's session. Replies arrive
-// via inbound message dispatch (TryHandleQuestionReply, called from the
-// inbound dispatch path).
-func (r *QuestionRouter) run(ctx context.Context) {
-	if r.svc.app == nil || r.svc.app.Questions == nil {
-		return
-	}
-	sub := r.svc.app.Questions.Subscribe(ctx)
+// run forwards each new request to the bound peers for its session.
+func (r *QuestionRouter) run(ctx context.Context, sub <-chan pubsub.Event[question.Request]) {
 	for {
 		select {
 		case <-ctx.Done():
