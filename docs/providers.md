@@ -6,10 +6,10 @@ An agent's `model` is a model ID such as `vertexai.claude-opus-4-6` or `kimi.kim
 
 | Provider | Models |
 |----------|--------|
-| **OpenAI** | GPT-5, O3 Mini, O4 Mini |
+| **OpenAI** | GPT-6.3 Astra, GPT-6.2 Sol |
 | **Anthropic** | Claude 5.5 Opus (1M), Claude 5 Opus (1M), Claude Fable 5.1 (1M), Claude Fable 5 (1M), Claude 4.8 Opus (1M), Claude 4.7 Opus (1M), Claude 5.5 Sonnet (1M), Claude 5 Sonnet (1M), Claude 4.6 Sonnet (1M), Claude 4.6 Opus (1M), Claude 5.5 Haiku (1M), Claude 4.5 Haiku |
 | **Google Gemini** | Gemini 3.0 Pro, Gemini 3.0 Flash |
-| **AWS Bedrock** | Claude 5.5 Opus (1M)(EU/Global), Claude 5 Opus (1M)(EU/Global), Claude Fable 5.1 (1M)(EU/Global), Claude Fable 5 (1M)(EU/Global), Claude 4.8 Opus (1M)(EU/Global), Claude 4.7 Opus (1M)(EU/Global), Claude 5.5 Sonnet (1M)(EU/Global), Claude 5 Sonnet (1M)(EU/Global), Claude 4.6 Sonnet (1M)(EU/Global), Claude 4.6 Opus (1M)(EU/Global), Claude 5.5 Haiku (1M)(EU/Global), Claude 4.5 Haiku (EU/Global), Kimi K3.1 (1M)(US/Global), Kimi K3 (1M)(US/Global), GPT-6.1 Sol (US/Global), GPT-6.1 Terra (US/Global) |
+| **AWS Bedrock** | Claude 5.5 Opus (1M)(EU/Global), Claude 5 Opus (1M)(EU/Global), Claude Fable 5.1 (1M)(EU/Global), Claude Fable 5 (1M)(EU/Global), Claude 4.8 Opus (1M)(EU/Global), Claude 4.7 Opus (1M)(EU/Global), Claude 5.5 Sonnet (1M)(EU/Global), Claude 5 Sonnet (1M)(EU/Global), Claude 4.6 Sonnet (1M)(EU/Global), Claude 4.6 Opus (1M)(EU/Global), Claude 5.5 Haiku (1M)(EU/Global), Claude 4.5 Haiku (EU/Global), Kimi K3.1 (1M)(US/Global), Kimi K3 (1M)(US/Global), GPT-6.3 Astra (US/Global), GPT-6.2 Sol (US/Global), GPT-6.1 Sol (US/Global), GPT-6.1 Terra (US/Global) |
 | **VertexAI** | Gemini 3.0 Pro, Gemini 3.0 Flash, Claude 5.5 Opus (1M), Claude 5 Opus (1M), Claude Fable 5.1 (1M), Claude Fable 5 (1M), Claude 4.8 Opus (1M), Claude 4.7 Opus (1M), Claude 5.5 Sonnet (1M), Claude 5 Sonnet (1M), Claude 4.6 Sonnet (1M), Claude 4.6 Opus (1M), Claude 5.5 Haiku (1M), Claude 4.5 Haiku |
 | **YandexCloud** | Alice AI LLM, YandexGPT Pro 5.1, YandexGPT Pro 5, YandexGPT Lite 5, DeepSeek V3.2, Qwen3 235B, Qwen3.5 35B, gpt-oss-120b |
 | **Kimi (Moonshot)** | Kimi K3.1 Pro (1M), Kimi K3.1 Pro Highspeed (1M), Kimi K3 (1M), Kimi K2.7 Code, Kimi K2.7 Code Highspeed |
@@ -165,18 +165,31 @@ Kimi K3 is also available on AWS Bedrock as `bedrock.kimi-k3` (global profile) a
 
 Kimi K3.1 is on Bedrock as `bedrock.kimi-k3.1` (global) and `bedrock.us-kimi-k3.1` (US), the model AWS lists as "Kimi K3.1 Pro - Highspeed" (launched 2026-11-04; no EU profile). It rides the same OpenAI chat-completions path as K3, but takes every effort level from `low` to `max`, `xhigh` included, and still defaults to `max`. Prices per million tokens are **$4 input / $20 output / $5 cache writes / $0.20 cache reads** on the global profile, 10% more on the US one; 1,048,576-token context, 131,072 default output tokens, vision. Source: [AWS model list](https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-moonshot-ai.html).
 
-## GPT-6.1 on Bedrock
+## GPT-6 on OpenAI and Bedrock
+
+| Model | Direct OpenAI | Bedrock global | Bedrock US |
+|---|---|---|---|
+| GPT-6.3 Astra | `gpt-6.3-astra` | `bedrock.gpt-6.3-astra` | `bedrock.us-gpt-6.3-astra` |
+| GPT-6.2 Sol | `gpt-6.2-sol` | `bedrock.gpt-6.2-sol` | `bedrock.us-gpt-6.2-sol` |
+
+OpenAI auto-selection defaults to Sol. Replace explicit `o3`, `o4-mini` and `gpt-5` settings in agents, overrides and pools with one of the new IDs. Both models support image input, a 1,050,000-token context window, a 128,000-token output budget and `low`, `medium` (default), `high`, `xhigh` and `max` reasoning effort.
+
+On direct OpenAI, tool turns and histories containing tool calls use `/v1/responses` with `store: false`. Text-only requests without tools use Chat Completions. A custom OpenAI endpoint must serve both APIs. The opt-in command `go test -tags bedrock_live -run TestOpenAILiveToolRoundTrip ./internal/llm/provider/` uses `OPENAI_API_KEY` against the first-party API.
+
+The Bedrock profiles use InvokeModel via the existing OpenAI chat adapter. **Live Bedrock tool calls for Astra and Sol remain unverified.** The account must have model access through AWS Marketplace. Run the two-turn probe below on the selected profile before adding it to a pool. [Astra on OpenAI](https://developers.openai.com/api/docs/models/gpt-6.3-astra) · [Sol on OpenAI](https://developers.openai.com/api/docs/models/gpt-6.2-sol) · [Astra on AWS](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html) · [Sol on AWS](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-sol.html)
 
 OpenAI's GPT-6.1 Sol and Terra are registered as `bedrock.gpt-6.1-sol` / `bedrock.us-gpt-6.1-sol` and `bedrock.gpt-6.1-terra` / `bedrock.us-gpt-6.1-terra`. Like Kimi they take OpenAI chat-completions bodies on Bedrock's InvokeModel routes, so they use `providers.bedrock` and the LiteLLM Bedrock passthrough. There is no EU profile: keep them away from client data.
 
 | Model | Input | Output | Cache write | Cache read | Efforts |
 |---|---|---|---|---|---|
+| GPT-6.3 Astra | $8 | $40 | $10 | $0.40 | `low`–`max` |
+| GPT-6.2 Sol | $2 | $10 | $2.50 | $0.10 | `low`–`max` |
 | GPT-6.1 Sol | $2 | $10 | $2.50 | $0.10 | `low`–`max` |
 | GPT-6.1 Terra | $1 | $5 | $1.25 | $0.05 | `low`–`high` |
 
-Prices are per million tokens on the global profile; the US profile adds 10%. A prompt over 272,000 tokens bills the whole request at 2x input and 1.5x output (`LongContextOutputCostMultiplier`). Both default to effort `medium` when an agent sets none, allow 128,000 output tokens and run without attachments. The 1,050,000-token context and Terra's effort levels are not on the Bedrock cards yet; Terra's `xhigh` / `max` fold to `high`.
+The catalog uses standard direct OpenAI prices per million tokens for the global profile and adds 10% for the US profile. A prompt over 272,000 tokens bills the whole request at 2x input and 1.5x output (`LongContextOutputCostMultiplier`). The two GPT-6.1 models default to effort `medium` when an agent sets none, allow 128,000 output tokens and run without attachments. The 1,050,000-token context and Terra's effort levels are not on the Bedrock cards yet; Terra's `xhigh` / `max` fold to `high`.
 
-**Pending tool-call verification.** OpenAI documents GPT-6.1 tool calling for the Responses API, while these entries send Chat Completions. Do not give either model traffic before a tool-call round trip through the deployment's Bedrock route has succeeded. `scripts/probe_bedrock_tools.sh` runs one (tool call, then tool result and answer) for the Kimi K3.1 and GPT-6.1 profiles, or for the profiles given as arguments; `PROBE_REASONING_EFFORT` adds a `reasoning_effort`. The same round trip through the harness's own Bedrock client, on both the send and stream paths, is an opt-in test:
+**Pending tool-call verification.** OpenAI documents GPT-6.1 tool calling for the Responses API, while these entries send Chat Completions. Do not give either model traffic before a tool-call round trip through the deployment's Bedrock route has succeeded. `scripts/probe_bedrock_tools.sh` runs one (tool call, then tool result and answer) for the Kimi K3.1 and GPT-6 profiles, or for the profiles given as arguments; `PROBE_REASONING_EFFORT` adds a `reasoning_effort`. The same round trip through the harness's own Bedrock client, on both the send and stream paths, is an opt-in test:
 
 ```bash
 export LOCAL_ENDPOINT=https://litellm.example LOCAL_ENDPOINT_API_KEY=...

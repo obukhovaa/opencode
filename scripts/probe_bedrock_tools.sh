@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # probe_bedrock_tools.sh — two-turn tool-call round trip against Bedrock's
 # InvokeModel route for the OpenAI-wire models the harness serves through the
-# LiteLLM Bedrock passthrough (docs/providers.md, "GPT-6.1 on Bedrock").
+# LiteLLM Bedrock passthrough (docs/providers.md, "GPT-6 on OpenAI and Bedrock").
 #
 # Turn 1 offers a get_weather tool and expects a tool call; turn 2 returns the
 # tool result and expects a text answer. That is the shape every agent turn
@@ -11,7 +11,7 @@
 #   LOCAL_ENDPOINT=https://litellm.example LOCAL_ENDPOINT_API_KEY=... \
 #     scripts/probe_bedrock_tools.sh [profile ...]
 #
-# Profiles default to the Kimi K3.1 and GPT-6.1 inference profiles. Set
+# Profiles default to the Kimi K3.1 and GPT-6 inference profiles. Set
 # PROBE_REASONING_EFFORT (e.g. xhigh) to send reasoning_effort. The key is
 # passed to curl on a file descriptor, never on its command line, and is never
 # printed. Exits 0 when every profile passes, 1 when any fails, 2 on usage
@@ -31,6 +31,10 @@ if [[ ${#profiles[@]} -eq 0 ]]; then
   profiles=(
     global.moonshotai.kimi-k3.1
     us.moonshotai.kimi-k3.1
+    global.openai.gpt-6.3-astra
+    us.openai.gpt-6.3-astra
+    global.openai.gpt-6.2-sol
+    us.openai.gpt-6.2-sol
     global.openai.gpt-6.1-sol
     us.openai.gpt-6.1-sol
     global.openai.gpt-6.1-terra

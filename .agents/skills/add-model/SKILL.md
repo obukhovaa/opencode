@@ -23,8 +23,8 @@ Model{
     Wire:                     Wire,          // Bedrock only: WireOpenAIChat for models InvokeModel serves with chat-completions bodies (Kimi, GPT); empty = Anthropic Messages
     CostPer1MIn:              float64,       // Cost per 1M input tokens (USD)
     CostPer1MOut:             float64,       // Cost per 1M output tokens (USD)
-    CostPer1MInCached:        float64,       // Cost per 1M cached input tokens
-    CostPer1MOutCached:       float64,       // Cost per 1M cached output tokens
+    CostPer1MInCached:        float64,       // Cache creation/write cost per 1M tokens
+    CostPer1MOutCached:       float64,       // Cache read cost per 1M tokens
     ContextWindow:            int64,         // Max context window size in tokens
     DefaultMaxTokens:         int64,         // Default max output tokens (0 if unset)
     CanReason:                bool,          // Whether model supports reasoning/thinking
@@ -55,6 +55,8 @@ Extract these from the model card/documentation. If any are missing, ask the use
 6. **Task budget support**: does it support the task_budget beta feature? (requires `task-budgets-2026-03-13` beta header)
 7. **Attachments**: does it support file/image attachments?
 
+For direct OpenAI models, check tool calling **with reasoning enabled**. A plain completion can succeed while the same model rejects tools on Chat Completions. Verify send and stream with `TestOpenAILiveToolRoundTrip` in the opt-in `bedrock_live` suite. This test contacts the first-party API. Keep credentials in the process environment and report only status and sanitized errors. Confirm `xhigh` and `max` survive config validation, flow overrides and request construction. The price fields follow `provider.CalculateCost`: `CostPer1MInCached` is the write rate, `CostPer1MOutCached` the read rate.
+
 For Bedrock models: check which body format InvokeModel takes. Claude takes Anthropic Messages; Kimi and GPT take OpenAI chat-completions and need `Wire: WireOpenAIChat`, which routes them through the OpenAI client (`provider/bedrock.go`), applies the OpenAI-wire effort rules in `config.validateAgent` and sends `DefaultReasoningEffort` when no effort is set. Probe a new OpenAI-wire model with `scripts/probe_bedrock_tools.sh <profile>` (and add its id to `TestBedrockLiveToolRoundTrip`); until a tool-call round trip has passed on that route, say so in its catalog comment and in `docs/providers.md`. A deployment can add a Bedrock model without a release through `customModels` in `.opencode.json` (`docs/providers.md`, "Config-defined models"); compile it in once it stays.
 
 For VertexAI models: the API model name format differs (e.g. `claude-sonnet-4-5@20250929` instead of `claude-sonnet-4-5`). The model card usually provides this.
@@ -78,7 +80,7 @@ For VertexAI models: the API model name format differs (e.g. `claude-sonnet-4-5@
 
 Add a new `ModelID` constant in the provider file's `const` block. Follow naming conventions:
 - Anthropic: `Claude{Version}{Variant}` e.g. `Claude45Sonnet1M`
-- OpenAI: model name e.g. `GPT5`, `O4Mini`
+- OpenAI: model name e.g. `GPT63Astra`, `GPT62Sol`
 - Gemini: `Gemini{Version}{Variant}` e.g. `Gemini30Pro`
 - VertexAI: prefix with `VertexAI` e.g. `VertexAISonnet45M`
 - The string value uses the provider prefix: `"vertexai.claude-sonnet-4-5-m"`, `"claude-4-5-sonnet[1m]"`, `"gemini-3.0-pro"`
@@ -122,7 +124,7 @@ Reverse the add steps:
 1. Remove the `ModelID` constant from the provider file
 2. Remove the model entry from the map
 3. Remove any VertexAI/Bedrock mirrors that reference the removed model
-4. Update `docs/providers.md` to remove the model name
+4. Check `setProviderDefaults`, `setDefaultModelForAgent`, tests and examples for references to the retired IDs. Update `docs/providers.md` with the replacement IDs
 5. Regenerate schema: `go run cmd/schema/main.go > opencode-schema.json`
 6. Build check: `go build ./...`
 

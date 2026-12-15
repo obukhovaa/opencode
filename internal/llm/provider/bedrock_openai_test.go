@@ -27,6 +27,10 @@ func TestBedrockOpenAIModels(t *testing.T) {
 	}{
 		{models.BedrockKimiK31, "global.moonshotai.kimi-k3.1", 4, 5, 20, 0.20, true, true, "max", true, 1_048_576, 131_072},
 		{models.BedrockUSKimiK31, "us.moonshotai.kimi-k3.1", 4.4, 5.5, 22, 0.22, true, true, "max", true, 1_048_576, 131_072},
+		{models.BedrockGPT63Astra, "global.openai.gpt-6.3-astra", 8, 10, 40, 0.4, true, true, "medium", true, 1_050_000, 128_000},
+		{models.BedrockUSGPT63Astra, "us.openai.gpt-6.3-astra", 8.8, 11, 44, 0.44, true, true, "medium", true, 1_050_000, 128_000},
+		{models.BedrockGPT62Sol, "global.openai.gpt-6.2-sol", 2, 2.5, 10, 0.10, true, true, "medium", true, 1_050_000, 128_000},
+		{models.BedrockUSGPT62Sol, "us.openai.gpt-6.2-sol", 2.2, 2.75, 11, 0.11, true, true, "medium", true, 1_050_000, 128_000},
 		{models.BedrockGPT61Sol, "global.openai.gpt-6.1-sol", 2, 2.5, 10, 0.10, true, true, "medium", false, 1_050_000, 128_000},
 		{models.BedrockUSGPT61Sol, "us.openai.gpt-6.1-sol", 2.2, 2.75, 11, 0.11, true, true, "medium", false, 1_050_000, 128_000},
 		{models.BedrockGPT61Terra, "global.openai.gpt-6.1-terra", 1, 1.25, 5, 0.05, false, false, "medium", false, 1_050_000, 128_000},
@@ -62,7 +66,7 @@ func TestBedrockOpenAIModels(t *testing.T) {
 			}
 		})
 	}
-	for _, id := range []models.ModelID{models.BedrockGPT61Sol, models.BedrockUSGPT61Terra} {
+	for _, id := range []models.ModelID{models.BedrockGPT61Sol, models.BedrockUSGPT61Terra, models.GPT63Astra, models.GPT62Sol, models.BedrockGPT63Astra, models.BedrockUSGPT62Sol} {
 		m := models.SupportedModels[id]
 		if m.LongContextThreshold != 272_000 || m.LongContextCostMultiplier != 2 || m.LongContextOutputCostMultiplier != 1.5 {
 			t.Fatalf("%s long-context tier = %d %v %v", id, m.LongContextThreshold, m.LongContextCostMultiplier, m.LongContextOutputCostMultiplier)
@@ -83,6 +87,8 @@ func TestBedrockOpenAIReasoningEffortParam(t *testing.T) {
 		effort string
 		want   string // "" = field absent
 	}{
+		{models.BedrockGPT63Astra, "max", "max"},
+		{models.BedrockUSGPT62Sol, "xhigh", "xhigh"},
 		{models.BedrockGPT61Sol, "", "medium"},
 		{models.BedrockUSGPT61Terra, "", "medium"},
 		{models.BedrockKimiK31, "", "max"},
