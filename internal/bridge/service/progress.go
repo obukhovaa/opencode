@@ -35,8 +35,9 @@ const progressFinishWait = 5 * time.Second
 
 // Progress card terminal states.
 const (
-	progressStatusOK    = "ok"
-	progressStatusError = "error"
+	progressStatusOK      = "ok"
+	progressStatusError   = "error"
+	progressStatusStopped = "stopped"
 )
 
 // runProgress aggregates one agent run's tool activity into a single
@@ -76,7 +77,7 @@ type runProgress struct {
 	pendingFailures []string
 	inflight        map[string]inflightCall // raw tool-call ID → call
 	inflightOrder   []string                // insertion order, for "most recently started"
-	final           string                  // "" while running, else progressStatusOK / progressStatusError
+	final           string                  // "" while running, else progressStatusOK / progressStatusError / progressStatusStopped
 	finished        bool                    // final snapshot taken; later updates are ignored
 	// runErrorReason is why the run itself failed (the agent's terminal
 	// error, sanitised by sanitizeRunError), shown on the terminal
@@ -185,8 +186,8 @@ func (p *runProgress) toolDone(callID, name, pairing string, isError bool, reaso
 	p.signal()
 }
 
-// finish marks the run over with progressStatusOK or
-// progressStatusError. The worker's next flush is the terminal one.
+// finish marks the run over with progressStatusOK, progressStatusError or
+// progressStatusStopped. The worker's next flush is the terminal one.
 func (p *runProgress) finish(status string) {
 	p.finishWithReason(status, "")
 }
@@ -274,6 +275,8 @@ func (p *runProgress) stateLocked() bridge.RunProgress {
 		status = bridge.RunProgressOK
 	case progressStatusError:
 		status = bridge.RunProgressError
+	case progressStatusStopped:
+		status = bridge.RunProgressStopped
 	}
 	// A terminal state names nothing in flight, as headerLocked's
 	// terminal line does: a call still open when the run ends (an async
@@ -306,6 +309,8 @@ func (p *runProgress) headerLocked() string {
 	switch p.final {
 	case progressStatusOK:
 		return "✓ Done · " + calls + failed + " · " + elapsed
+	case progressStatusStopped:
+		return "■ Stopped · " + calls + failed + " · " + elapsed
 	case progressStatusError:
 		line := "✗ Run failed · " + calls + failed + " · " + elapsed
 		if p.runErrorReason != "" {

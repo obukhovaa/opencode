@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -619,3 +620,93 @@ func TestSendDeliveredRequiresIDs(t *testing.T) {
 		t.Fatal("empty acknowledgement reached the relay")
 	}
 }
+
+// TestSendStoppedFrameShape pins the stop settlement frame: kind "stopped",
+// the session and job ids, the request id, the outcome and the dropped ids in
+// order (always an array), no text — modelled on "delivered".
+func TestSendStoppedFrameShape(t *testing.T) {
+	t.Parallel()
+	relay, srv := newCapturingRelay(t, 0)
+	a := newTestAdapter(t, srv)
+	a.SetJobID("job-1")
+
+	ctx := bridge.ContextWithSessionID(context.Background(), "sess-1")
+	if err := a.SendStopped(ctx, testPeer(), "req-9", bridge.StopOutcomeStopped, []string{"a", "b"}); err != nil {
+		t.Fatalf("SendStopped: %v", err)
+	}
+	body := relay.last()
+	if body == nil {
+		t.Fatal("no relay call captured")
+	}
+	if body["kind"] != "stopped" || body["sessionId"] != "sess-1" || body["jobId"] != "job-1" {
+		t.Errorf("kind/sessionId/jobId = %v/%v/%v; want stopped/sess-1/job-1", body["kind"], body["sessionId"], body["jobId"])
+	}
+	if _, ok := body["text"]; ok {
+		t.Errorf("stopped frame carries text: %v", body["text"])
+	}
+	peer, _ := body["peer"].(map[string]any)
+	if peer["channel"] != "external" || peer["identity"] != "c3" || peer["peerId"] != "aid1:flow1:run1" {
+		t.Errorf("peer = %v", body["peer"])
+	}
+	got, ok := body["stopped"].(map[string]any)
+	if !ok {
+		t.Fatalf("stopped = %#v; want an object", body["stopped"])
+	}
+	if len(got) != 3 || got["requestId"] != "req-9" || got["outcome"] != "stopped" {
+		t.Errorf("stopped = %v; want exactly requestId, outcome, droppedMessageIds", got)
+	}
+	ids, _ := got["droppedMessageIds"].([]any)
+	if len(ids) != 2 || ids[0] != "a" || ids[1] != "b" {
+		t.Errorf("droppedMessageIds = %#v; want [a b] in order", got["droppedMessageIds"])
+	}
+	if _, ok := body["progress"]; ok {
+		t.Error("stopped frame carries a progress object")
+	}
+	if _, ok := body["delivered"]; ok {
+		t.Error("stopped frame carries a delivered object")
+	}
+}
+
+// With nothing dropped the ids are an empty array, never null or absent.
+func TestSendStoppedEmptyIDsAreAnArray(t *testing.T) {
+	t.Parallel()
+	relay, srv := newCapturingRelay(t, 0)
+	a := newTestAdapter(t, srv)
+	if err := a.SendStopped(context.Background(), testPeer(), "req-1", bridge.StopOutcomeNothingRunning, nil); err != nil {
+		t.Fatalf("SendStopped: %v", err)
+	}
+	raw := string(relay.rawBodies[0])
+	if want := `"stopped":{"requestId":"req-1","outcome":"nothing_running","droppedMessageIds":[]}`; !containsStr(raw, want) {
+		t.Fatalf("frame = %s; want it to contain %s", raw, want)
+	}
+}
+
+func TestSendStoppedNon202IsError(t *testing.T) {
+	t.Parallel()
+	_, srv := newCapturingRelay(t, http.StatusBadRequest)
+	a := newTestAdapter(t, srv)
+	if err := a.SendStopped(context.Background(), testPeer(), "req-1", bridge.StopOutcomeStopped, nil); err == nil {
+		t.Fatal("SendStopped on 400 returned nil error")
+	}
+}
+
+func TestSendStoppedRefusals(t *testing.T) {
+	t.Parallel()
+	a, err := New(Identity{ID: "c3"}, Options{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := a.SendStopped(context.Background(), testPeer(), "req-1", bridge.StopOutcomeStopped, nil); err == nil {
+		t.Fatal("disabled adapter accepted SendStopped")
+	}
+	relay, srv := newCapturingRelay(t, 0)
+	enabled := newTestAdapter(t, srv)
+	if err := enabled.SendStopped(context.Background(), testPeer(), "", bridge.StopOutcomeStopped, nil); err == nil {
+		t.Fatal("SendStopped without a request id succeeded")
+	}
+	if relay.callCount() != 0 {
+		t.Fatal("a refused SendStopped called the relay")
+	}
+}
+
+func containsStr(s, sub string) bool { return strings.Contains(s, sub) }

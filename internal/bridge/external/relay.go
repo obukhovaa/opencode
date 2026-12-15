@@ -29,6 +29,7 @@ type relayFrame struct {
 	Question    *relayQuestion                  `json:"question,omitempty"`
 	Progress    *relayProgress                  `json:"progress,omitempty"`
 	Delivered   *relayDelivered                 `json:"delivered,omitempty"`
+	Stopped     *relayStopped                   `json:"stopped,omitempty"`
 	TS          int64                           `json:"ts"`
 }
 
@@ -85,6 +86,17 @@ type relayDelivered struct {
 	MessageIDs []string `json:"messageIds"`
 }
 
+// relayStopped is the "stopped" sub-object of a relayFrame with
+// kind == "stopped": a turn stop the peer asked for (POST /router/control)
+// has settled. It follows the last frame of the stopped run. RequestID is the
+// stop request's id; Outcome is "stopped" or "nothing_running";
+// DroppedMessageIDs are the inbound messages dropped unread, always an array.
+type relayStopped struct {
+	RequestID         string   `json:"requestId"`
+	Outcome           string   `json:"outcome"`
+	DroppedMessageIDs []string `json:"droppedMessageIds"`
+}
+
 // relayKind values.
 const (
 	relayKindMessage   = "message"
@@ -92,6 +104,7 @@ const (
 	relayKindQuestion  = "question"
 	relayKindProgress  = "progress"
 	relayKindDelivered = "delivered"
+	relayKindStopped   = "stopped"
 )
 
 // postRelay POSTs frame to the identity's relay endpoint with Basic auth

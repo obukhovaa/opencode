@@ -394,3 +394,46 @@ func TestCancelWithCause_StopDuringMCPCall(t *testing.T) {
 		}
 	}
 }
+
+// ignoringTool never looks at its ctx; it returns only when released.
+type ignoringTool struct {
+	name    string
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *ignoringTool) Info() tools.ToolInfo {
+	return tools.ToolInfo{Name: b.name, Description: "ignores ctx"}
+}
+func (b *ignoringTool) Run(context.Context, tools.ToolCall) (tools.ToolResponse, error) {
+	b.started <- struct{}{}
+	<-b.release
+	return tools.NewTextResponse("late"), nil
+}
+func (b *ignoringTool) AllowParallelism(tools.ToolCall, []tools.ToolCall) bool { return false }
+func (b *ignoringTool) IsBaseline() bool                                       { return true }
+
+// A tool that ignores its ctx is abandoned by the per-call watchdog when the
+// run's ctx ends: the stop does not wait for it, and the abandoned call's late
+// result is not stored.
+func TestCancelWithCause_ToolIgnoringItsContextDoesNotHoldTheStop(t *testing.T) {
+	withFreshTaskRegistry(t)
+	const sess = "stop-ignoring-tool"
+	stuck := &ignoringTool{name: "stuck", started: make(chan struct{}, 1), release: make(chan struct{})}
+	defer close(stuck.release)
+	p := newStopProvider(func(_ context.Context, call int) <-chan provider.ProviderEvent {
+		if call == 1 {
+			return completeStream(stopToolTurn(message.ToolCall{ID: "call-1", Name: "stuck", Input: "{}"}))
+		}
+		return completeStream(textTurn("after the stop"))
+	})
+	a := newLoopAgentWithTools(t, p, []tools.BaseTool{stuck})
+
+	events := startRun(t, a, context.Background(), sess, "use the tool")
+	waitFor(t, "the tool call", stuck.started)
+	a.CancelWithCause(sess, ErrTurnStopped)
+	if ev := finalEvent(t, events); !ev.TurnStopped() {
+		t.Fatalf("terminal event = %+v (cause %v), want a stopped turn", ev, ev.Cause)
+	}
+	waitSessionIdle(t, sess)
+}
