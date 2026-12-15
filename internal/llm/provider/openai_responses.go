@@ -17,7 +17,8 @@ import (
 // Direct GPT-6 models require Responses to combine reasoning with function
 // tools. Keep tool results on that API even if tools are hidden on the last turn.
 func (o *openaiClient) needsResponses(p openai.ChatCompletionNewParams) bool {
-	if o.providerOptions.model.Provider != models.ProviderOpenAI || o.options.useBedrock {
+	m := o.providerOptions.model
+	if m.Provider != models.ProviderOpenAI || o.options.useBedrock || (m.ID != models.GPT63Astra && m.ID != models.GPT62Sol) {
 		return false
 	}
 	if len(p.Tools) > 0 {
