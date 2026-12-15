@@ -207,6 +207,19 @@ func (b *Box) Clear(sessionID string) []Item {
 	return q
 }
 
+// Drop empties the session's queue and returns the items that were still
+// waiting, oldest first. Unlike Clear it keeps the session's delivery hook
+// and watch, so input pushed afterwards is drained and acknowledged as
+// before. Nothing it returns is ever acknowledged. Items a delivery drain
+// already took (DrainForDelivery) are not waiting and are not returned.
+func (b *Box) Drop(sessionID string) []Item {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q := b.queues[sessionID]
+	delete(b.queues, sessionID)
+	return q
+}
+
 // Len reports how many items wait for the session.
 func (b *Box) Len(sessionID string) int {
 	b.mu.Lock()
