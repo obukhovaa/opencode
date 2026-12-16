@@ -206,7 +206,14 @@ func isRemoteMCP(m config.MCPServer) bool {
 func (p *mcpClientPool) acquire(ctx context.Context, name string, m config.MCPServer) (*mcpConn, error) {
 	restricted, _ := ctx.Value(compositionChildKey{}).(bool)
 	restricted = restricted || compositionServerDiagnostics(name)
-	headers := resolvePeerHeader(ctx, m.PeerHeader, resolveMCPHeaders(ctx, name, m.Headers))
+	static := m.Headers
+	if isRemoteMCP(m) {
+		// `$NAME` in a static header resolves from the run's secrets, then
+		// opencode's own environment (cd-6188). Done before the layers below,
+		// which carry values that never came from the config.
+		static = expandHeaderRefs(ctx, static)
+	}
+	headers := resolvePeerHeader(ctx, m.PeerHeader, resolveMCPHeaders(ctx, name, static))
 	headers = resolvePeerAuthorHeader(ctx, m.PeerAuthorHeader, headers)
 	if isRemoteMCP(m) {
 		headers = resolveFlowArgHeaders(ctx, m.FlowArgHeaders, headers)
@@ -305,6 +312,49 @@ func (p *mcpClientPool) release(e *mcpConn, evict bool) {
 	if closeNow {
 		p.closeConn(e, timing)
 	}
+}
+
+// retireConn takes e out of the pool so no new caller gets it, and closes it
+// once no call holds it (now, if none does).
+func (p *mcpClientPool) retireConn(e *mcpConn) {
+	p.mu.Lock()
+	closeNow := p.retireLocked(e)
+	p.mu.Unlock()
+	if closeNow {
+		p.closeConn(e, defaultCloseTiming())
+	}
+}
+
+// retireServer retires every pooled client of server name: calls in progress
+// finish, and each client closes once its last call releases it. Used when
+// the run secrets its headers were resolved from change, so no session opened
+// with an old key is reused.
+func (p *mcpClientPool) retireServer(name string) {
+	p.mu.Lock()
+	var closeNow []*mcpConn
+	for _, e := range p.conns {
+		if e.server == name && p.retireLocked(e) {
+			closeNow = append(closeNow, e)
+		}
+	}
+	p.mu.Unlock()
+	for _, e := range closeNow {
+		p.closeConn(e, defaultCloseTiming())
+	}
+}
+
+// retireLocked marks e retired and out of the map, and reports whether the
+// caller must close it now (no call holds it). Caller holds p.mu.
+func (p *mcpClientPool) retireLocked(e *mcpConn) bool {
+	e.retired = true
+	if e.key != "" && p.conns[e.key] == e {
+		delete(p.conns, e.key)
+	}
+	if e.refs == 0 && !e.closing {
+		p.markClosingLocked(e)
+		return true
+	}
+	return false
 }
 
 // dial connects e: build and start the transport, then initialize, with the

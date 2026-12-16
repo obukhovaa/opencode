@@ -29,6 +29,14 @@ OpenCode extends its tool set with [Model Context Protocol](https://modelcontext
 
 A stdio server inherits OpenCode's environment minus the [tool environment deny list](tools.md#tool-environment); give it a denied value through its own `env` instead.
 
+### `$NAME` in headers and per-run secrets
+
+A `$NAME` in a `headers` value of an http or sse server is resolved each time a client is built, for tool calls and for tool discovery: first from the run's secrets, then from opencode's own environment. A name found in neither is sent as the literal `$NAME`. (`${NAME}` is different: it is expanded once when the config loads, see [config-env](config-env.md).)
+
+- **Run secrets.** `opencode serve` accepts an optional `runSecrets` object (names to string values) on `POST /flow`; the c2-agent orchestrator sends it to a pool pod for a flow whose Secret opts into the pool. Names match `[A-Za-z_][A-Za-z0-9_]*`, each value is 8 bytes to 8 KiB, and the JSON-encoded map is at most 16 KiB. Anything else is refused with `422 {"error":"invalid_run_secrets", "field":"runSecrets", "key":...}`, which names the key and never a value, and changes nothing on the pod. The values are used only for these headers: they ride on the run's context for tool calls and on the registry for discovery, never reach a child process environment, a file, the session store or the model, and are dropped, with the clients built with them, when the run ends. Every accepted run replaces them, so a run without `runSecrets` sees none. A discovery fetch that was in flight when they changed is discarded, never cached. A pool pod reports `runSecrets: true` in the `pool` block of `GET /global/health`, and is always non-dumpable.
+- **Environment.** On a per-Job pod the same key arrives in opencode's environment (`envFrom`); the entrypoint keeps names listed in `AGENT_MCP_HEADER_ENV` out of child processes and writes them into the rendered config as the literal `$NAME`, which is resolved here. The tool environment deny list does not apply to this lookup.
+- **Redaction.** Every run-secret value, and every value resolved into a header from the environment, is replaced with `[redacted]` in MCP tool results and errors, discovered tool definitions, log lines and debug output, raw and JSON-escaped, longest first. Values shorter than 8 bytes are never redacted.
+
 ## Per-server tuning
 
 - `callToolTimeoutSeconds` — override the per-tool-call timeout (default 5 minutes). Raise it for slow servers.

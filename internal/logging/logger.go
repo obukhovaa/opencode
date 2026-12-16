@@ -37,40 +37,48 @@ func getCaller() string {
 
 func Info(msg string, args ...any) {
 	source := getCaller()
+	msg, args = redactLog(msg, args)
 	slog.Info(msg, append([]any{"source", source}, args...)...)
 }
 
 func Debug(msg string, args ...any) {
 	source := getCaller()
+	msg, args = redactLog(msg, args)
 	slog.Debug(msg, append([]any{"source", source}, args...)...)
 }
 
 func Warn(msg string, args ...any) {
 	source := getCaller()
+	msg, args = redactLog(msg, args)
 	slog.Warn(msg, append([]any{"source", source}, args...)...)
 }
 
 func Error(msg string, args ...any) {
 	source := getCaller()
+	msg, args = redactLog(msg, args)
 	slog.Error(msg, append([]any{"source", source}, args...)...)
 }
 
 func InfoPersist(msg string, args ...any) {
+	msg, args = redactLog(msg, args)
 	args = append(args, persistKeyArg, true)
 	slog.Info(msg, args...)
 }
 
 func DebugPersist(msg string, args ...any) {
+	msg, args = redactLog(msg, args)
 	args = append(args, persistKeyArg, true)
 	slog.Debug(msg, args...)
 }
 
 func WarnPersist(msg string, args ...any) {
+	msg, args = redactLog(msg, args)
 	args = append(args, persistKeyArg, true)
 	slog.Warn(msg, args...)
 }
 
 func ErrorPersist(msg string, args ...any) {
+	msg, args = redactLog(msg, args)
 	args = append(args, persistKeyArg, true)
 	slog.Error(msg, args...)
 }
@@ -144,7 +152,7 @@ func AppendToSessionLogFile(sessionId string, filename string, content string) s
 	defer f.Close()
 
 	// Append chunk to file
-	_, err = f.WriteString(content)
+	_, err = f.WriteString(redactString(content))
 	if err != nil {
 		Error("Failed to write chunk to session log file", "filepath", filePath, "error", err)
 		return ""
