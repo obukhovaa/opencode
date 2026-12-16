@@ -45,10 +45,9 @@ func redactLog(msg string, args []any) (string, []any) {
 		switch v := a.(type) {
 		case string:
 			out[i] = fn(v)
-		case error:
-			out[i] = fn(v.Error())
-		case fmt.Stringer:
-			out[i] = fn(v.String())
+		case error, fmt.Stringer:
+			// fmt.Sprint: a typed-nil receiver renders "<nil>", as under slog, instead of panicking.
+			out[i] = fn(fmt.Sprint(v))
 		default:
 			out[i] = a
 		}
