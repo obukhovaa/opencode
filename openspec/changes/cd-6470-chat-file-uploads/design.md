@@ -18,46 +18,66 @@ See proposal.md for the motivation. The current state the approach builds on:
 - Interactive steps: `QuestionRouter.TryHandleQuestionReply` parses the answer from `in.Text`;
   `BufferInbound` builds an `inbox.Item` whose `Text` is the only content the agent loop reads
   (`drainInbox` creates a text-only user message). Input with a message id closes a pending question
-  with `unansweredQuestionNote` and follows the tool result as user messages.
+  with `unansweredQuestionNote` and follows the tool result as user messages. With no question
+  pending, `TryHandleQuestionReply` consumes an inbound whose text matches a recently answered label
+  (`wasRecentlyAnswered`, 30 s) as a stale click.
 - Session flows: `routeSessionFlowInput` (`session_flows.go`) answers any inbound with attachments
-  with a fixed English sentence and drops the files. Text steering is stored as a
-  `FlowSteeringMessage` JSON payload in `conversation_flow_inbox` (`LONGTEXT` on MySQL, `TEXT` on
-  SQLite) and becomes user messages in `drainStoredInteraction`.
+  with a fixed English sentence and drops the files, and answers a failed `QueueFlowMessages` with
+  the raw `"Could not queue flow input: "+err`. Text steering is stored as a `FlowSteeringMessage`
+  JSON payload in `conversation_flow_inbox` (`LONGTEXT` on MySQL, `TEXT` on SQLite).
+  `QueueFlowMessages` (`internal/app/flow_sessions.go`) clears every `Target*` field and
+  `NoQuestionRetarget`, then targets the message at the pending question's step if one is pending.
+  Targeted items become user messages in `drainStoredInteraction`; untargeted items are joined as
+  text into the next step's `user_steering` arg by the run's `before` hook and acknowledged by
+  `ackStoredInbox`. A message without an id gets a fresh UUID, and `GetInbox` replay checks compare
+  id, text and origin only.
+- Durable session-flow answers: `durableFlowReply` (`session_flow_questions.go`) commits the answer
+  through `FlowRuns.AnswerQuestion`, which refuses with `ErrInputPending` (`queued_input_pending`)
+  while targeted steering waits. Request-bound reply receipts (`question_reply.go`) digest
+  `questionReplyInput`, which carries no attachments.
+- The external relay (`internal/bridge/external/relay.go`) has the frame kinds `message`, `ack`,
+  `question`, `progress` and `delivered`. Progress frames carry tool failures, not input failures;
+  no frame reports input the engine could not take.
 - Langfuse export is raw OTLP HTTP to `<base>/api/public/otel/v1/traces` (`internal/langfuse/
   client.go`). No SDK media handling happens, so the engine has to upload media itself. Generation
   input is capped at 400 KB (`span.go`) and shows `[binary attachment: <mime>, <N> bytes]`
   (`langfuse_io.go`). The trace input is the turn's text, or `[attachments only: N part(s)]`
   (`traceInputFor`).
 - `message.Attachment.FileName` is dropped when the agent builds `BinaryContent`; only `FilePath`
-  survives, and it is empty for external inbound.
+  survives, and it is empty for external inbound. The model never sees a file's name.
 
-Contract shared with the two sibling tracks (chat backend and frontend, agent instructions), which
-this change keeps unchanged:
+## Cross-track contract
 
-- Wire shape `{fileName, mimeType, content}` with base64 `content`, as the orchestrator's external
-  inbound accepts it; inside the pod `bridge.Attachment{FilePath?, FileName, MimeType, Content}`.
-- v1 types: `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `text/csv`. The
-  chat backend normalises the MIME type and refuses other types before sending. The engine does not
-  filter types: the provider conversion and its note handle anything else, as today.
-- Limits are owned by the chat backend (starting point about 20 MB raw and at most 5 files per
-  message). The orchestrator allows 25 MiB raw and a 32 MiB body. The engine only has to accept that.
-- The chat backend stores metadata only. The bytes live in the session history and in Langfuse
-  media.
+- **Shape.** On the external inbound each attachment is `{fileName, mimeType, content}`, with `content` in base64. Inside the pod it is `{filePath?, fileName, mimeType, content []byte}`. `messages` batches never carry files. c2-agent refuses attachments on request-bound answers, so every C3 file message reaches the pod as one inbound without `questionRequestId`.
+- **Types v1.** `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `text/csv`. CSV is UTF-8 only. Evolution normalises the type and refuses anything else, including a non-UTF-8 CSV (`csv_not_utf8`), before it sends.
+- **Limits.** A message carries at most 5 files and 20 MiB raw. Each image is at most 3.75 MiB and each CSV at most 256 KiB. A conversation or run has a file budget, 20 MiB by default. The default value is still an open question for Arne. Evolution owns and enforces the budget. The engine does not evict or replace old files; we revisit that only when a real session hits the provider limit. The orchestrator allows 25 MiB raw in a 32 MiB body, and the pod's `/router/inbound` accepts 40 MiB.
+- **File name reaches the model.** For each file, the engine puts a short text line naming it directly before the file's own part, for example `Attached file: <name> (<type>, <size>)`. Any engine note about that file comes after this line. Evolution has already cleaned the name (base name, no control characters, at most 255 bytes). The agent treats the name as data, the same as the file's content.
+- **Engine strings the agent instructions key off.** There are four: the unsupported-media-type note, the image-omitted note `[Image omitted (N bytes): …]`, `unansweredQuestionNote`, and the follow-up line "The user sent these files with their answer." Any wording change is agreed with CD-6471 first. None of them ever reaches a client.
+- **Langfuse.** Each file is uploaded once, de-duplicated by **(content type, SHA-256)**. Its media token goes in the trace input and the generation input, and the placeholder is the fallback. Upload is opt-in per agent under `telemetry.media`, and only `piano-ai` and `scenario-runner-acp` opt in. The opt-in lands only after AI Platform confirms that media storage is enabled on the self-hosted instance. The CoS is following that up.
+- **Retention.** C3 stores metadata only (`fileName`, `mimeType`, `size`). The bytes live only in session history and Langfuse, and nothing strips them.
+- **Never a silent drop, never a raw error.** Every path either delivers the file or tells the person plainly why not. An engine failure reaches the chat only as a machine-readable failure signal, never as text. The chat shows its own generic copy, "Something went wrong. Piano has been alerted.", and the full error goes to the logs. This follows Arne's standing rule: never leak raw errors to the UI.
+- **Typed text plus files on a pending question.** This is an open question for Arne, and all three changes carry it in the same words: *"When a person types a reply to a pending question and attaches files in the same message, does the typed text answer the question (files follow as a follow-up item), or does the message close the question unanswered and arrive as queued input?"* Today the three changes disagree on it. CD-6463 forwards it "as a direct answer is today", CD-6470 D4 says it closes the question unanswered, and CD-6471 says "a file never answers a step's question". Do not change any of them in this round. After Arne answers, one small change aligns all three.
+
+The engine's machine-readable failure signal is the `undelivered` relay frame (D10).
 
 ## Goals / Non-Goals
 
 **Goals:**
 
 - Every chat path that reaches an agent delivers the files or tells the agent why not. Nothing the
-  engine writes about attachments reaches the client.
+  engine writes about attachments, and no engine error text, reaches the client.
 - One rule for files on interactive sessions, which matches how the chat UI already sends free
   text (as queued input that never answers a question).
-- Langfuse shows the uploaded files, without changing what the model receives.
+- The model can name each file it receives.
+- Langfuse shows the uploaded files.
 
 **Non-Goals:**
 
 - No new file types, no type filtering and no change to `convertBinaryContent` or its notes.
-- No removal of attachments from session history and no per-session size cap (see Risks).
+- No change to what the model receives other than one text line per file naming it, directly
+  before the file's part (D7). Langfuse media upload changes only the exported telemetry.
+- No removal of attachments from session history and no per-session size cap in the engine. The
+  per-conversation or per-run budget is Evolution's (CD-6463 D3).
 - No change to the orchestrator. Message batches (`messages`) still carry text only; files always
   arrive on a single text-and-attachments inbound.
 - No change to `POST /router/questions/{requestID}/reply`. It stays text and answers only.
@@ -81,24 +101,46 @@ becomes 413 with `{"error": ..., "bodyTooLarge": true, "limitBytes": N}`. `handl
   get the same limit. Daemon-mode adapters download files in-process (`slack/adapter.go`) and never
   pass through `readJSON`.
 
-### D2. Attachment byte budget on the inbound queue
+### D2. Bounded body reads and an attachment byte budget held until the bytes leave memory
 
-`inboundCh` holds up to 64 inbounds. At 25 MiB each that is 1.6 GiB in one pod. `Service` keeps an
-atomic count of attachment bytes accepted and not yet routed. `handleInbound` reserves the inbound's
-bytes before the non-blocking send and refuses with the existing 429 body when the reservation would
-pass `inboundAttachmentBudget = 128 << 20`. The reservation rides on the inbound as a `json:"-"`
-field, like `DaemonAdmissionReserved`, and is released when `dispatchInbound` returns for it and on
-every path that does not enqueue. A reservation is released exactly once, so a panic or an early
-return cannot leak budget.
+Two process-wide bounds, both answered with the existing 429 body (`Retry-After: 1`,
+`dispatcherSaturated: true`), which the orchestrator already retries:
 
-- Only the queue is budgeted. The interactive inbox keeps its 16-item cap per session, and a stored
-  message lives in the database.
-- 429 is what the orchestrator already retries, so no new contract.
+1. **Concurrent body reads.** `handleInbound` takes a slot from `inboundBodySlots` (a buffered
+   channel of 4) before `readJSON`, without waiting, whenever the request's `Content-Length` is
+   absent or above 1 MiB. No free slot means 429 before a byte of the body is read. The slot is held
+   through `readJSON`, the JSON decode (which base64-decodes `content` into `[]byte`) and
+   `validateInboundBody`, and released when the handler has either refused the inbound or
+   reserved its bytes (2). Text-only inbounds of normal size never take a slot.
+2. **Attachment bytes held.** `Service` keeps an atomic count of the decoded attachment bytes of
+   accepted inbounds that still sit in memory. `handleInbound` reserves the inbound's bytes before
+   the non-blocking send and refuses when the reservation would pass
+   `inboundAttachmentBudget = 128 << 20`. The reservation is an `*attachmentReservation` whose
+   `Release()` runs once (`sync.Once`). It rides on the inbound as a `json:"-"` field, like
+   `DaemonAdmissionReserved`, and moves with the bytes to their owner: `inboundCh`, the per-session
+   dispatcher overflow, an interactive inbox item (`inbox.Item.Release func()`, so the package stays
+   a leaf) and the steering path. It is released when the bytes leave memory:
+   - persisted: the session's user message holding them is stored, or the `conversation_flow_inbox`
+     row holding them is committed;
+   - delivered: `agent.Run` has stored the user message for a daemon or free-chat prompt;
+   - dropped: the inbound is refused or fails, its inbox item is evicted or its session is cleared,
+     or the owner returns early or panics (each owner defers the release).
+
+Worst case: 4 bodies in flight (40 MiB of JSON plus about 30 MiB decoded each, about 280 MiB) plus
+128 MiB held, about 410 MiB, independent of the number of sessions. The interactive inbox keeps its
+16-item cap per session on top. History loaded for a model call is outside both bounds (Risks).
+
+- Alternative: a waiting semaphore. Rejected: a waiting handler keeps its connection and body open,
+  which is the memory this bound protects; 429 lets the orchestrator back off.
 
 ### D3. Request-bound inbound may carry attachments
 
 `validateInboundBody` refuses `questionRequestId` with `messages`, or with neither text nor
 attachments. Text alone, attachments alone, and both are valid.
+
+c2-agent refuses attachments on request-bound answers, so the request-bound paths with attachments
+below (D4 bullets 2, 3 and 4, D11) are reachable only from in-pod adapters such as Slack and
+Telegram. Every C3 file message reaches the pod as one inbound without `questionRequestId`.
 
 ### D4. Files on an interactive session are queued input unless request-bound
 
@@ -110,7 +152,9 @@ would answer the question with a file attached and close it as unanswered withou
   text. In `TryHandleQuestionReply` and the buffered-answer path it closes a pending question with
   `unansweredQuestionNote`, exactly as an id-bearing item does (the same code path, keyed on "has
   id or has attachments"), and is pushed to the inbox. `popBufferedLocked` never takes such an item
-  as an answer.
+  as an answer. With no question pending, `TryHandleQuestionReply` skips the `wasRecentlyAnswered`
+  stale-click check for an inbound with attachments, so a file is never consumed as a repeated
+  click.
 - With `questionRequestId` and text, the text answers the addressed request through the existing
   codec. The files are pushed to the front of the session's inbox as one follow-up item with the
   text "The user sent these files with their answer.". The item is flagged so it can never become
@@ -118,11 +162,25 @@ would answer the question with a file attached and close it as unanswered withou
   it right after the question's tool result, before the next model call.
 - With `questionRequestId` and no text, the addressed request is closed as unanswered and the files
   are pushed as an ordinary queued item.
-- Durable session-flow questions (`durableFlowReply`): the text answers as today. The files are
-  queued as a `FlowSteeringMessage` targeted at the answering step (`TargetSessionID`,
-  `TargetStepID`) with `NoQuestionRetarget` set. Its id is derived from the request id, so a retried
-  reply hits the existing `GetInbox` de-duplication and stores the files once. Files without text
-  are queued as plain steering, which closes the pending question as unanswered (existing rule).
+- Durable session-flow questions (`durableFlowReply`) with text and files: the answer and the files
+  are committed together, in one transaction, so no failed write can leave an accepted answer
+  without its files and nothing goes through `QueueFlowMessages` (which would clear the target, or
+  interrupt the question if it ran first):
+  - `FlowRuns.AnswerQuestion` takes an optional follow-up `flowrun.Inbox` row and writes it in the
+    same transaction as the durable answer. The row holds a `FlowSteeringMessage` with
+    `FollowUp: true`, `TargetSessionID` and `TargetStepID` of the answered question's step, the text
+    "The user sent these files with their answer." and the files. Its id is derived from the request
+    id and the attachment digest (D11).
+  - A `FollowUp` row never closes a question and never counts as queued input: the
+    `ErrInputPending` check, `pendingFlowQuestion` retargeting and the `before` hook skip it.
+    `drainStoredInteraction` delivers it to the answering step right after the question's tool
+    result, before the next model call.
+  - When either write fails, the transaction rolls back: the question stays pending, the reply is
+    refused with `question_store_unavailable` and nothing is acknowledged, so the caller can retry.
+    A retry with the same text and files is a replay (D11); different files under the same request
+    id are a `reply_conflict`.
+- Durable session-flow questions with files and no text are queued as plain steering, which closes
+  the pending question as unanswered (existing rule).
 - Daemon and non-interactive sessions keep today's behaviour: files ride on the prompt
   (`agent.Run`).
 
@@ -131,38 +189,64 @@ Alternatives considered:
 - Attach the files to the `question` tool result. Rejected: tool-result media support differs by
   provider (no images or documents in OpenAI-style tool results), and a tool result is not where the
   instructions track expects client content.
-- Let typed text with a file answer the question (Slack-style). Rejected for the inconsistency
-  above; a Slack reviewer who attaches a file to an answer now gets the question re-asked if the
-  agent still needs it, which is the documented queued-input behaviour.
+- Queue the durable follow-up through `QueueFlowMessages` after the answer. Rejected: the pending
+  question is gone by then, so the target is lost, the agent can reach its next model call first,
+  and a failed queue leaves an accepted answer without its files.
+- Let typed text with a file answer the question (Slack-style). Not taken in this round; it is the
+  open question "Typed text plus files on a pending question". Under D4 as written, every C3 file
+  message sent on a pending question closes the question unanswered. That applies to the C3 run chat
+  as well as to Slack.
 
 ### D5. The inbox item carries attachments
 
 `internal/inbox` stays a leaf package and gains `type Attachment struct { Name, MIMEType string;
-Data []byte }`, `Item.Attachments []Attachment` and an `Item.FollowUp bool` (never an answer, never
-closes a question). `inboxItem` copies the inbound's attachments. `drainInbox` builds one user
-message per item: a `TextContent` only when the text is non-empty, then one `BinaryContent` per
-attachment. Message ids, acknowledgement and eviction notices work as before; an evicted item with
-files gets the same audible notice.
+Data []byte }`, `Item.Attachments []Attachment`, an `Item.FollowUp bool` (never an answer, never
+closes a question) and `Item.Release func()` (D2). `inboxItem` copies the inbound's attachments.
+`drainInbox` builds one user message per item: a `TextContent` only when the text is non-empty,
+then, for each attachment, the name line (D7) and its `BinaryContent`. It calls `Release` once the
+message is stored. Message ids, acknowledgement and eviction notices work as before; an evicted
+item with files gets the same audible notice and releases its reservation.
 
-### D6. Steering carries attachments
+### D6. Steering carries attachments on every delivery path
 
 `FlowSteeringMessage` gains `Attachments []FlowAttachment` (`fileName`, `mimeType`, `content` as
-base64 through `[]byte` JSON), `omitempty`, so stored payloads written before the change still
-decode. `QueueFlowMessages` refuses a message only when it has neither text nor attachments.
-`drainStoredInteraction` builds the same parts as D5. `routeSessionFlowInput` no longer replies
-with the fixed sentence; it maps `in.Attachments` onto the message.
+base64 through `[]byte` JSON) and `FollowUp bool`, both `omitempty`, so stored payloads written
+before the change still decode. `QueueFlowMessages` refuses a message only when it has neither text
+nor attachments. `routeSessionFlowInput` no longer replies with the fixed sentence; it maps
+`in.Attachments` onto the message and gives it the stable id of D11.
+
+Both stored-steering delivery paths build the same parts as D5 (text when non-empty, then the name
+line and `BinaryContent` per attachment), on the step's message and on the root-conversation copy:
+
+- Targeted items (a pending question, a durable follow-up): `drainStoredInteraction` and
+  `persistRootFlowInputs`.
+- Untargeted items (no question pending): the run's `before` hook keeps joining their text into
+  `user_steering` and now also collects their attachments, in queue order, as step attachments on
+  the step context. The step runner passes them to `agent.Run(..., attachments...)`, so the step's
+  first user message holds the prompt, then the name line and `BinaryContent` of each file.
+  `persistRootFlowInputs` stores the same parts on the root copy. `_flow_inbox_ids` is acknowledged
+  by `ackStoredInbox` only after that user message, with every part, is stored; today it is
+  acknowledged on the step's running state, which would acknowledge files that never arrived.
 
 - Storage: a 25 MiB file becomes about 34 MiB of base64 in one `LONGTEXT` row. MySQL's
   `max_allowed_packet` must allow that; session messages already store attachment bytes as JSON in
   the same database, so the requirement is not new, only larger. Task 7.3 checks the deployed value.
-- The existing failure reply `"Could not queue flow input: "+err` is a raw engine error on the text
-  path too. It is not changed here; see Open Questions.
+- A failed `QueueFlowMessages` is reported as D10 defines, on the text path and the file path.
 
-### D7. File name on the stored part
+### D7. File name on the stored part and in front of each file for the model
 
 `message.BinaryContent` gains `Name string`. `agent.Run` sets it from `Attachment.FileName`, falling
-back to `filepath.Base(FilePath)`. `BinaryContent` is persisted as JSON without tags, so old rows
-decode with an empty `Name`. No provider reads `Name`, so the model request does not change.
+back to `filepath.Base(FilePath)`, then to `attachment`. `BinaryContent` is persisted as JSON without
+tags, so old rows decode with an empty `Name`. No provider reads `Name`.
+
+Wherever a user message is built from inbound attachments (`agent.Run`, the D5 inbox drain and both
+D6 steering paths), each `BinaryContent` is directly preceded by a `TextContent`
+`Attached file: <name> (<type>, <size>)`, for example
+`Attached file: brand-book.pdf (application/pdf, 18.4 MB)`. `<size>` is the byte length in decimal
+units with one decimal (`B`, `KB`, `MB`). Any provider note for that file (unsupported type, image
+omitted) comes from `convertBinaryContent` for the part that follows, so it reads after the name.
+`convertBinaryContent` and its notes are unchanged. This line is the only change to what the model
+receives; old history rows have no line and replay as before.
 
 ### D8. Langfuse media client and when it runs
 
@@ -181,15 +265,22 @@ Verify the field names against the Langfuse OpenAPI of the deployed version befo
 
 When: right after `startRunTrace` in `processGeneration`, before the first model call, the engine
 collects every `BinaryContent` in the history that call will send (new and replayed), hashes each
-one and ensures a media id for every hash not yet in the process cache. Uploads run concurrently and
-are bounded together by `uploadTimeoutSeconds`. The trace input is then set again with media lines
-(`SetTraceInput`). Attachments stored mid-run by an inbox drain go through the same ensure step
-before the next model call. `genChatMessage` looks up each `BinaryContent` hash in the cache and
-writes `<name>: <token>` on a hit and the existing placeholder on a miss.
+one and ensures a media id for every (MIME type, SHA-256) not yet in the process cache. Uploads run
+concurrently and are bounded together by `uploadTimeoutSeconds`. The trace input is then set again
+with media lines (`SetTraceInput`). Attachments stored mid-run by an inbox drain go through the same
+ensure step before the next model call. `genChatMessage` receives the run's telemetry agent ID and,
+only when `ShouldUploadMedia(agentID)` holds, looks up each `BinaryContent` by (MIME type, SHA-256)
+in the cache and writes `<name>: <token>` on a hit. On a miss, or for an agent the policy does not
+allow, it writes the existing placeholder.
 
-- Cache: SHA-256 -> media id, bounded LRU (1024 entries), process-wide. Failures are not cached, so
-  the next turn retries. After a restart the cache is empty; the next turn re-registers, Langfuse
-  answers with no `uploadUrl`, and nothing is uploaded twice.
+- Cache: (MIME type, SHA-256) -> media id, bounded LRU (1024 entries), process-wide. This is the
+  uniqueness Langfuse uses (project, content type, SHA-256), so the same bytes sent with another
+  type are registered again under their own media id. Failures are not cached, so the next turn
+  retries. After a restart the cache is empty; the next turn re-registers, Langfuse answers with no
+  `uploadUrl`, and nothing is uploaded twice.
+- The policy is checked on every lookup and render, not only before an upload. The cache is shared
+  by every agent in the process, so a hit is never enough: an agent that has not opted in always
+  gets the placeholder, even for bytes another agent uploaded.
 - Collecting the whole history, not only the new message, covers retries and restarts with one
   code path. Hashing 20 MB costs about 10 ms; history rarely holds more than a few files.
 - The media for a replayed attachment stays linked to the trace that first registered it. Later
@@ -199,8 +290,9 @@ writes `<name>: <token>` on a hit and the existing placeholder on a miss.
   client enabled AND `telemetry.media.enabled` AND agent matches `telemetry.media.agents` AND
   `ShouldLogGenerationInput(agentID)`. The token only appears in input, so without input capture an
   upload would store a file nobody can reach from the trace.
-- Redaction does not apply to media bytes. Text redaction stays in place for every text part. The
-  per-agent opt-in is the control, which is why media is not folded into `telemetry.generations`.
+- Redaction does not apply to media bytes. Text redaction stays in place for every text part,
+  including the D7 name line. The per-agent opt-in is the control, which is why media is not folded
+  into `telemetry.generations`.
 - Logs on failure carry the MIME type, size, hash prefix and HTTP status, never the bytes or the
   presigned URL.
 
@@ -219,34 +311,83 @@ and falls back to 15. `cmd/schema/main.go` declares the block and `opencode-sche
 regenerated in the same commit. `agents` is a list of agent ID patterns, not a map, so viper's key
 case-folding does not touch it; a `viper.Unmarshal` round-trip test still guards the block.
 
-Example:
+Example (the C3 opt-in, after task 8.1):
 
 ```json
 {
   "telemetry": {
-    "generations": { "enabled": true, "logInput": ["scenario-runner"] },
-    "media": { "enabled": true, "agents": ["scenario-runner"] }
+    "generations": { "enabled": true, "logInput": ["piano-ai", "scenario-runner-acp"] },
+    "media": { "enabled": true, "agents": ["piano-ai", "scenario-runner-acp"] }
   }
 }
 ```
 
+### D10. Input failures reach the chat as a signal, never as text
+
+When the engine cannot take input it has accepted from a chat (today: `QueueFlowMessages` fails in
+`routeSessionFlowInput`, on the text path and the file path), it:
+
+- logs the full error at warn with the conversation, run and message ids, never the bytes;
+- sends no error text to the peer. The raw `"Could not queue flow input: "+err` reply is removed;
+- reports the failure as a machine-readable signal:
+  - external relay peers (the C3 chat backend) get a new relay frame
+    `{"kind": "undelivered", "undelivered": {"messageIds": [...], "reason": "flow_input_rejected"}}`,
+    symmetric to `delivered`. `messageIds` lists the input's message ids when it had any and is empty
+    for a single inbound without ids, which the chat backend maps to its latest unconfirmed send in
+    that conversation. `reason` is a fixed code, never error text. The chat backend renders its own
+    generic copy, "Something went wrong. Piano has been alerted.";
+  - in-pod adapters (Slack, Telegram, Mattermost) have no chat backend to render a signal, so the
+    engine posts that same generic copy verbatim, the only text it ever sends for a failure.
+
+The `undelivered` frame is the failure signal named in the cross-track contract. CD-6463 renders it;
+task 9.4 confirms the field names with that track.
+
+### D11. Stable retry identity for a single inbound with attachments
+
+A single inbound with attachments carries no message id, and `clientMsgId` stays out of the pod (the
+c2-agent spec requires it). The engine derives its identity:
+
+- `attachmentDigest` = SHA-256 over the ordered list of (MIME type, SHA-256 of the decoded bytes) of
+  its attachments; `inboundKey` = SHA-256 over the peer (`channel`, `identity`, `peerId`), the text
+  and `attachmentDigest`.
+- `handleInbound` keeps a process-wide receipt set of `inboundKey`s, at most 256 entries, each kept
+  for `inboundReplayWindow = 5 * time.Minute` (the TTL request-bound reply receipts already use). A
+  duplicate within the window answers 202 and is not enqueued, so an orchestrator forward retry after
+  a lost 202 delivers the files once. The receipt holds digests only, never text or bytes. Task 9.2
+  confirms the orchestrator's retry span fits in the window.
+- On session flows the steering message id is `att-<inboundKey hex>`, so a retry after the window
+  still hits the stored row while it is pending. The `GetInbox` duplicate and conflict check
+  compares id, text, origin and `attachmentDigest` (computed from the stored payload): the same id
+  and text with a different file is `flowrun.ErrConflict`, never a replay.
+- Request-bound replies: `questionReplyInput` gains `AttachmentDigest string`
+  (`json:"attachmentDigest,omitempty"`), so the reply receipt digest and the durable follow-up row id
+  (D4) cover the files. The same request id with the same text and different files is
+  `reply_conflict`, never a replay.
+
+Trade-off: a person who sends the same file with the same text to the same conversation twice within
+5 minutes gets the second one dropped. The agent already holds those bytes, so nothing is lost.
+
 ### Agent-facing text this change adds or reuses
 
-Reused unchanged: `unansweredQuestionNote` and the provider's unsupported-type note. New: the
-follow-up line "The user sent these files with their answer.". The agent-instructions track keys
-its handling off these strings, so any later wording change is agreed with it first. Neither ever
-reaches the client.
+The four engine strings of the cross-track contract: the unsupported-media-type note, the
+image-omitted note, `unansweredQuestionNote` (all reused unchanged) and the new follow-up line "The
+user sent these files with their answer.". The D7 name line `Attached file: <name> (<type>, <size>)`
+is new as well. The agent-instructions track (CD-6471) keys its handling off these strings, so any
+later wording change is agreed with it first. None of them ever reaches the client.
 
 ## Risks / Trade-offs
 
 - [Session history grows past the model's request limit] Files replay on every turn and are not
   stripped. Two 15 MB files in one session make a request of about 40 MB of base64, over the
-  provider's limit, and every later turn of that session fails. -> Out of scope for this change.
-  Flagged to the chat backend track (a per-conversation total) and listed in Open Questions.
-- [Pod memory] A 40 MiB body is read whole, then decoded. -> D2 bounds the queue; the per-session
-  inbox keeps its item cap.
+  provider's limit, and every later turn of that session fails. -> Evolution's per-conversation or
+  per-run file budget (CD-6463 D3) keeps a session below it. The engine does not evict or replace
+  old files; that is revisited only when a real session hits the provider limit.
+- [Pod memory] Bodies up to 40 MiB are read and decoded, and history with files is loaded for each
+  model call. -> D2 bounds concurrent reads and decodes and holds a byte reservation until the bytes
+  leave memory, about 410 MiB in the worst case. Loaded history is bounded by Evolution's budget per
+  session, not by the engine.
 - [MySQL `max_allowed_packet`] A large steering payload or message row is refused by the database.
-  -> Task 7.3 checks the deployed value. A refused write fails the queue call as today.
+  -> Task 7.3 checks the deployed value. A refused write fails the queue call, which D10 reports.
 - [Self-hosted Langfuse without media storage] Uploads fail and the placeholder shows. -> D8
   fallback; task 8.1 tracks enabling it.
 - [First model call waits on uploads] Up to `uploadTimeoutSeconds` (15 s) in the worst case. -> The
@@ -254,20 +395,34 @@ reaches the client.
 - [Orchestrator status for 413] The orchestrator may map 413 to `rejected` like 400. -> The chat
   backend validates limits before sending, so 413 means a limit drift between tracks. Task 9.2 checks
   the mapping.
-- [Slack reviewer behaviour] A typed answer with a file attached no longer answers the question.
-  -> Documented in `docs/bridge.md`; the agent re-asks if it still needs the answer.
+- [Same file sent twice within 5 minutes] D11 drops the second copy. -> The agent already has the
+  file; the window only has to cover the orchestrator's retry.
 
 ## Migration Plan
 
 No data migration. New fields are `omitempty` and decode from old rows. The media policy is off by
 default; enable it per agent in `.opencode.json` after self-hosted Langfuse media storage is
 confirmed. Rollback: revert the release; stored payloads with attachments still decode on the old
-build (unknown JSON fields are ignored), the old build drops their files as today.
+build (unknown JSON fields are ignored), the old build drops their files as today, and it delivers a
+stored `FollowUp` row as ordinary steering text.
 
 ## Open Questions
 
-- Should the raw text-steering failure reply (`Could not queue flow input: <err>`) also become
-  agent- or frontend-voiced? It predates this change and affects text too; it needs a client-facing
-  frame (for example an `undelivered` relay frame) that the chat backend renders in its own words.
-- Per-conversation attachment total (Risk 1): which track owns it, and whether the engine should
-  later replace older attachments with a short note once a session nears the provider's limit.
+- **Typed text plus files on a pending question.** *"When a person types a reply to a pending
+  question and attaches files in the same message, does the typed text answer the question (files
+  follow as a follow-up item), or does the message close the question unanswered and arrive as queued
+  input?"* D4 is kept as written in this round: the message closes the question unanswered and
+  arrives as queued input. That applies to the C3 run chat as well as to Slack: under today's D4,
+  every C3 file message sent on a pending question closes the question unanswered. After Arne
+  answers, the one line to change is the attachments sentence of the MODIFIED requirement "Bound
+  questions and steering" (`bridge-flow-sessions`), with the matching sentence of "Plain-text input
+  SHALL answer a pending question as before" (`interactive-step-inbox`).
+- **Resolved** — the raw text-steering failure reply (`Could not queue flow input: <err>`). Arne's
+  standing rule settles it: never leak raw errors to the UI, show a generic "Piano has been alerted"
+  message, keep the full error in the logs. The engine sends no error text into the chat on the file
+  path or the text path; it logs the full error and reports the failure with the `undelivered` relay
+  frame (D10).
+- **Resolved** — the per-conversation attachment total. Evolution owns and enforces the
+  per-conversation or per-run budget (CD-6463 D3). The engine does not evict or replace old files
+  now, under Arne's rule to iterate and fix proven problems; this is revisited only when a real
+  session hits the provider limit. The budget's value stays open in CD-6463 only.
