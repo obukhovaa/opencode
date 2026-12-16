@@ -29,10 +29,11 @@ func redactString(s string) string {
 	return s
 }
 
-// redactLog applies the installed redactor to a log message and its
-// arguments. Values that are not strings, errors or Stringers (numbers,
-// bools, durations rendered by slog) are left as they are: a secret is a
-// string. Keys are left alone.
+// redactLog applies the installed redactor to a log message and to every
+// string, error and fmt.Stringer argument, keys included (a key holds no
+// secret, so it comes back unchanged). Stringers such as time.Duration are
+// passed on as their String() form. Other values (numbers, bools) are left
+// as they are: a secret is a string.
 func redactLog(msg string, args []any) (string, []any) {
 	p := redactor.Load()
 	if p == nil {
@@ -45,11 +46,7 @@ func redactLog(msg string, args []any) (string, []any) {
 		case string:
 			out[i] = fn(v)
 		case error:
-			if v != nil {
-				out[i] = fn(v.Error())
-			} else {
-				out[i] = a
-			}
+			out[i] = fn(v.Error())
 		case fmt.Stringer:
 			out[i] = fn(v.String())
 		default:
