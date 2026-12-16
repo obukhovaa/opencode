@@ -138,9 +138,9 @@ Worst case: 4 bodies in flight (40 MiB of JSON plus about 30 MiB decoded each, a
 `validateInboundBody` refuses `questionRequestId` with `messages`, or with neither text nor
 attachments. Text alone, attachments alone, and both are valid.
 
-c2-agent refuses attachments on request-bound answers, so the request-bound paths with attachments
-below (D4 bullets 2, 3 and 4, D11) are reachable only from in-pod adapters such as Slack and
-Telegram. Every C3 file message reaches the pod as one inbound without `questionRequestId`.
+c2-agent refuses attachments on request-bound answers, so the paths with attachments on a
+request-bound reply (the `questionRequestId` bullets of D4 and the request-bound part of D11) are
+reachable only from in-pod adapters such as Slack and Telegram. Every C3 file message reaches the pod as one inbound without `questionRequestId`.
 
 ### D4. Files on an interactive session are queued input unless request-bound
 

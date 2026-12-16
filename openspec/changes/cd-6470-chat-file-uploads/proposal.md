@@ -20,20 +20,29 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - `POST /router/inbound` accepts a body up to 40 MiB, enough for the orchestrator's 32 MiB external
   body cap plus the forwarding envelope. Every other `/router/*` route keeps its 1 MiB limit. A body
   over a route's limit gets 413 with a machine-readable body instead of a truncated parse and 400.
-- The inbound route bounds the attachment bytes it holds in its queue. Past that budget it answers
+- The inbound route bounds how many large bodies it reads and decodes at once, and the attachment
+  bytes it holds in memory until they are stored, delivered or dropped. Past either bound it answers
   429 with `Retry-After`, as it already does when the queue is full.
+- A single inbound with attachments gets a stable retry identity from its peer, text and the
+  (type, SHA-256) of its files, so an orchestrator retry never delivers the files twice and a
+  different file under the same id is a conflict, not a replay.
 - A request-bound inbound reply (`questionRequestId`) may carry attachments.
-- On an interactive step, a reply with text and files answers the pending question with its text,
-  and the files reach the agent as a user message right after the answer. A reply with files and
+- On an interactive step, a request-bound reply with text and files answers the pending question
+  with its text, and the files reach the agent as a user message right after the answer. On a
+  durable session-flow question the answer and the files are committed in one transaction. Input
+  with files and no `questionRequestId` is queued input and never an answer. A reply with files and
   no text does not answer the question: the question closes as unanswered and the files follow, as
   queued input does today. Input buffered between questions keeps its files.
-- Session-flow steering carries files. The fixed refusal sentence is removed.
+- Session-flow steering carries files on every delivery path, including steering that waits for
+  the next step. The fixed refusal sentence is removed. A failure to queue chat input is logged and
+  reported as an `undelivered` relay frame; no engine error text reaches the chat.
 - New per-agent policy `telemetry.media`. When it allows the agent, every file in a user message is
-  uploaded to Langfuse media once, de-duplicated by SHA-256. The trace input and the generation input
+  uploaded to Langfuse media once, de-duplicated by (content type, SHA-256). The trace input and the generation input
   show a Langfuse media token with the file name in place of the `[binary attachment: ...]`
   placeholder. The placeholder stays as the fallback when an upload fails or the policy is off.
-- The file name of an attachment is kept on the stored message part, so telemetry can show it.
-  What the model receives does not change.
+- The file name of an attachment is kept on the stored message part, so telemetry can show it, and
+  the model gets one text line `Attached file: <name> (<type>, <size>)` directly before each file.
+  Nothing else about what the model receives changes.
 
 ## Capabilities
 
@@ -44,16 +53,20 @@ gaps stop the files on the other paths or hide them from the people who debug th
 
 ### Modified Capabilities
 
-- `bridge-http-api`: per-route body limits with 413, the inbound attachment byte budget, and
-  attachments on request-bound inbound replies.
+- `bridge-http-api`: per-route body limits with 413, the bound on concurrent body reads, the
+  inbound attachment byte budget, the retry identity of an inbound with files, and attachments on
+  request-bound inbound replies.
 - `interactive-step-inbox`: attachments on question replies and on buffered input; a reply with
-  files and no text no longer answers a question.
-- `bridge-flow-sessions`: steering carries attachments; no engine refusal reaches the client.
+  files and no text no longer answers a question; the line naming each file for the model.
+- `bridge-flow-sessions`: steering carries attachments on every delivery path; input with files
+  never answers a flow question; a queue failure reaches the chat as a signal, never as error text.
 
 ## Impact
 
-- Code: `internal/bridge/service` (`http.go`, `http_inbound.go`, `question.go`,
-  `interactive_inbox.go`, `native_flow_questions.go`, `session_flows.go`), `internal/inbox`,
+- Code: `internal/bridge/service` (`http.go`, `http_inbound.go`, `question.go`, `question_reply.go`,
+  `interactive_inbox.go`, `native_flow_questions.go`, `session_flows.go`,
+  `session_flow_questions.go`, `dispatch.go`), `internal/bridge/external` (`undelivered` relay
+  frame), `internal/flowrun` (answer and follow-up in one transaction), `internal/inbox`,
   `internal/app/flow_sessions.go`, `internal/message` (file name on `BinaryContent`),
   `internal/llm/agent/agent.go`, `internal/llm/provider/langfuse_io.go`, `internal/langfuse`
   (media client and policy), `internal/config`.

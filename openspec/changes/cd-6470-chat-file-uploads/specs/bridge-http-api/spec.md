@@ -26,21 +26,54 @@ The route SHALL NOT parse a truncated body.
   `POST /router/inbound`
 - **THEN** the inbound limit applies to it exactly as to an external chat message
 
-### Requirement: The inbound route SHALL bound the attachment bytes it holds
+### Requirement: The inbound route SHALL bound the bodies it reads and the attachment bytes it holds
 
-`POST /router/inbound` SHALL keep a process-wide count of the attachment bytes of inbounds it has
-accepted and not yet routed to a session. An inbound whose attachments would take that count past
+`POST /router/inbound` SHALL read and decode at most 4 bodies at a time whose `Content-Length` is
+absent or above 1 MiB, and SHALL refuse a further one with 429, `Retry-After: 1` and the existing
+saturation body before reading it. It SHALL keep a process-wide count of the decoded attachment
+bytes of accepted inbounds that are still held in memory, wherever they wait: the inbound queue, a
+session's dispatcher overflow, an interactive inbox or the steering path. An inbound's bytes SHALL
+count until they are persisted to the session or the steering store, delivered to the agent, or
+dropped, and SHALL be released exactly once. An inbound whose attachments would take that count past
 128 MiB SHALL be refused with 429, `Retry-After: 1` and the existing saturation body, and SHALL NOT
-be enqueued. An inbound without attachments SHALL NOT be refused by this budget.
+be enqueued. An inbound without attachments and with a body of at most 1 MiB SHALL NOT be refused by
+either bound.
+
+#### Scenario: Too many large bodies at once
+- **GIVEN** 4 inbounds with 30 MiB bodies are being read
+- **WHEN** a fifth inbound with a 30 MiB body is posted
+- **THEN** the response is 429 with `Retry-After: 1` and `dispatcherSaturated: true`, and its body is not read
 
 #### Scenario: Budget exhausted
 - **GIVEN** accepted inbounds holding 120 MiB of attachments are waiting to be routed
 - **WHEN** an inbound with a 20 MiB attachment is posted
 - **THEN** the response is 429 with `Retry-After: 1` and `dispatcherSaturated: true`
 
-#### Scenario: Budget released after routing
-- **WHEN** the waiting inbounds have been routed to their sessions
+#### Scenario: Bytes still in an inbox count
+- **GIVEN** inbounds holding 120 MiB of attachments were routed to interactive inboxes and are not yet drained
+- **WHEN** an inbound with a 20 MiB attachment is posted
+- **THEN** the response is 429
+
+#### Scenario: Budget released once the bytes are stored
+- **WHEN** the waiting attachments have been stored in their sessions' messages, or their inbox items were evicted
 - **THEN** the same inbound posted again is accepted with 202
+
+### Requirement: A single inbound with attachments SHALL have a stable retry identity
+
+The engine SHALL derive the identity of an inbound with attachments and without message ids from its
+peer, its text and the ordered (MIME type, SHA-256) of its attachments, and SHALL NOT use a client
+message id for it. A second inbound with the same identity within 5 minutes SHALL be answered with
+202 and SHALL NOT be delivered again. Duplicate and conflict checks on stored steering and
+request-bound reply receipts SHALL include a digest of the attachments, so input with the same id
+and text but different attachments is a conflict and never a replay.
+
+#### Scenario: Forward retry after a lost 202
+- **WHEN** the orchestrator posts the same inbound with text "Prices" and a CSV twice within a minute
+- **THEN** both responses are 202 and the CSV reaches the session once
+
+#### Scenario: Same request-bound reply, different file
+- **WHEN** a request-bound reply for request R with text "Here it is" and a PDF was settled, and a reply for R with the same text and a different PDF arrives
+- **THEN** the second reply is refused with `reply_conflict`
 
 ### Requirement: A request-bound inbound reply MAY carry attachments
 
