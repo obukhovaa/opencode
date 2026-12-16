@@ -1,0 +1,58 @@
+## Purpose
+
+Defines how files that arrive in a user message are stored in Langfuse media and referenced from the trace and generation input, so a session in Langfuse shows exactly what the client uploaded.
+
+## ADDED Requirements
+
+### Requirement: Media upload SHALL be opt-in per agent
+
+The engine SHALL upload attachments to Langfuse media only when all of these hold: Langfuse tracing is enabled with credentials, `telemetry.media.enabled` is true, the run's telemetry agent ID matches one of the `telemetry.media.agents` patterns (the same pattern matcher as `telemetry.generations`), and generation input capture is allowed for that agent. In every other case the engine SHALL make no media request and SHALL show the existing placeholder.
+
+#### Scenario: Policy off
+- **WHEN** `telemetry.media` is absent and a user message carries a PDF
+- **THEN** no request is made to the Langfuse media API and the generation input shows `[binary attachment: application/pdf, <N> bytes]`
+
+#### Scenario: Agent not matched
+- **WHEN** `telemetry.media` is `{"enabled": true, "agents": ["scenario-runner"]}` and an agent with ID `coder` receives a PNG
+- **THEN** no media request is made for that run
+
+#### Scenario: Input capture off
+- **WHEN** the agent matches `telemetry.media.agents` but `telemetry.generations.logInput` does not match it
+- **THEN** no media request is made, because no input that could hold the token is exported
+
+### Requirement: Each attachment SHALL be uploaded once and referenced by a media token
+
+When the policy allows it, the engine SHALL register each attachment of a new user message with the Langfuse media API for the run's trace, with the attachment's MIME type, byte length and SHA-256 hash, and SHALL upload the bytes to the returned upload URL. When the API reports the content as already stored, the engine SHALL NOT upload the bytes again. The engine SHALL then reference the attachment as `<file name>: @@@langfuseMedia:type=<mime>|id=<mediaId>|source=bytes@@@` in place of the placeholder, in the trace input of the turn that brought it and in the generation input of every model call that replays it. An attachment without a file name SHALL be named `attachment`. The engine SHALL upload the same bytes at most once per process, keyed by SHA-256, and SHALL reuse the media id on later turns that replay the attachment.
+
+#### Scenario: Brand book in the first turn
+- **WHEN** a user message carries text "Our brand book" and a PDF named `brand-book.pdf`
+- **THEN** the trace input holds "Our brand book" followed by `brand-book.pdf: @@@langfuseMedia:type=application/pdf|id=<mediaId>|source=bytes@@@`
+- **AND** the generation input of that turn's model call holds the same token where the placeholder was
+
+#### Scenario: Replay on a later turn
+- **WHEN** the next turn's model call replays the session history with that PDF in it
+- **THEN** the generation input holds the same media token and the PDF bytes are not uploaded again
+
+#### Scenario: Same file sent twice
+- **WHEN** a client sends the same PNG in two messages of one session
+- **THEN** both references carry the same media id and the bytes are uploaded once
+
+### Requirement: An upload failure SHALL fall back to the placeholder and never fail the turn
+
+When registering or uploading an attachment fails, is refused, or does not finish within the upload timeout, the engine SHALL show the placeholder `[binary attachment: <mime>, <N> bytes]` for that attachment, log a warning without the bytes, and continue the turn. The model call SHALL NOT wait longer than the upload timeout (`telemetry.media.uploadTimeoutSeconds`, default 15) for uploads in total. A failed attachment SHALL be tried again on the next turn that replays it.
+
+#### Scenario: Langfuse media storage not enabled
+- **WHEN** the Langfuse media API answers an error for a PDF
+- **THEN** the trace and generation input show the placeholder for it and the agent's reply is unaffected
+
+#### Scenario: Slow upload
+- **WHEN** an upload has not finished after the upload timeout
+- **THEN** the model call starts, the placeholder is shown for that attachment, and the turn completes normally
+
+### Requirement: Media upload SHALL NOT change what the model receives
+
+Uploading to Langfuse media and showing media tokens SHALL change only the exported telemetry. The request sent to the model and the session history SHALL be the same whether the policy is on or off.
+
+#### Scenario: Model request unchanged
+- **WHEN** the same user message with a JPEG is run once with `telemetry.media` on and once with it off
+- **THEN** the two model requests are equal
