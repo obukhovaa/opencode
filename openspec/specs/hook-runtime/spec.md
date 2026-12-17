@@ -8,7 +8,13 @@ Defines the in-process hook runtime that fires lifecycle events around agent too
 
 ### Requirement: Hooks block lives inside `.opencode.json` and follows existing config merge rules
 
-The runtime SHALL read its hook configuration from a top-level `hooks` key inside the existing `.opencode.json` file. No separate settings file is introduced. The same two-scope discovery the rest of `.opencode.json` already uses applies to the `hooks` block:
+The runtime SHALL read its hook configuration from a top-level `hooks` key inside the existing `.opencode.json` file. No separate settings file is introduced.
+
+#### Scenario: Global `.opencode.json` hook fires for every project
+
+**Background for all scenarios in this requirement**
+
+The same two-scope discovery the rest of `.opencode.json` already uses applies to the `hooks` block:
 
 1. **Global scope** — one of `$HOME/.opencode.json`, `$XDG_CONFIG_HOME/opencode/.opencode.json`, or `$HOME/.config/opencode/.opencode.json` (viper-defined search order; first match wins).
 2. **Project scope** — `<workingDir>/.opencode.json`.
@@ -44,7 +50,7 @@ If no `.opencode.json` contains a `hooks` block, the runtime SHALL load zero hoo
 
 Hooks SHALL be loaded once at process startup, alongside the rest of `.opencode.json`. Edits to `.opencode.json` made during a session SHALL NOT take effect until opencode is restarted, matching the existing behavior of every other field in `.opencode.json`. This is a deliberate divergence from Claude Code's "edits picked up automatically" promise, taken to avoid running a parallel reload mechanism alongside the existing viper-based config loader.
 
-#### Scenario: Global `.opencode.json` hook fires for every project
+**Example**
 
 - **GIVEN** `~/.opencode.json` contains a `PreToolUse` hook with matcher `bash`
 - **AND** the project has no `.opencode.json` in the working directory
@@ -84,6 +90,10 @@ Hooks SHALL be loaded once at process startup, alongside the rest of `.opencode.
 
 The runtime SHALL emit a `PreToolUse` event immediately before the agent invokes a tool's `Run` method. The event SHALL be emitted ONLY when at least one configured `PreToolUse` matcher group matches the tool's name.
 
+#### Scenario: RTK rewrites `git status` to `rtk git status` before bash runs
+
+**Background for all scenarios in this requirement**
+
 The runtime SHALL pass to each matching hook a JSON object on stdin containing AT LEAST:
 
 ```json
@@ -108,7 +118,7 @@ On exit code 2, the runtime SHALL treat the call as blocked: the tool MUST NOT e
 
 On any other non-zero exit code, the runtime SHALL log the hook's stderr at WARN level and proceed AS IF the hook had not been configured (non-blocking error). The tool execution MUST continue normally.
 
-#### Scenario: RTK rewrites `git status` to `rtk git status` before bash runs
+**Example**
 
 - **GIVEN** a hook configured as `{"matcher": "bash", "hooks": [{"type": "command", "command": "/usr/local/bin/rtk", "args": ["hook"]}]}` under `PreToolUse`
 - **AND** the hook reads `tool_input.command`, computes the rewritten command, and writes `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {"command": "rtk git status"}}}` to stdout with exit 0
@@ -146,6 +156,10 @@ On any other non-zero exit code, the runtime SHALL log the hook's stderr at WARN
 
 The runtime SHALL emit a `PostToolUse` event immediately after a tool's `Run` method returns successfully (no error). The event SHALL be emitted ONLY when at least one configured `PostToolUse` matcher group matches the tool's name.
 
+#### Scenario: RTK redacts noisy cargo test output
+
+**Background for all scenarios in this requirement**
+
 The JSON sent to each matching hook on stdin SHALL contain AT LEAST:
 
 ```json
@@ -175,7 +189,7 @@ When MULTIPLE PostToolUse hooks match the same tool call:
 
 If a tool's `Run` returned an error, `PostToolUse` MUST NOT fire (the result was not "successful"). A future `PostToolUseFailure` event MAY cover that case but is out of scope here.
 
-#### Scenario: RTK redacts noisy cargo test output
+**Example**
 
 - **GIVEN** a `PostToolUse` hook on `bash` that pipes `tool_output` through RTK's truncation and writes `{"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": "<~20 lines of summary>"}}` to stdout
 - **AND** the agent has just run `cargo test` and the raw output is 200+ lines
@@ -190,6 +204,12 @@ If a tool's `Run` returned an error, `PostToolUse` MUST NOT fire (the result was
 
 ### Requirement: Matcher syntax matches Claude Code with case-insensitive exact/list comparison
 
+Matcher syntax SHALL match Claude Code with case-insensitive exact/list comparison.
+
+#### Scenario: Lowercase exact name matches the lowercase tool
+
+**Background for all scenarios in this requirement**
+
 For tool-name-matching events (`PreToolUse`, `PostToolUse`), the matcher field SHALL be evaluated as:
 
 - Empty string, missing, or literal `*` — matches every tool
@@ -200,7 +220,7 @@ opencode's canonical tool names are lowercase. Documentation and examples SHALL 
 
 A matcher group SHALL run all of its inner `hooks` entries sequentially. If multiple matcher groups in the same event match, they SHALL all fire in declaration order. Within a single matcher group, `hooks` entries SHALL run in array order.
 
-#### Scenario: Lowercase exact name matches the lowercase tool
+**Example**
 
 - **GIVEN** matcher `bash`
 - **WHEN** the agent invokes the `bash` tool
@@ -246,7 +266,13 @@ A matcher group SHALL run all of its inner `hooks` entries sequentially. If mult
 
 ### Requirement: Hooks execute as POSIX subprocesses with bounded timeout
 
-Each `type: "command"` hook SHALL be executed as a POSIX subprocess via the Go standard library (`os/exec`). The runtime SHALL:
+Each `type: "command"` hook SHALL be executed as a POSIX subprocess via the Go standard library (`os/exec`).
+
+#### Scenario: Subprocess sees OPENCODE_PROJECT_DIR
+
+**Background for all scenarios in this requirement**
+
+The runtime SHALL:
 
 - Spawn `sh -c "<command>"` when `args` is omitted, so the author's `command` string undergoes normal shell tokenization, variable expansion, and pipe handling. The shell binary SHALL be `bash` if available on `PATH`, falling back to `sh`. The `shell` field MAY override this.
 - Spawn `<command>` directly with `args` as `argv[1:]` when `args` is present (no shell). This SHALL bypass shell tokenization so author-controlled arguments are passed exactly as written. Operators using untrusted inputs SHOULD prefer the `args` form.
@@ -258,7 +284,7 @@ Each `type: "command"` hook SHALL be executed as a POSIX subprocess via the Go s
 
 The runtime SHALL NOT allocate a controlling terminal for the subprocess. Hooks SHALL NOT be able to interact with the user's TTY.
 
-#### Scenario: Subprocess sees OPENCODE_PROJECT_DIR
+**Example**
 
 - **GIVEN** the agent is running in a session rooted at `/home/me/proj`
 - **AND** a `PreToolUse` hook with command `env | grep OPENCODE_PROJECT_DIR > /tmp/probe`
@@ -289,6 +315,10 @@ The runtime SHALL NOT allocate a controlling terminal for the subprocess. Hooks 
 
 A panic, timeout, JSON-parse failure, command-not-found, or non-zero exit (other than the documented decision exit codes) from a hook SHALL NOT propagate to the agent's main loop. Every hook invocation SHALL be wrapped in a recover/error boundary such that the agent continues processing the tool call (using the original input/output when the hook fails non-blockingly, or the documented block behavior when exit 2).
 
+#### Scenario: Malformed JSON from hook is non-blocking
+
+**Background for all scenarios in this requirement**
+
 The runtime SHALL log each hook outcome at the following levels:
 
 - Success (exit 0, decision applied): `DEBUG` with event name, tool name, hook command, duration.
@@ -296,7 +326,7 @@ The runtime SHALL log each hook outcome at the following levels:
 - Non-blocking error (other non-zero, timeout, JSON-parse failure, spawn failure): `WARN` with event name, tool name, hook command, error/stderr.
 - Unexpected panic inside the runtime itself: `ERROR` with stack trace; the hook's effect SHALL be treated as non-blocking.
 
-#### Scenario: Malformed JSON from hook is non-blocking
+**Example**
 
 - **GIVEN** a `PreToolUse` hook that writes `not-valid-json` to stdout and exits 0
 - **WHEN** the hook fires

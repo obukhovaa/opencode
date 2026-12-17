@@ -10,7 +10,13 @@ Defines how context files in subdirectories are surfaced to an agent without blo
 Once per process per `workDir`, the system SHALL walk the subtree strictly below
 `workDir` (depth ≥ 1) to find files whose basename matches any file-type entry in the
 effective global `contextPaths` (directory-type entries with a trailing `/` are
-excluded from the basename set). The walk SHALL use `filepath.WalkDir` with a
+excluded from the basename set).
+
+#### Scenario: Discovery finds files in subdirectories
+
+**Background for all scenarios in this requirement**
+
+The walk SHALL use `filepath.WalkDir` with a
 hardcoded skip set mirroring `internal/llm/tools/ls.go` `shouldSkip()` (hidden-dot
 prefix, `.git`, `node_modules`, `vendor`, `dist`/`build`/`target` and similar build
 directories) plus the configured data directory (`data.directory`, which may be a
@@ -38,7 +44,7 @@ entirely for all agents. An individual agent or flow step may set `context.neste
 false` to opt out of manifest injection and body injection for that agent/step while
 leaving discovery enabled for other agents.
 
-#### Scenario: Discovery finds files in subdirectories
+**Example**
 
 - **WHEN** `workDir` contains `AGENTS.md` (root) and `subsystem/AGENTS.md` (nested)
   and `contextPaths` contains `"AGENTS.md"`
@@ -85,7 +91,13 @@ When ≥1 nested file was discovered and the agent/step has not opted out, the s
 SHALL append a compact manifest section to the system prompt. The section SHALL list
 one line per discovered file: relative-to-workDir path + a short label (YAML
 frontmatter `description`, else first markdown heading, truncated to ~120 characters;
-relative path only if neither exists). The section SHALL include a sentence stating
+relative path only if neither exists).
+
+#### Scenario: Manifest appears for a repo with nested context files
+
+**Background for all scenarios in this requirement**
+
+The section SHALL include a sentence stating
 that the listed file bodies are NOT loaded into this prompt and that they will be
 injected automatically the first time a tool touches the owning directory.
 
@@ -106,7 +118,7 @@ twice. The subtraction is computed with the same deterministic filter on both si
 so manifest and injection always agree; a different agent without that layer keeps
 the full candidate set.
 
-#### Scenario: Manifest appears for a repo with nested context files
+**Example**
 
 - **WHEN** `workDir` contains `services/auth/AGENTS.md` and `services/billing/AGENTS.md`
   and discovery finds both
@@ -136,6 +148,12 @@ the full candidate set.
   injection on first touch
 
 ### Requirement: Trigger set and the strictly-inside activation rule
+
+Activation SHALL depend on both the configured trigger and the strictly-inside rule.
+
+#### Scenario: First `read` into a subdirectory triggers injection
+
+**Background for all scenarios in this requirement**
 
 The disclosure wrapper SHALL monitor these built-in tool calls for directory context:
 
@@ -173,7 +191,7 @@ case-sensitive filesystem two sibling directories differing only by case remain
 distinct trees — neither owner matching nor the scoped-layer subtraction may
 cross-match them.
 
-#### Scenario: First `read` into a subdirectory triggers injection
+**Example**
 
 - **WHEN** `services/auth/AGENTS.md` is in the discovery set and the model calls
   `read` with `file_path: "services/auth/handler.go"`
@@ -202,6 +220,10 @@ Nested context bodies SHALL be delivered exclusively by appending to the content
 triggering tool's result, wrapped in `<system-reminder>` tags with the `# From:<abs-path>`
 header preceding the body. The system prompt MUST NOT be mutated between turns.
 
+#### Scenario: Injection format matches context-resolution header format
+
+**Background for all scenarios in this requirement**
+
 Any literal `<system-reminder>` / `</system-reminder>` occurrence INSIDE the body is
 neutralized before wrapping (a backslash after `<` defuses the tag while preserving
 the content) — a repo file must not be able to terminate the reminder block early,
@@ -211,7 +233,7 @@ Activation MUST fire only when the inner tool call SUCCEEDED (non-error result).
 Injecting directory context because a `read` of a nonexistent file returned an error
 is prohibited — it is noise with no useful signal.
 
-#### Scenario: Injection format matches context-resolution header format
+**Example**
 
 - **WHEN** `services/auth/AGENTS.md` is injected after a successful `read`
 - **THEN** the appended content includes the text
@@ -244,7 +266,13 @@ A file SHALL be injected at most once per session regardless of how many tool ca
 touch its directory — including across different trigger tools (a `read` may fire the
 injection and a later `grep` on the same directory must not re-inject), which requires
 the activation state to be ONE shared per-toolset object passed to every trigger-tool
-wrapper rather than independent per-wrapper state. Subagent sessions (spawned via the `task` tool) have their own
+wrapper rather than independent per-wrapper state.
+
+#### Scenario: Second touch of the same directory does not re-inject
+
+**Background for all scenarios in this requirement**
+
+Subagent sessions (spawned via the `task` tool) have their own
 activation set and do NOT inherit the parent session's activations — a subagent that
 never touches a directory must not receive its context.
 
@@ -257,7 +285,7 @@ After a process restart, previously activated sessions may receive duplicate inj
 on the next directory-touching tool call. This is accepted — the same tradeoff the
 deferred-tools change accepted.
 
-#### Scenario: Second touch of the same directory does not re-inject
+**Example**
 
 - **WHEN** the model calls `read` on `services/auth/handler.go` (injection fires) and
   then calls `grep` targeting `services/auth/` in the same session
@@ -284,6 +312,10 @@ and activation, or exceeding `maxFileBytes`) SHALL be silently skipped: the trig
 tool's result is returned to the model unchanged, with no error propagation. The skip
 is logged at WARN level naming the file and the reason.
 
+#### Scenario: Unreadable nested file does not fail the triggering tool
+
+**Background for all scenarios in this requirement**
+
 The activation-time read is bounded and race-free: the discovery cache lives for the
 process lifetime and the filesystem can change underneath it, so before reading, the
 file MUST re-pass the regular-file check (Lstat — a FIFO or device is skipped without
@@ -302,7 +334,7 @@ The disclosure wrapper SHALL be entirely absent from the tool chain when discove
 disabled (`contextDiscovery.enabled = false`) or when no nested files were found in
 the walk — zero allocation and zero behavior change.
 
-#### Scenario: Unreadable nested file does not fail the triggering tool
+**Example**
 
 - **WHEN** `services/auth/AGENTS.md` was discovered but becomes unreadable before
   activation (e.g., permissions changed), and the model calls `read services/auth/handler.go`

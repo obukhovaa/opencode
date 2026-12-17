@@ -12,6 +12,10 @@ After `SetSize(w, h)` is called on the editor component, the visible width of a
 fully-rendered editor view SHALL be less than or equal to `w` for all values of `w` at
 or above the **minimum render floor**.
 
+#### Scenario: Editor renders within its container width — normal input
+
+**Background for all scenarios in this requirement**
+
 The minimum render floor is defined as:
 
     floor = promptColumnWidth() + textarea_minimum
@@ -56,7 +60,7 @@ invariant:
   requirement testable — it is what the regression test's `bound := max(w, floor)`
   assertion checks.
 
-#### Scenario: Editor renders within its container width — normal input
+**Example**
 
 - **GIVEN** an editor component with `SetSize(80, 10)` applied
 - **AND** the editor is in normal (insert) mode with some text typed
@@ -108,6 +112,11 @@ textarea appears or disappears. It MUST NOT be computed or mutated inside `View(
 
 The affordance row is a single line above the textarea shared by every affordance
 the editor draws there: file attachments and the slash-invocation recognition hint.
+
+#### Scenario: Attachment added shrinks textarea height
+
+**Background for all scenarios in this requirement**
+
 When at least one affordance is present the textarea height SHALL be `m.height - 1`
 to leave room for that one row; when none is present the height SHALL be `m.height`.
 The reservation SHALL remain one row when several affordances are active at once.
@@ -121,7 +130,7 @@ Mutating `textarea.SetHeight` inside `View()` is prohibited because:
 2. It leaves the textarea height incorrect when attachments are removed (the shrunken
    height persists until the next `SetSize` call).
 
-#### Scenario: Attachment added shrinks textarea height
+**Example**
 
 - **GIVEN** an editor component with `SetSize(80, 10)` applied and no attachments
 - **WHEN** an attachment is added (the relevant message is processed by `Update`)
@@ -163,13 +172,17 @@ The editor may post-process the textarea's rendered output before returning it f
 highlight. Any such overlay SHALL preserve the visible cell width of every line it
 rewrites.
 
+#### Scenario: Selection highlight does not widen the view
+
+**Background for all scenarios in this requirement**
+
 This binds the overlay to the same no-overflow contract as the textarea itself: the
 no-overflow invariant is asserted against the editor's final rendered output, so an
 overlay that widened a line by even one cell would break it at every width. An overlay
 MUST therefore operate on display cells, accounting for ANSI escape sequences and for
 characters whose display width is not one column.
 
-#### Scenario: Selection highlight does not widen the view
+**Example**
 
 - **GIVEN** an editor rendering a draft with a selection highlight active
 - **WHEN** `View()` is called at any width at or above the minimum render floor
@@ -188,12 +201,16 @@ Any display-cell coordinate an overlay needs — such as the display rows and co
 covered by a selection — MUST be derived when the state it depends on changes, inside
 `Update`, and stored on the model. It MUST NOT be derived inside `View()`.
 
+#### Scenario: Coordinates recomputed on selection change
+
+**Background for all scenarios in this requirement**
+
 This follows the existing prohibition on state mutation during render for the same reason
 and with an additional one: deriving display coordinates requires interrogating the
 textarea's own layout, and doing so during render risks mutating the textarea's scroll
 position as a side effect of the query.
 
-#### Scenario: Coordinates recomputed on selection change
+**Example**
 
 - **GIVEN** an editor with an active selection
 - **WHEN** a key that changes the selection is processed by `Update`

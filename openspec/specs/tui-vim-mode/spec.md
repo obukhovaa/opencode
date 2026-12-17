@@ -76,10 +76,16 @@ In a visual mode the system SHALL support at least: `d` and `x` (delete), `c` an
 
 Each SHALL apply to the current selection, record the register with the correct
 characterwise or linewise flag, and leave the editor in NORMAL mode — except `c` and `s`,
-which leave it in INSERT mode. Each SHALL be undoable by `u` in NORMAL mode as a single
-step.
+which leave it in INSERT mode.
 
 #### Scenario: Deleting a selection
+
+**Background for all scenarios in this requirement**
+
+Each SHALL be undoable by `u` in NORMAL mode as a single
+step.
+
+**Example**
 - **GIVEN** a VISUAL selection covering `two `in the draft `one two three`
 - **WHEN** the user presses `d`
 - **THEN** the draft is `one three`, the editor is in NORMAL mode, and the register holds
@@ -155,10 +161,14 @@ distinctly from `INSERT` and `NORMAL`.
 cancel a running agent request or open the quit dialog. `ctrl+c` in a visual mode SHALL
 likewise return to NORMAL rather than opening the quit dialog.
 
+#### Scenario: Status badge in VISUAL
+
+**Background for all scenarios in this requirement**
+
 Mode-dependent behavior elsewhere in the TUI MUST treat the visual modes explicitly rather
 than falling into the branch meant for NORMAL.
 
-#### Scenario: Status badge in VISUAL
+**Example**
 - **GIVEN** the editor is in VISUAL mode
 - **WHEN** the status bar is rendered
 - **THEN** it shows `VISUAL`

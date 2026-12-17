@@ -19,9 +19,16 @@ The cron scheduler's completion-write path SHALL invoke `task.EnqueueTaskComplet
 - **THEN** the parent session sees the same Assistant(ToolCall) + Tool(ToolResult) pair shape as before; subsequent agent.Run on the parent session reads the result and produces a follow-up assistant reply (existing tests in `internal/cron/` pass without modification)
 
 ### Requirement: Cron retains its own session-busy semantics
-The cron scheduler's existing session-busy probe and skip-on-busy logic SHALL continue to live in the scheduler. The `EnqueueTaskCompletion` primitive MUST NOT acquire the per-session busy mutex on cron's behalf — cron owns that mutex and the synthetic write is committed only after cron's own busy check passes. The auto-resume `agent.Run` triggered by `EnqueueTaskCompletion` on idle sessions MUST be cron's responsibility OR happen via the primitive — implementation may choose either, but the end-state must be: if the session was idle when cron's busy check passed, a fresh agent.Run starts; if the session became busy after, no second run starts.
+
+The cron scheduler's existing session-busy probe and skip-on-busy logic SHALL continue to live in the scheduler. The `EnqueueTaskCompletion` primitive MUST NOT acquire the per-session busy mutex on cron's behalf — cron owns that mutex and the synthetic write is committed only after cron's own busy check passes.
 
 #### Scenario: Cron's busy-skip preserved
+
+**Background for all scenarios in this requirement**
+
+The auto-resume `agent.Run` triggered by `EnqueueTaskCompletion` on idle sessions MUST be cron's responsibility OR happen via the primitive — implementation may choose either, but the end-state must be: if the session was idle when cron's busy check passed, a fresh agent.Run starts; if the session became busy after, no second run starts.
+
+**Example**
 - **WHEN** a cron schedule fires while the parent session has an in-flight agent.Run (e.g., the user just typed a message)
 - **THEN** the scheduler observes the busy state, defers the cron job, and does NOT invoke `EnqueueTaskCompletion`; no duplicate message pair is written
 

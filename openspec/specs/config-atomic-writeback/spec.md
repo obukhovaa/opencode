@@ -17,11 +17,17 @@ The `internal/config` package SHALL expose `UpdateCfgFile(updateCfg func(*Config
 
 ### Requirement: Atomic safe-replace via temp file + rename + parent-dir fsync
 
-`UpdateCfgFile` SHALL replace the prior `os.WriteFile` call with the canonical POSIX safe-replace sequence: open `<configFile>.tmp` in the SAME DIRECTORY as the target (same filesystem is required for atomic rename), write the encoded JSON, call `f.Sync()`, call `f.Close()`, call `os.Rename(tmp, target)`, then open the parent directory and call `f.Sync()` on it. The parent-directory fsync is REQUIRED — without it, a power-loss-class crash can lose the rename even after the file's contents have been fsync'd.
+`UpdateCfgFile` SHALL replace the prior `os.WriteFile` call with the canonical POSIX safe-replace sequence: open `<configFile>.tmp` in the SAME DIRECTORY as the target (same filesystem is required for atomic rename), write the encoded JSON, call `f.Sync()`, call `f.Close()`, call `os.Rename(tmp, target)`, then open the parent directory and call `f.Sync()` on it.
+
+#### Scenario: SIGKILL mid-writeback leaves prior file
+
+**Background for all scenarios in this requirement**
+
+The parent-directory fsync is REQUIRED — without it, a power-loss-class crash can lose the rename even after the file's contents have been fsync'd.
 
 On Windows, Go's `os.Rename` calls `MoveFileEx(MOVEFILE_REPLACE_EXISTING)`, which is best-effort atomic on NTFS but not formally guaranteed by Microsoft. The Windows code path MAY ship best-effort initially; POSIX is the production target.
 
-#### Scenario: SIGKILL mid-writeback leaves prior file
+**Example**
 
 - **WHEN** `UpdateCfgFile` is interrupted by SIGKILL between the temp-file write and the rename
 - **THEN** the prior `.opencode.json` is intact on disk and the `.tmp` file is discarded on next process start (or remains as a harmless stray that the next `UpdateCfgFile` overwrites)
@@ -38,11 +44,17 @@ On Windows, Go's `os.Rename` calls `MoveFileEx(MOVEFILE_REPLACE_EXISTING)`, whic
 
 ### Requirement: File mode forced to 0o600 when tokens are present
 
-`UpdateCfgFile` SHALL detect whether the configuration being written contains any token-bearing field — at minimum `cfg.Router.Channels.Telegram.Bots[].Token`, `cfg.Router.Channels.Slack.Apps[].BotToken`, `cfg.Router.Channels.Slack.Apps[].AppToken`, `cfg.Router.Channels.Mattermost.Instances[].AccessToken`. When ANY such field is non-empty, the temp file MUST be written with mode `0o600`. This MUST upgrade a pre-existing `0o644` file the moment it gains a token. The function MUST NOT silently inherit a wider mode under these conditions.
+`UpdateCfgFile` SHALL detect whether the configuration being written contains any token-bearing field — at minimum `cfg.Router.Channels.Telegram.Bots[].Token`, `cfg.Router.Channels.Slack.Apps[].BotToken`, `cfg.Router.Channels.Slack.Apps[].AppToken`, `cfg.Router.Channels.Mattermost.Instances[].AccessToken`. When ANY such field is non-empty, the temp file MUST be written with mode `0o600`. This MUST upgrade a pre-existing `0o644` file the moment it gains a token.
+
+#### Scenario: Existing 0o644 install gains a token
+
+**Background for all scenarios in this requirement**
+
+The function MUST NOT silently inherit a wider mode under these conditions.
 
 For configs without secrets, `UpdateCfgFile` MUST preserve the existing file mode via `os.Stat` before writing the temp file. For new files (no existing target), the default mode MUST be `0o600`.
 
-#### Scenario: Existing 0o644 install gains a token
+**Example**
 
 - **WHEN** an operator with `.opencode.json` at `0o644` (no tokens) calls `POST /identities/telegram` with a valid bot token
 - **THEN** after the call returns, `stat .opencode.json` reports mode `0o600`

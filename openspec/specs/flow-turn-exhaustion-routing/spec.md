@@ -41,7 +41,13 @@ For a step with `on_turns_exhausted: fail`, a run that ended on its turn budget
 loop, consuming one `fallback.retry` attempt. This SHALL NOT require the run to
 have produced a usable `struct_output`: a run that ended in prose only, and a
 run on a step declaring no `output.schema` at all, each complete the step
-silently today and so are equally in scope. Only the schema-bearing run that
+silently today and so are equally in scope.
+
+#### Scenario: The retry arrives framed as a continuation
+
+**Background for all scenarios in this requirement**
+
+Only the schema-bearing run that
 produced neither a document nor prose is excluded, being already a retryable
 failure on its own path.
 
@@ -59,7 +65,7 @@ direct the agent to inspect the working tree rather than trust its summary,
 finish only what remains, and avoid duplicating commits, branches or merge
 requests; it SHALL carry the original prompt for the task's goal and arguments.
 
-#### Scenario: The retry arrives framed as a continuation
+**Example**
 - **GIVEN** a step retried after turn exhaustion
 - **WHEN** the retry attempt is issued
 - **THEN** its prompt directs the agent to continue unfinished work rather than restart, and still contains the original step prompt
@@ -102,7 +108,13 @@ top-level fields of the exhausted run's `struct_output` document SHALL be merged
 into the args the fallback step receives, using the same shallow merge the
 completion path applies. Merging SHALL be best-effort: a document that is absent,
 unparseable, or not a JSON object SHALL leave the args unchanged. Failures other
-than turn exhaustion carry no document and SHALL be unaffected. When the
+than turn exhaustion carry no document and SHALL be unaffected.
+
+#### Scenario: Salvage step sees what the cut-off run reported
+
+**Background for all scenarios in this requirement**
+
+When the
 exhausted run produced prose instead of a document, that prose SHALL be carried
 in the step's recorded failure, which the fallback step receives as its
 previous-step output.
@@ -113,7 +125,7 @@ the flow-state channel and the pubsub broker by the time the merge occurs, so
 writing to it would be an unsynchronised mutation of a published value and
 would retroactively misreport the args the step ran with.
 
-#### Scenario: Salvage step sees what the cut-off run reported
+**Example**
 - **GIVEN** an exhausted run whose document carries a `summary` naming unpushed commits and one entry in `gitlab_links`
 - **WHEN** the step routes to its fallback step
 - **THEN** that step's args carry both fields, alongside the inbound args
@@ -142,13 +154,19 @@ runs in a fresh workspace where the step's half-finished working tree no longer
 exists.
 
 Further, a step in which ANY attempt ended on its turn budget SHALL NOT park,
-even when its final attempt ended on a genuinely transient provider error. The
+even when its final attempt ended on a genuinely transient provider error.
+
+#### Scenario: A resume_after step does not park on exhaustion
+
+**Background for all scenarios in this requirement**
+
+The
 retries the opt-in buys are themselves additional chances to draw such an
 error, so selecting the park from the final attempt's error alone would make
 opting in raise the probability of the fresh-workspace loss it exists to
 prevent.
 
-#### Scenario: A resume_after step does not park on exhaustion
+**Example**
 - **GIVEN** a step with `resume_after: 30m` and `on_turns_exhausted: fail`
 - **WHEN** its final attempt ends on the turn budget
 - **THEN** the step reaches terminal `failed` and routes to `fallback.to`, and is not stored as `postponed`

@@ -5,7 +5,14 @@
 Defines the `monitor` tool — a process-spawning subprocess watcher that streams regex-matched lines back to the caller's session as synthetic notifications. The tool returns an immediate ack with `task_id` and `output_file`; matched lines are coalesced into per-window notifications (controlled by `min_interval_ms`) so a burst doesn't flood the session. Output of the underlying command (stdout + stderr merged) is teed to the output file in full so the agent can `Read` the complete log at any time. The monitor stops when (a) the subprocess exits naturally, (b) `max_events` notifications have been fired (subprocess SIGTERMed), or (c) `taskstop` is called. A terminal notification (`completed` / `failed` / `killed`) always fires.
 ## Requirements
 ### Requirement: Monitor tool registration and input schema
-The system SHALL register a top-level tool named `monitor`. Its input schema MUST be:
+
+The system SHALL register a top-level tool named `monitor`.
+
+#### Scenario: Legacy argv mode
+
+**Background for all scenarios in this requirement**
+
+Its input schema MUST be:
 
 - `command` (string, optional): a shell command executed with `bash -c`, like background bash
 - `cmd` (string, optional): a direct executable, resolved by path or `PATH`
@@ -22,7 +29,7 @@ exactly one nonempty execution mode and reject combining `command` with `cmd` or
 The legacy `cmd`/`args` mode, including `cmd: "bash", args: ["-c", "..."]`, MUST remain
 accepted without interpreting argv as shell syntax.
 
-#### Scenario: Legacy argv mode
+**Example**
 - **WHEN** the agent invokes `monitor` with `{cmd: "kubectl", args: ["logs", "-f", "my-pod"], pattern: "ERROR|FATAL"}`
 - **THEN** the tool spawns the executable directly with the supplied argv
 
@@ -52,6 +59,13 @@ accepted without interpreting argv as shell syntax.
 - **THEN** the monitor stops itself after firing 200 `monitor-event` notifications
 
 ### Requirement: Monitor spawn and ack
+
+The monitor SHALL acknowledge the process it launches.
+
+#### Scenario: Successful spawn
+
+**Background for all scenarios in this requirement**
+
 On invocation, the monitor tool SHALL:
 1. Validate the input (including compiling `pattern` as `regexp.Compile`); return a validation error if the regex is invalid.
 2. Allocate a task ID with `monitor_` prefix and an output file under `<data.dir>/tasks/<task_id>.out`.
@@ -69,7 +83,7 @@ wait behavior is mode-dependent as specified in `yield-tool`.
 If `yield` is unavailable under a legacy tool allowlist, the ack SHALL retain
 ending the turn as a supported fallback with the same mode-specific behavior.
 
-#### Scenario: Successful spawn
+**Example**
 - **WHEN** a valid monitor call is made
 - **THEN** the tool returns within milliseconds with an ack containing the task_id; the subprocess continues running in the background
 
@@ -91,7 +105,14 @@ ending the turn as a supported fallback with the same mode-specific behavior.
 - **THEN** the ack still contains `task_id:`, `output_file:`, `cmd:`, `pattern:`, `min_interval_ms:` and `max_events:` lines
 
 ### Requirement: Coalesce-window batching
-While a monitor task is running, the system SHALL collect matched lines into a per-monitor in-memory buffer. A ticker with period `min_interval_ms` SHALL fire once per window. On each tick:
+
+While a monitor task is running, the system SHALL collect matched lines into a per-monitor in-memory buffer. A ticker with period `min_interval_ms` SHALL fire once per window.
+
+#### Scenario: Burst is coalesced
+
+**Background for all scenarios in this requirement**
+
+On each tick:
 - If the buffer is empty, do nothing.
 - Otherwise, drain the buffer atomically into a local slice; reset the buffer; call `task.EnqueueTaskCompletion` with `Status: StatusMonitorEvent`, `Content` formatted as:
   ```
@@ -102,7 +123,7 @@ While a monitor task is running, the system SHALL collect matched lines into a p
   ```
   where `<N>` is the count and lines preserve the original order.
 
-#### Scenario: Burst is coalesced
+**Example**
 - **WHEN** during a single 5000ms window the subprocess emits 12 lines matching `pattern`
 - **THEN** the next tick fires exactly one `monitor-event` notification carrying all 12 lines in order
 
@@ -123,24 +144,36 @@ while reports arrive and `yield` alone when idle.
 
 For one outcome it SHALL prefer background bash with a finite waiter that exits on
 success or failure. `monitor` with `max_events: 1` SHALL remain an allowed alternative.
+
+#### Scenario: Model receives actionable waiting guidance
+
+**Background for all scenarios in this requirement**
+
 Patterns or scripts SHALL cover failure as well as success. Sleeping within a shell
 polling script is acceptable; repeatedly calling model tools to poll or sleep is not.
 
-#### Scenario: Model receives actionable waiting guidance
+**Example**
 
 - **WHEN** the runtime exposes the monitor tool
 - **THEN** its description SHALL distinguish a finite single-outcome waiter from a streaming watch
 - **AND** it SHALL explain success/failure coverage, pipeline buffering, and how an idle agent yields
 
 ### Requirement: Event-cap enforcement
-The monitor task SHALL count the number of `monitor-event` notifications it has fired. When the count reaches `max_events`, the monitor MUST:
+
+The monitor task SHALL count the number of `monitor-event` notifications it has fired.
+
+#### Scenario: Cap is reached during a chatty stream
+
+**Background for all scenarios in this requirement**
+
+When the count reaches `max_events`, the monitor MUST:
 1. Cancel the coalesce ticker.
 2. Drain any remaining buffered lines into one final `monitor-event` notification (subject to the cap; if the cap is exactly reached, the drain is skipped).
 3. Send SIGTERM to the subprocess.
 4. Wait for subprocess exit.
 5. Fire a TERMINAL `StatusKilled` notification with summary "Monitor stopped: max_events reached (<max_events>)".
 
-#### Scenario: Cap is reached during a chatty stream
+**Example**
 - **WHEN** `max_events: 50` and the 50th `monitor-event` notification fires
 - **THEN** the next tick is cancelled, the subprocess is terminated, and a `StatusKilled` notification is injected with the "max_events reached" summary
 
@@ -177,12 +210,18 @@ The output file under `<data.dir>/tasks/<task_id>.out` SHALL contain the COMPLET
 - **THEN** no `monitor-event` notification fires, but the output file contains all 100 INFO lines; `Read` returns the full content
 
 ### Requirement: Permission gate at spawn time only
+
 The `monitor` tool's spawn-time permission MUST be checked against the `monitor` permission rule key (default `ask`). Once the spawn is approved, all subsequent events (per-event notifications, terminal notification) MUST NOT trigger further permission checks. The terminal kill-on-cap or kill-on-stop similarly does not require a fresh permission check.
 
 Shell mode MUST use the entire `command` string for permission evaluation and display.
-Legacy argv mode MUST retain its existing `cmd` permission input.
 
 #### Scenario: Permission denied at spawn
+
+**Background for all scenarios in this requirement**
+
+Legacy argv mode MUST retain its existing `cmd` permission input.
+
+**Example**
 - **WHEN** the agent invokes `monitor` and the user/policy denies
 - **THEN** no subprocess is spawned; no task is registered; no output file is created; an error tool result returns
 
@@ -194,6 +233,10 @@ Legacy argv mode MUST retain its existing `cmd` permission input.
 
 A `monitor` task has indefinite lifetime by design — it streams events until the spawned subprocess exits, until `max_events` is reached, or until `taskstop` is called explicitly. In non-interactive mode (`agent.RunWith(..., NonInteractive: true)`), monitor tasks SHALL be treated identically to `bash run_in_background` and `task async` tasks: included in the end-of-turn wait set, NOT auto-killed at turn end.
 
+#### Scenario: First event resumes a flow step before the monitor exits
+
+**Background for all scenarios in this requirement**
+
 The rationale: monitor's primary use case in flow-driven execution is "wait for event X in a stream" (e.g. wait for an external CI pipeline to emit a `BUILD_COMPLETED` line). Auto-killing monitors would force agents to fall back to blocking `bash sleep` loops — the exact anti-pattern monitor was designed to replace.
 
 To bound a monitor's lifetime in non-interactive contexts the agent SHALL use one of:
@@ -204,7 +247,7 @@ To bound a monitor's lifetime in non-interactive contexts the agent SHALL use on
 
 If none of the above applies AND the flow step has no `timeout`, the wait blocks until the orchestrator's surrounding context cancels. The synthetic Assistant timeout note (see `background-tasks` spec delta) will be injected and visible to the model on any subsequent invocation.
 
-#### Scenario: First event resumes a flow step before the monitor exits
+**Example**
 
 - **GIVEN** a monitor shell emits `ERROR-LINE` and then waits for a sandbox release file
 - **AND** the caller subscribes to `Registry.WatchSession` before starting the monitor
@@ -251,11 +294,17 @@ and will re-spawn or fall back to polling — the observed failure mode was a se
 on the same file 16s after the first, two `tasklist` calls, then a `sleep`.
 
 `tasklist` output for a `kind=monitor` task SHALL therefore include a count of lines
-scanned since spawn, alongside the existing state and event information. The counter is
+scanned since spawn, alongside the existing state and event information.
+
+#### Scenario: tasklist reports scanned lines for a silent monitor
+
+**Background for all scenarios in this requirement**
+
+The counter is
 observability only: it MUST NOT affect stall detection, MUST NOT bound the monitor's
 lifetime, and MUST NOT trigger any notification.
 
-#### Scenario: tasklist reports scanned lines for a silent monitor
+**Example**
 
 - **WHEN** a monitor has consumed input lines but matched none
 - **AND** `tasklist` is called

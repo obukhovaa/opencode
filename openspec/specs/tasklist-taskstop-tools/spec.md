@@ -5,9 +5,16 @@
 Defines two control-plane tools for the background-tasks system: the read-only `tasklist` and the synchronous-kill `taskstop`. Both are session-scoped: `tasklist` returns only tasks belonging to the caller's session, and `taskstop` refuses cross-session kills. The descriptions registered with the tool registry explicitly direct the agent NOT to use `tasklist` as a polling loop — completion notifications arrive automatically when a background task finishes. `taskstop` is synchronous: it blocks until the SIGTERM (or context cancel for subagent tasks) has been sent, the process has exited (with a 5s SIGTERM→SIGKILL escalation), AND the synthetic `killed` completion has been written. Permission keys: `tasklist` defaults to `allow` (read-only observability), `taskstop` defaults to `ask`.
 ## Requirements
 ### Requirement: `tasklist` tool registration and behavior
-The system SHALL register a new top-level tool named `tasklist`. The tool MUST be read-only and MUST list the background tasks belonging to the current session AND to sessions whose parent is the current session (one level of descent) — the same scope the foreground-wait redirect uses. Child-owned rows MUST be marked as such so the model can tell them apart. Tasks belonging to any other session, including parallel sibling steps of the same flow, MUST NOT be listed. Its input schema accepts an optional `state` filter (`running` | `completed` | `failed` | `killed` | `all`, default `all`) and an optional `limit` (int, default 50, max 200).
+
+The system SHALL register a new top-level tool named `tasklist`. The tool MUST be read-only and MUST list the background tasks belonging to the current session AND to sessions whose parent is the current session (one level of descent) — the same scope the foreground-wait redirect uses. Child-owned rows MUST be marked as such so the model can tell them apart. Tasks belonging to any other session, including parallel sibling steps of the same flow, MUST NOT be listed.
 
 #### Scenario: Empty session
+
+**Background for all scenarios in this requirement**
+
+Its input schema accepts an optional `state` filter (`running` | `completed` | `failed` | `killed` | `all`, default `all`) and an optional `limit` (int, default 50, max 200).
+
+**Example**
 - **WHEN** the agent invokes `tasklist` in a session with no background tasks
 - **THEN** the tool returns a ToolResult with the literal phrase "No background tasks for this session"
 
@@ -40,9 +47,16 @@ The `tasklist` tool SHALL read the registry under its `RLock`. The returned list
 - **THEN** the returned snapshot shows the task as either `running` (transition not yet visible) or `completed` (transition visible) — never both
 
 ### Requirement: `taskstop` tool registration and behavior
-The system SHALL register a new top-level tool named `taskstop`. Its input schema requires `task_id` (string). The tool MUST verify that the task is owned by the caller's session or by a session whose parent is the caller (one level of descent) before proceeding; a kill targeting any other session MUST be refused. This mirrors the foreground-wait redirect's scope: the redirect can block the caller on a child-owned task, so the caller MUST be able to observe and cancel that task — otherwise it is blocked on work it has no way to escape.
+
+The system SHALL register a new top-level tool named `taskstop`. Its input schema requires `task_id` (string). The tool MUST verify that the task is owned by the caller's session or by a session whose parent is the caller (one level of descent) before proceeding; a kill targeting any other session MUST be refused.
 
 #### Scenario: Successful kill of a running task
+
+**Background for all scenarios in this requirement**
+
+This mirrors the foreground-wait redirect's scope: the redirect can block the caller on a child-owned task, so the caller MUST be able to observe and cancel that task — otherwise it is blocked on work it has no way to escape.
+
+**Example**
 - **WHEN** the agent invokes `taskstop` with the `task_id` of a running bash background task in its own session
 - **THEN** the registry's `Kill(taskID)` is invoked, the subprocess receives SIGTERM, a synthetic `Status: StatusKilled` completion notification is injected, and the tool returns a ToolResult confirming "Task <id> killed"
 

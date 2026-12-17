@@ -5,9 +5,15 @@ Guarantees the one-Run-per-session invariant **process-wide**: at most one `agen
 ## Requirements
 ### Requirement: Session-run slots are process-global and atomically acquired
 
-The system SHALL maintain a single process-global session-run ledger shared by every `agent.Service` instance. `RunWith` MUST claim the session's slot with one atomic acquire (claim-if-absent) before starting the run goroutine, and MUST return `ErrSessionBusy` without side effects when the slot is already held by ANY holder on ANY instance. The slot MUST be released when the run goroutine exits — on success, error, cancellation, and panic alike — and the release MUST be the last cleanup step, so no per-instance bookkeeping entry outlives the global slot.
+The system SHALL maintain a single process-global session-run ledger shared by every `agent.Service` instance. `RunWith` MUST claim the session's slot with one atomic acquire (claim-if-absent) before starting the run goroutine, and MUST return `ErrSessionBusy` without side effects when the slot is already held by ANY holder on ANY instance.
 
 #### Scenario: Second instance cannot run a busy session
+
+**Background for all scenarios in this requirement**
+
+The slot MUST be released when the run goroutine exits — on success, error, cancellation, and panic alike — and the release MUST be the last cleanup step, so no per-instance bookkeeping entry outlives the global slot.
+
+**Example**
 
 - **GIVEN** a flow step's agent instance has an in-flight `RunWith` on session S
 - **WHEN** a different agent instance (e.g. the active/primary agent, via task auto-resume or the bridge dispatcher) calls `Run` on S

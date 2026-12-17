@@ -6,15 +6,22 @@ stream loop can no longer replay it: the agent loop resends the turn once (CD-54
 
 ## Requirements
 ### Requirement: A turn whose model stream the peer reset is resent once
+
 When a turn's model call fails because the peer reset the HTTP/2 stream with a code the
 provider stream loops treat as retryable (`INTERNAL_ERROR`, `REFUSED_STREAM`,
 `ENHANCE_YOUR_CALM`, `NO_ERROR`, received from the peer), the agent loop SHALL delete
 the partial assistant message and send the same message history again, once per turn,
 after a short pause. If the delete fails, the partial message SHALL be closed as a
-failed turn's message is. Only an error from the model's response stream qualifies, so
-no tool of the failed call has run.
+failed turn's message is.
 
 #### Scenario: A reset after partial output is resent
+
+**Background for all scenarios in this requirement**
+
+Only an error from the model's response stream qualifies, so
+no tool of the failed call has run.
+
+**Example**
 - **WHEN** a model call streams a delta and then ends in a peer `RST_STREAM INTERNAL_ERROR`
 - **THEN** the partial assistant message is deleted, the same history is sent once more, and the run continues on that response
 

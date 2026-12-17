@@ -23,13 +23,19 @@ its markdown frontmatter. When it is `false` or absent, `question` calls SHALL b
 
 For an agent with `answerBeforeQuestion: true`, in a session whose questions reach a person, the runtime SHALL decide for each `question` call, in call order, whether it is shown, held back or dropped.
 
-A call whose `message` argument is non-blank SHALL be shown. Otherwise the runtime SHALL hold the call back when, in the window since the person's latest message (the current assistant message's earlier calls included), some call of a tool other than `question` has no visible text after it. Visible text is a non-blank text part in a later assistant message, or a later `question` call that carried a non-blank `message` and was not held back or dropped. Text written in the same assistant message as a call does not count as after it.
+A call whose `message` argument is non-blank SHALL be shown. Otherwise the runtime SHALL hold the call back when, in the window since the person's latest message (the current assistant message's earlier calls included), some call of a tool other than `question` has no visible text after it.
+
+#### Scenario: Answer only in reasoning, then an offer (CD-5992)
+
+**Background for all scenarios in this requirement**
+
+Visible text is a non-blank text part in a later assistant message, or a later `question` call that carried a non-blank `message` and was not held back or dropped. Text written in the same assistant message as a call does not count as after it.
 
 A held-back call SHALL NOT run. The runtime SHALL answer it with a non-error tool result telling the model that the question was not shown, that its thinking and any text before the call may not have reached the person, and that it should call `question` again with its answer in `message`.
 
 Messages the runtime injects on the agent's behalf (synthetic messages, such as background task completions) are not the person's messages and do not start a new window.
 
-#### Scenario: Answer only in reasoning, then an offer (CD-5992)
+**Example**
 
 - **WHEN** after the person's message the agent calls `read_onboarding_status`, then emits an assistant message with reasoning, no text and a `question` call without `message`
 - **THEN** the question is not shown to the person
@@ -116,9 +122,15 @@ The `question` tool SHALL accept an optional string argument `message`. When the
 
 ### Requirement: Hold-backs are bounded since the person last saw an answer
 
-The guard SHALL count the `question` calls it held back or dropped since the person last saw an answer: since the latest visible text in the window since the person's latest message, or the window's start when there is none. A round the model recovered from (visible text, or a shown `question` with a `message`) SHALL NOT count toward the bound. A call the guard would hold back once three are counted SHALL be dropped instead: it SHALL NOT run, it SHALL be answered with a non-error tool result telling the model that the question is shown only with its answer in `message`, that it should call `question` again with `message` or give its answer as its final reply, and that another `question` without `message` ends its turn, and the runtime SHALL log a warning. A call the guard would hold back once a drop is counted SHALL NOT run either: it SHALL be answered with a non-error tool result saying the turn was ended, the runtime SHALL log a warning, and the run SHALL end after that message's tool results without another model call. A `question` with a non-blank `message` SHALL still be shown after a drop. Held-back and dropped calls SHALL NOT count as progress and SHALL NOT reset loop detection. Nothing is persisted beyond the tool results in the session.
+The guard SHALL count the `question` calls it held back or dropped since the person last saw an answer: since the latest visible text in the window since the person's latest message, or the window's start when there is none. A round the model recovered from (visible text, or a shown `question` with a `message`) SHALL NOT count toward the bound.
 
 #### Scenario: Model ignores the hint
+
+**Background for all scenarios in this requirement**
+
+A call the guard would hold back once three are counted SHALL be dropped instead: it SHALL NOT run, it SHALL be answered with a non-error tool result telling the model that the question is shown only with its answer in `message`, that it should call `question` again with `message` or give its answer as its final reply, and that another `question` without `message` ends its turn, and the runtime SHALL log a warning. A call the guard would hold back once a drop is counted SHALL NOT run either: it SHALL be answered with a non-error tool result saying the turn was ended, the runtime SHALL log a warning, and the run SHALL end after that message's tool results without another model call. A `question` with a non-blank `message` SHALL still be shown after a drop. Held-back and dropped calls SHALL NOT count as progress and SHALL NOT reset loop detection. Nothing is persisted beyond the tool results in the session.
+
+**Example**
 
 - **WHEN** after a lookup the model calls `question` without `message` four times, each in its own assistant message with no text
 - **THEN** the first three calls are held back and the fourth is dropped with the drop result and a warning

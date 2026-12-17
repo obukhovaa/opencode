@@ -15,11 +15,15 @@ the message's sender if `cfg.Router.QueueAcknowledgementsEnabled` is true. The
 acknowledgement SHALL identify that the message is queued and, when multiple messages are
 queued, its ordinal position (e.g. "queued — 2 messages ahead").
 
+#### Scenario: First message queues behind an in-flight run
+
+**Background for all scenarios in this requirement**
+
 This requirement covers only messages that reach the dispatcher's inbound channel while a
 run is in flight. Messages that enter the channel while no run is active start immediately
 and produce no acknowledgement.
 
-#### Scenario: First message queues behind an in-flight run
+**Example**
 
 - **GIVEN** a run is in flight for session S and `QueueAcknowledgementsEnabled` is true
 - **WHEN** an inbound message M arrives from peer P and is pushed to the channel
@@ -46,10 +50,16 @@ all platforms that support edit (Telegram, Slack, and Mattermost all do). The in
 update SHALL reflect the current queue position as earlier messages begin their runs and
 the sender's message moves up.
 
-No emoji-reaction primitives are used. The acknowledgement is a text message that is
-edited; no reaction-based design (👀 / ✅) is employed or required.
+No emoji-reaction primitives are used.
 
 #### Scenario: Queue drains; position updates in-place
+
+**Background for all scenarios in this requirement**
+
+The acknowledgement is a text message that is
+edited; no reaction-based design (👀 / ✅) is employed or required.
+
+**Example**
 
 - **GIVEN** peer P's message is queued at position 3 and their acknowledgement was sent
 - **WHEN** two earlier messages complete their runs (queue drains by 2)
@@ -94,10 +104,14 @@ This avoids a pointless "queued" flash for inbound messages that start within hu
 reaction time. If the run is still in flight after the threshold, the bridge sends the
 acknowledgement.
 
+#### Scenario: Message queues for a sub-threshold wait
+
+**Background for all scenarios in this requirement**
+
 The threshold is an internal implementation decision for v1 — it MAY be hardcoded at 2
 seconds and need not be config-exposed.
 
-#### Scenario: Message queues for a sub-threshold wait
+**Example**
 
 - **GIVEN** a run has been in flight for 0.5 seconds and one inbound queues
 - **WHEN** the run completes within the short-wait threshold
@@ -129,11 +143,15 @@ consistent with the existing `ToolUpdatesEnabled` precedent). When false or abse
 bridge behaves as before this change — no acknowledgements are sent, messages queue
 silently.
 
+#### Scenario: Field absent in .opencode.json
+
+**Background for all scenarios in this requirement**
+
 Adding this field to `RouterConfig` triggers all four CLAUDE.md schema obligations:
 (1) update `cmd/schema/main.go`, (2) regenerate `opencode-schema.json`, (3) update
 `docs/bridge.md`, (4) add a Viper round-trip unit test in `internal/config/`.
 
-#### Scenario: Field absent in .opencode.json
+**Example**
 
 - **GIVEN** `.opencode.json` contains a `router` section without `queueAcknowledgementsEnabled`
 - **THEN** the field defaults to false; no acknowledgements are sent; Viper's case-fold

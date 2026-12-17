@@ -42,11 +42,17 @@ continuation command in both text and rich tables. Default lists SHALL show
 conversation roots, with search or `--all` including flow steps. Current bindings
 SHALL be pinned once on the first unfiltered page. External visibility SHALL be
 filtered in SQL before pagination. External callers SHALL see only their own
-binding regardless of search, cursor or isolation settings. Visibility failures
+binding regardless of search, cursor or isolation settings.
+
+#### Scenario: Hidden rows are newest
+
+**Background for all scenarios in this requirement**
+
+Visibility failures
 SHALL fail closed to that binding. Prefix resolution and cron visibility SHALL
 not read the full session history.
 
-#### Scenario: Hidden rows are newest
+**Example**
 
 - **GIVEN** hundreds of newer external conversations and older visible roots
 - **WHEN** Slack, Telegram or Mattermost requests its first page

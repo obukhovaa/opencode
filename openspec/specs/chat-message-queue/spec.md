@@ -10,11 +10,17 @@ without violating the one-Run-per-session exclusivity invariant.
 When the user submits a message (Enter or Ctrl+S) while the session slot is held, the
 system SHALL enqueue the message and attachments in an in-memory, per-session FIFO queue
 and reset the textarea. The system MUST NOT show a warning toast for the discarded
-submission and MUST NOT persist the queued message to the database. The textarea reset is
+submission and MUST NOT persist the queued message to the database.
+
+#### Scenario: Second message submitted while agent is running
+
+**Background for all scenarios in this requirement**
+
+The textarea reset is
 a behavior change from today: previously, nothing happened and the text remained in the
 textarea; after this change the text moves into the queue and the input field is cleared.
 
-#### Scenario: Second message submitted while agent is running
+**Example**
 - **GIVEN** the agent is running on session S
 - **WHEN** the user types a message and presses Enter
 - **THEN** the message is appended to S's in-memory queue, the textarea is reset, and no
@@ -57,6 +63,10 @@ signal and MUST NOT surface it as a user-visible error. Each queued message MUST
 delivered as a separate `agent.Run` call (no coalescing), preserving the user's intent as
 N sequential conversational turns.
 
+#### Scenario: Drain after a run completes
+
+**Background for all scenarios in this requirement**
+
 The sole correctness mechanism preventing concurrent runs is the atomic slot acquisition
 inside `RunWith` (`acquireSessionSlot` `LoadOrStore`) and the `ErrSessionBusy` it returns
 to any loser. `IsSessionBusy` MAY be used as a non-authoritative poll to avoid a
@@ -64,7 +74,7 @@ pointless `Run` call when the session is observably busy, but MUST NOT be relied
 exclusivity — a race can make it return false while the slot is still held. The design
 MUST NOT introduce a check-then-act pattern around slot acquisition.
 
-#### Scenario: Drain after a run completes
+**Example**
 - **GIVEN** session S has queued messages [M1, M2] and the in-flight run just released
   the slot
 - **WHEN** the drain worker observes the slot is free
@@ -92,11 +102,17 @@ surface the error through the normal TUI error-reporting path. The error notific
 MUST carry attribution indicating the failure originated from a queued message, so the
 user understands this was not an interactive submission they just made. The drain worker
 MUST halt after surfacing the first such error — it MUST NOT attempt to deliver the
-remaining queued messages. The remaining queue MUST be preserved and visible in the queue
+remaining queued messages.
+
+#### Scenario: Provider error on a drained message
+
+**Background for all scenarios in this requirement**
+
+The remaining queue MUST be preserved and visible in the queue
 affordance, so the user can see how many messages were not delivered and choose to discard
 them or allow a subsequent drain (triggered by enqueuing a new message) to retry.
 
-#### Scenario: Provider error on a drained message
+**Example**
 - **GIVEN** the drain worker dequeues M1 and calls `agent.Run`
 - **WHEN** `agent.Run` returns a non-`ErrSessionBusy` error (e.g. a provider API or
   context-length error)
@@ -151,12 +167,16 @@ key binding that discards all queued messages for the active session in a single
 interaction. The discard key binding MUST be shown in the status or help bar while the
 queue is non-empty.
 
+#### Scenario: Queue indicator appears when session is busy and a message is queued
+
+**Background for all scenarios in this requirement**
+
 The indicator MUST NOT add a row to the chat view: it occupies the help bar's row and the
 help bar returns as soon as the queue is empty. The chat view's total height is fixed
 (viewport + working row + one status row), and any extra row is clipped by the container's
 MaxHeight — silently hiding whichever line is rendered last.
 
-#### Scenario: Queue indicator appears when session is busy and a message is queued
+**Example**
 - **GIVEN** session S is busy and has one queued message
 - **WHEN** the chat view renders
 - **THEN** an indicator showing "1 message queued" (or equivalent) is visible and no
@@ -186,10 +206,15 @@ the active session in delivery order. The viewer MUST read the queue at render t
 reflects deliveries that happen while it is open, MUST render each message as a bounded
 preview (single line, control sequences stripped) so a large paste cannot break the
 layout, and MUST offer discard-all from inside the viewer since it captures key presses.
+
+#### Scenario: Viewer lists queued messages
+
+**Background for all scenarios in this requirement**
+
 The binding MUST NOT be an alias of another key in terminals without the kitty keyboard
 protocol (ctrl+m is Enter, ctrl+i is Tab).
 
-#### Scenario: Viewer lists queued messages
+**Example**
 - **GIVEN** session S has three queued messages
 - **WHEN** the user presses the view binding
 - **THEN** a viewer opens listing all three previews in delivery order

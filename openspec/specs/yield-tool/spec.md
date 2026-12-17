@@ -48,12 +48,16 @@ steps, SHALL use this behavior. The wait SHALL subscribe before checking history
 and pending tasks, and continue immediately for available reports/input or no pending
 work. It SHALL use the run/step context deadline and preserve existing stall handling.
 
+#### Scenario: Streaming event resumes the flow run
+
+**Background for all scenarios in this requirement**
+
 After waking, the model SHALL receive the complete report/input and may continue
 independent work or yield again. Waking MUST NOT require all tasks to finish.
 Successful final return SHALL still require no pending exact-session background work
 and consumption of new reports/input, as defined in `background-tasks`.
 
-#### Scenario: Streaming event resumes the flow run
+**Example**
 
 - **GIVEN** a flow run has yielded while a monitor is active
 - **WHEN** a monitor-event commits before subprocess exit
@@ -92,11 +96,17 @@ context and yield only while registered exact-session background work remains.
 When the registry shows no active exact-session tasks, a valid yield SHALL explain
 that there is nothing to wait for and direct the agent to process results rather
 than yield or poll inventory again. A remote job SHALL require a registered
-background waiter. Shared background-wait guidance SHALL NOT direct agents to
+background waiter.
+
+#### Scenario: Completed task before yield
+
+**Background for all scenarios in this requirement**
+
+Shared background-wait guidance SHALL NOT direct agents to
 request reviewer feedback; interactive sessions and flow steps retain their own
 interaction instructions.
 
-#### Scenario: Completed task before yield
+**Example**
 
 - **GIVEN** the session's background task has completed before yield executes
 - **WHEN** the model calls yield
@@ -110,11 +120,17 @@ turns with pending work SHALL record a `background_wait` observation. Its numeri
 `suspended_ms` SHALL count only event suspension, excluding generation, compaction,
 question-tool time and report reads. Metadata SHALL identify the trigger, wake
 reason, report count and pending task counts by kind. Reports or inbox input
-already ready at the yield boundary SHALL record zero suspension. Ordinary end
+already ready at the yield boundary SHALL record zero suspension.
+
+#### Scenario: Subagent completes during suspension
+
+**Background for all scenarios in this requirement**
+
+Ordinary end
 turns without pending work SHALL NOT create wait observations. Telemetry SHALL NOT
 alter waiting, cancellation, interactive release or first-report resume behavior.
 
-#### Scenario: Subagent completes during suspension
+**Example**
 
 - **GIVEN** a flow agent yields with a pending async subagent
 - **WHEN** the completion report arrives

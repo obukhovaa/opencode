@@ -53,7 +53,13 @@ The bridge SHALL operate exclusively in `config.WorkingDirectory()`. The bridge 
 
 ### Requirement: Peer-to-session resolution
 
-For each inbound message the orchestrator SHALL resolve the peer (identified by `(project_id, channel, identity_id, peer_id)`) to an opencode session via `bridge_sessions`. Resolution rules:
+For each inbound message the orchestrator SHALL resolve the peer (identified by `(project_id, channel, identity_id, peer_id)`) to an opencode session via `bridge_sessions`.
+
+#### Scenario: First message from a new peer (user-initiated)
+
+**Background for all scenarios in this requirement**
+
+Resolution rules:
 
 1. If a binding row exists and `session_id IS NOT NULL`, use that session.
 2. If the row exists but `session_id IS NULL` (opencode garbage-collected the underlying session via FK `ON DELETE SET NULL`), create a fresh session and `UPDATE` the row.
@@ -61,7 +67,7 @@ For each inbound message the orchestrator SHALL resolve the peer (identified by 
    - If the bridge is in **router-initiated mode for this peer** (a session expects this peer but it hasn't been bound yet — see `chat-bridge-router-initiated` spec), the row is created at bind time, not at inbound time.
    - Otherwise (user-initiated DM with no prior context), create a new opencode session AND a new `bridge_sessions` row pointing at it.
 
-#### Scenario: First message from a new peer (user-initiated)
+**Example**
 
 - **WHEN** an inbound message arrives from a peer with no `bridge_sessions` row AND no prior `/router/bind` call has reserved this peer for a session
 - **THEN** the orchestrator creates a new opencode session via `internal/session` and inserts the `bridge_sessions` row with the new `session_id`
@@ -92,9 +98,15 @@ A single opencode `session_id` SHALL be allowed to appear in multiple `bridge_se
 
 ### Requirement: Outbound fan-out across all bound peers
 
-When the agent produces output for a session bound to N peers, the bridge SHALL fan the output out to every bound peer. Fan-out MUST cover **both text and any attachments uniformly** — a single agent turn that emits `FILE:/path/to/foo.pdf` alongside its text MUST result in every bound peer receiving both the text AND the file (subject to each platform's per-peer size limits). The fan-out MUST use a bounded parallel worker pool (cap 4) so that one slow peer cannot stall delivery to others. Per-peer failures (DM closed, user blocked, transport error, oversize file for one platform) MUST be logged with `lastError` + `lastFailureAt` on the corresponding `/router/health` identity entry and MUST NOT prevent delivery to remaining peers. The agent MUST NOT be informed of per-peer failures during the conversation.
+When the agent produces output for a session bound to N peers, the bridge SHALL fan the output out to every bound peer. Fan-out MUST cover **both text and any attachments uniformly** — a single agent turn that emits `FILE:/path/to/foo.pdf` alongside its text MUST result in every bound peer receiving both the text AND the file (subject to each platform's per-peer size limits). The fan-out MUST use a bounded parallel worker pool (cap 4) so that one slow peer cannot stall delivery to others.
 
 #### Scenario: Three reviewers, one fails
+
+**Background for all scenarios in this requirement**
+
+Per-peer failures (DM closed, user blocked, transport error, oversize file for one platform) MUST be logged with `lastError` + `lastFailureAt` on the corresponding `/router/health` identity entry and MUST NOT prevent delivery to remaining peers. The agent MUST NOT be informed of per-peer failures during the conversation.
+
+**Example**
 
 - **WHEN** the agent emits a message for a session bound to 3 reviewers and the second reviewer's DM channel was deleted by the user
 - **THEN** reviewers 1 and 3 receive the message; reviewer 2's failure is logged and surfaced in `/router/health`; the agent's next turn proceeds as normal
@@ -116,6 +128,12 @@ When the agent produces output for a session bound to N peers, the bridge SHALL 
 
 ### Requirement: Inbound attachments pinned to the source peer
 
+Inbound attachments SHALL remain bound to the peer that sent them.
+
+#### Scenario: Alice DMs the bot a PDF; Bob and Carol stay quiet
+
+**Background for all scenarios in this requirement**
+
 When inbound from one bound peer carries a file attachment (Slack `file_share`, Mattermost `post.files`, Telegram photo/document/audio/video), the bridge SHALL:
 
 1. Download the file to `<config.Data.Directory>/bridge/media/` (existing media store).
@@ -124,7 +142,7 @@ When inbound from one bound peer carries a file attachment (Slack `file_share`, 
 
 If the agent's subsequent turn wants to share the file with other reviewers, it MUST do so explicitly via a `FILE:` line or the `router_send` tool — both of which route through the standard outbound fan-out path.
 
-#### Scenario: Alice DMs the bot a PDF; Bob and Carol stay quiet
+**Example**
 
 - **WHEN** Alice (Slack DM `D012ALICE`) sends "Please review this" with a PDF attachment to a session also bound to Bob and Carol
 - **THEN** the agent receives the inbound as `[<@U01ALICE> via slack]: Please review this` with `attachments: [/workspace/.opencode/bridge/media/abc.pdf]`; Bob and Carol's DMs are unchanged
@@ -136,9 +154,15 @@ If the agent's subsequent turn wants to share the file with other reviewers, it 
 
 ### Requirement: Reviewer attribution envelope on inbound
 
-When inbound arrives from a peer bound to a session with multiple peers, the bridge SHALL prepend an attribution envelope to the text before pushing to the per-session dispatcher: `[<mention_handle or peerId> via <channel>]: <raw text>`. When the session has only one bound peer, the envelope MAY be omitted (single-reviewer flows don't need attribution; reviewer identity is unambiguous). The bridge's prompt-builder MUST strip echoed envelopes from outbound text so the attribution does not appear in agent-emitted messages.
+When inbound arrives from a peer bound to a session with multiple peers, the bridge SHALL prepend an attribution envelope to the text before pushing to the per-session dispatcher: `[<mention_handle or peerId> via <channel>]: <raw text>`. When the session has only one bound peer, the envelope MAY be omitted (single-reviewer flows don't need attribution; reviewer identity is unambiguous).
 
 #### Scenario: Attribution prepended in multi-reviewer case
+
+**Background for all scenarios in this requirement**
+
+The bridge's prompt-builder MUST strip echoed envelopes from outbound text so the attribution does not appear in agent-emitted messages.
+
+**Example**
 
 - **WHEN** Bob (mention_handle `<@U07BOB>`) replies "Looks good" in a session bound to 3 reviewers
 - **THEN** the agent receives the inbound as `[<@U07BOB> via slack]: Looks good`
@@ -183,7 +207,13 @@ The orchestrator MUST call `messages.SubscribeParts(ctx)` BEFORE invoking `agent
 
 ### Requirement: Per-`sessionId` dispatch goroutine with dual-channel select
 
-For each actively-bound `sessionId` the bridge SHALL run exactly **one** dispatcher goroutine that owns both inbound message dispatch and parts demultiplexing for that session. The dispatcher MUST use a single `select{}` over two channels:
+For each actively-bound `sessionId` the bridge SHALL run exactly **one** dispatcher goroutine that owns both inbound message dispatch and parts demultiplexing for that session.
+
+#### Scenario: Multi-reviewer simultaneous inbound serializes cleanly
+
+**Background for all scenarios in this requirement**
+
+The dispatcher MUST use a single `select{}` over two channels:
 
 | Channel | Capacity | Drop policy | Source |
 |---|---|---|---|
@@ -203,7 +233,7 @@ The per-attempt budget is intentionally distinct from the TUI drain worker's unb
 
 The dispatcher's lifecycle is tied to the binding: created on first `Bind(sessionId, ...)`, torn down on `Unbind(sessionId)` or when the bridge observes `session_id == NULL` (opencode GC'd the session via FK `ON DELETE SET NULL`).
 
-#### Scenario: Multi-reviewer simultaneous inbound serializes cleanly
+**Example**
 
 - **WHEN** Alice and Bob both reply within milliseconds for the same bound session
 - **THEN** their messages land on the per-session inbound channel in arrival order; the dispatcher processes Alice's full agent turn (terminal AgentEvent received) before pulling Bob's message; no `ErrSessionBusy` ever surfaces from bridge-internal serialization
@@ -271,13 +301,19 @@ cumulative input/output token usage. Where a provider report anchors the history
 context SHALL use that report plus the same local unsent-message estimate as
 compaction, without a provider request; estimated deltas SHALL be labelled. The
 context window and percentage SHALL use the bound session's agent/model rather
-than another session's process default. Unknown context and missing legacy
+than another session's process default.
+
+#### Scenario: Cached prompt dominates generation
+
+**Background for all scenarios in this requirement**
+
+Unknown context and missing legacy
 cumulative counters SHALL be identified rather than invented. Cached reads and
 writes SHALL count as input, never generated output. Cumulative usage SHALL
 include repeated calls and server-side passes, while context SHALL use only the
 last pass and its subsequent delta.
 
-#### Scenario: Cached prompt dominates generation
+**Example**
 - **WHEN** a last pass has 100 uncached input, 200 cache-write, 700 cache-read and 50 generated tokens
 - **THEN** its input/output split is 1,000/50 and its context is 1,050 tokens
 - **AND** repeating the call raises cumulative usage to 2,000/100 without doubling context occupancy
@@ -299,9 +335,13 @@ The bridge SHALL recognize the FILE: outbound convention in agent messages and r
 
 The bridge SHALL emit platform-appropriate typing indicators while a run is in flight for a session, and SHALL surface tool-call activity to the chat surface when `cfg.Router.ToolUpdatesEnabled` is true — as one progress card per run at `compact` verbosity, or as one card per tool call at `full`. Indicator emission MUST NOT block the inbound dispatch loop.
 
+#### Scenario: Tool updates enabled
+
+**Background for all scenarios in this requirement**
+
 A heartbeat turn (see the `bridge-heartbeat` capability) is the exception: the bridge SHALL NOT surface tool-call activity for it — no progress card and no per-call cards — whatever `cfg.Router.ToolUpdatesEnabled` and the verbosity are. Whether a part event belongs to a heartbeat turn SHALL be decided by the run that received it, so a heartbeat run's late event stays quiet and a human run's late event handled while a beat runs is surfaced.
 
-#### Scenario: Tool updates enabled
+**Example**
 
 - **WHEN** `cfg.Router.ToolUpdatesEnabled == true` and a tool transitions from `pending` to `running`
 - **THEN** the bridge reflects the transition on the chat surface — on the run's progress card at `compact`, which names the most recently started unfinished tool, or as a `🔧 <tool>#<id>` per-call card at `full`
@@ -330,7 +370,13 @@ A heartbeat turn (see the `bridge-heartbeat` capability) is the exception: the b
 
 A tool update is a PROGRESS INDICATOR, not a transcript. In the default `compact` verbosity, when `cfg.Router.ToolUpdatesEnabled` is true, the bridge SHALL post exactly one progress message per agent run and SHALL update that message in place as the run proceeds. It SHALL NOT post a message per tool call.
 
-The card SHALL be posted when the run starts, reading `Thinking...`. Each subsequent update SHALL carry the real number of tool calls completed so far in the run (`5 tool calls done`, `8 tool calls done`, …), the elapsed time since the card was created, and, when a call is known to be in flight, the name of the most recently started unfinished tool. When one or more calls have failed the card SHALL also carry the failure count and the most recent failure's reason, flattened to one line and rune-capped. When the run ends the card SHALL be updated one final time to a terminal state that names the total tool-call count and elapsed time, distinguishing a run that ended normally from one whose agent errored.
+The card SHALL be posted when the run starts, reading `Thinking...`.
+
+#### Scenario: Run start posts the card
+
+**Background for all scenarios in this requirement**
+
+Each subsequent update SHALL carry the real number of tool calls completed so far in the run (`5 tool calls done`, `8 tool calls done`, …), the elapsed time since the card was created, and, when a call is known to be in flight, the name of the most recently started unfinished tool. When one or more calls have failed the card SHALL also carry the failure count and the most recent failure's reason, flattened to one line and rune-capped. When the run ends the card SHALL be updated one final time to a terminal state that names the total tool-call count and elapsed time, distinguishing a run that ended normally from one whose agent errored.
 
 In `compact` the bridge SHALL NOT send tool ARGUMENTS or successful result BODIES to the chat surface; both are durably recorded in the session store (`messages.parts`) and in the telemetry backend, which is where investigation belongs.
 
@@ -342,7 +388,7 @@ A run that starts at `full` has no card, so a mid-run switch to `compact` leaves
 
 `cfg.Router.ToolUpdateVerbosity` selects the level: `compact` (default) or `full`, where `full` posts one card per tool call carrying the argument summary and a rune-capped result body. The values `verbose` and `debug` SHALL be accepted as aliases of `full`. An absent or unrecognised value SHALL resolve to `compact` — the quiet option is the fail-safe — and an unrecognised value SHALL be logged once at WARN.
 
-#### Scenario: Run start posts the card
+**Example**
 
 - **WHEN** a bound peer's message starts an agent run with `toolUpdatesEnabled: true` at `compact`
 - **THEN** one message reading `⏳ Thinking...` is posted to every bound peer whose adapter implements `MessageEditor`, before any tool call completes
@@ -391,9 +437,15 @@ A run that starts at `full` has no card, so a mid-run switch to `compact` leaves
 
 ### Requirement: Reviewers can switch tool-update verbosity at runtime
 
-The bridge SHALL expose a `/verbosity` chat command that reports the live verbosity and switches it between `compact` and `full`, accepting `verbose` and `debug` as aliases of `full`. The switch SHALL take effect for every bound session without a restart, and SHALL NOT be written back to `.opencode.json` — a reviewer enabling detail to watch one run MUST NOT silently reconfigure the deployment. A restart therefore returns to the configured value. An unknown mode SHALL be rejected with a usage reply and leave the live value unchanged.
+The bridge SHALL expose a `/verbosity` chat command that reports the live verbosity and switches it between `compact` and `full`, accepting `verbose` and `debug` as aliases of `full`. The switch SHALL take effect for every bound session without a restart, and SHALL NOT be written back to `.opencode.json` — a reviewer enabling detail to watch one run MUST NOT silently reconfigure the deployment. A restart therefore returns to the configured value.
 
 #### Scenario: Reviewer asks for detail mid-run
+
+**Background for all scenarios in this requirement**
+
+An unknown mode SHALL be rejected with a usage reply and leave the live value unchanged.
+
+**Example**
 
 - **WHEN** a reviewer sends `/verbosity full` on a bound peer while a run is in flight
 - **THEN** the bridge replies with the applied mode, and every subsequent tool call in that process — including on other bound sessions — renders a per-call card with argument and result detail until the mode is switched back or the process restarts; a progress card already open for the run keeps counting to its terminal state
@@ -419,6 +471,12 @@ When `opencode serve` restarts, any in-flight agent runs MUST be considered lost
 
 ### Requirement: Platform-native question UI
 
+The router SHALL present questions using the destination platform's native controls.
+
+#### Scenario: Slack peer + QuestionMode=interactive + single-option prompt
+
+**Background for all scenarios in this requirement**
+
 When `cfg.Router.QuestionMode == "interactive"` AND a question request from `question.Service` has exactly one prompt AND the prompt has at least one option, the bridge SHALL attempt to render the question using platform-native interactive UI:
 
 - **Slack**: `chat.postMessage` with an actions block containing one button per option.
@@ -429,7 +487,7 @@ Per-platform adapters that support platform-native question UI satisfy an option
 
 When `cfg.Router.QuestionMode != "interactive"` (default / empty / "disabled"), or when the question has more than one prompt, or when no options are present, the bridge SHALL skip the interactive path entirely and use the numbered-options text rendering for every peer.
 
-#### Scenario: Slack peer + QuestionMode=interactive + single-option prompt
+**Example**
 
 - **WHEN** the agent calls the `question` tool with a single prompt that has 2 options, and the session is bound to a Slack peer with `QuestionMode == "interactive"`
 - **THEN** the bridge calls Slack `chat.postMessage` with an actions block containing two buttons (one per option); the reviewer's click is normalized into an inbound whose Text equals the chosen option's label; `question.Service.Reply` is invoked with that label
@@ -477,6 +535,10 @@ run's terminal message. The relayed message SHALL start with a header line
 kept, followed by a newline and the message text. `FILE:` tokens SHALL be handled as
 they are for the terminal reply.
 
+#### Scenario: Text before a tool call
+
+**Background for all scenarios in this requirement**
+
 The bridge SHALL read the message from the session store when it receives the
 `ToolCall` part that carries the call's merged input (`Finished` and non-empty
 `Input`), and SHALL send the text before it emits anything else for that call. Parts
@@ -506,7 +568,7 @@ This relay SHALL run at every tool-update verbosity, including with tool updates
 disabled. It SHALL NOT change how tool calls, tool results or the progress card are
 rendered.
 
-#### Scenario: Text before a tool call
+**Example**
 
 - **WHEN** an assistant message with text ends in `tool_use` with one `bash` call
 - **THEN** the bridge posts `⌛ bash` followed by the text, once
@@ -573,11 +635,17 @@ flight, the bridge SHALL make sure the text of the session's latest assistant me
 has been relayed. If no path has posted it yet, the question router SHALL claim it and
 send it without blocking the router on the send. Whether the router sends it or
 another path is already sending it, the router SHALL wait for that post to finish, for
-at most 5 seconds, then post the widget. A send still running at that point SHALL NOT
+at most 5 seconds, then post the widget.
+
+#### Scenario: Text then widget
+
+**Background for all scenarios in this requirement**
+
+A send still running at that point SHALL NOT
 be cancelled; the text is still delivered, once. The router SHALL NOT create a
 dispatcher to do so.
 
-#### Scenario: Text then widget
+**Example**
 
 - **WHEN** the agent writes text and then calls `question`
 - **THEN** the chat shows `⌛ question` with the text, and then the question widget
@@ -593,6 +661,11 @@ The bridge's shared `runInboundLoop` (`service.go:426-438`) processes all sessio
 a single goroutine, calling `dispatchInbound` synchronously for each message. To prevent
 one stalled session from blocking dispatch to all others, `dispatchInbound`'s push to any
 per-session `d.inbound` channel MUST be non-blocking from the shared loop's perspective.
+
+#### Scenario: Session A full; session B dispatched without delay
+
+**Background for all scenarios in this requirement**
+
 When a session's `d.inbound` channel is full, the message SHALL be appended to a per-session
 in-memory overflow slice on `sessionDispatch` rather than blocking `runInboundLoop`. The
 per-session `run()` goroutine SHALL drain the overflow slice after each `handleInbound` call
@@ -603,7 +676,7 @@ the push path regardless of why a session's channel is full. "NEVER drop (back-p
 adapter instead)" refers to back-pressuring the per-adapter pump goroutine at the
 `s.inboundCh` (cap 64) level; it never meant the shared loop should block per-session.
 
-#### Scenario: Session A full; session B dispatched without delay
+**Example**
 
 - **GIVEN** session A's `d.inbound` channel is full (a long-running agent turn is in flight)
 - **WHEN** messages arrive for both session A and session B via `runInboundLoop`
@@ -659,14 +732,20 @@ the channel and SHALL emit one WARN log entry per dropped message (session ID, p
 a per-session summary count.
 
 In-chat notification to senders at shutdown is NOT required and MUST NOT be specced as even
-advisory. `Service.Stop()` cancels the service context before `tearDownDispatchers()` runs;
+advisory.
+
+#### Scenario: Shutdown with queued messages
+
+**Background for all scenarios in this requirement**
+
+`Service.Stop()` cancels the service context before `tearDownDispatchers()` runs;
 any adapter API call using that cancelled context returns immediately without reaching the
 platform. Speccing unreliable behavior produces tests that pass in timing-lucky runs and
 fail silently in production.
 
 Durability across process restarts is explicitly out of scope for this change.
 
-#### Scenario: Shutdown with queued messages
+**Example**
 
 - **GIVEN** session S's dispatcher has 3 messages in its inbound channel when
   `Service.Stop` is called
@@ -710,9 +789,15 @@ When a turn's peer is on the `external` channel, the agent SHALL tell the model 
 
 ### Requirement: MCP peer header
 
-An MCP server MAY declare `peerHeader`, the name of an HTTP header. A client started for a call made under a context carrying a bridge peer SHALL send that peer's id in that header, replacing any static header of the same name in any letter case, and SHALL NOT mutate the server's configured headers. A call whose context carries no peer SHALL send no value under that name beyond the static configuration. A peer id that is not a valid HTTP header value SHALL NOT fail the call: the call SHALL send no value under that name, static configuration included. Stdio servers receive no headers.
+An MCP server MAY declare `peerHeader`, the name of an HTTP header. A client started for a call made under a context carrying a bridge peer SHALL send that peer's id in that header, replacing any static header of the same name in any letter case, and SHALL NOT mutate the server's configured headers. A call whose context carries no peer SHALL send no value under that name beyond the static configuration.
 
 #### Scenario: Header sent from a bridge turn
+
+**Background for all scenarios in this requirement**
+
+A peer id that is not a valid HTTP header value SHALL NOT fail the call: the call SHALL send no value under that name, static configuration included. Stdio servers receive no headers.
+
+**Example**
 
 - **WHEN** a tool of a server with `peerHeader: "X-Peer-Id"` is called from a turn serving peer `t1:d1:c1`
 - **THEN** the server's requests carry `X-Peer-Id: t1:d1:c1`
@@ -734,9 +819,15 @@ An MCP server MAY declare `peerHeader`, the name of an HTTP header. A client sta
 
 ### Requirement: MCP peer author header
 
-An MCP server MAY declare `peerAuthorHeader`, the name of an HTTP header. A client started for a call made under a bridge turn SHALL send in that header the platform user id of the author of the inbound message that started the turn, as the bridge adapter received it, and SHALL NOT mutate the server's configured headers. A static header of that name, in any letter case, SHALL never be sent: a call whose context carries no author, or an author id that is not a valid HTTP header value, SHALL send no value under that name. Async subagents of the turn SHALL carry the same author. A configuration in which `peerAuthorHeader` is `Authorization`, equals the server's `peerHeader` or is also a `flowArgHeaders` name SHALL be refused at load. Stdio servers receive no headers.
+An MCP server MAY declare `peerAuthorHeader`, the name of an HTTP header. A client started for a call made under a bridge turn SHALL send in that header the platform user id of the author of the inbound message that started the turn, as the bridge adapter received it, and SHALL NOT mutate the server's configured headers.
 
 #### Scenario: Header sent from a bridge turn
+
+**Background for all scenarios in this requirement**
+
+A static header of that name, in any letter case, SHALL never be sent: a call whose context carries no author, or an author id that is not a valid HTTP header value, SHALL send no value under that name. Async subagents of the turn SHALL carry the same author. A configuration in which `peerAuthorHeader` is `Authorization`, equals the server's `peerHeader` or is also a `flowArgHeaders` name SHALL be refused at load. Stdio servers receive no headers.
+
+**Example**
 
 - **WHEN** a tool of a server with `peerAuthorHeader: "X-Peer-Author-Id"` is called from a turn started by a message of Slack user `U0123ABC`
 - **THEN** the server's requests carry `X-Peer-Author-Id: U0123ABC`
@@ -755,9 +846,15 @@ An MCP server MAY declare `peerAuthorHeader`, the name of an HTTP header. A clie
 
 An adapter MAY implement `MessageEditor`: `SendEditable` posts a plain-text message and returns an opaque token; `EditMessage` replaces that message's text in place. The three production adapters (Slack, Telegram, Mattermost) SHALL implement it, and their queued-acknowledgement methods SHALL be built on it so each platform has one edit path. The `external` relay adapter does not implement it.
 
-A peer whose adapter does not implement `MessageEditor` SHALL receive no rendered progress card. A tool failure no earlier update has delivered SHALL reach it once as the failure's one-line reason in plain text, unless the peer's adapter accepted that update as a `RunProgress`. That state carries the failure count and the most recent failure, as the card does: when several failures coalesce into one update, all are counted and only the last is named.
+A peer whose adapter does not implement `MessageEditor` SHALL receive no rendered progress card.
 
 #### Scenario: Relay channel receives progress state, not the card
+
+**Background for all scenarios in this requirement**
+
+A tool failure no earlier update has delivered SHALL reach it once as the failure's one-line reason in plain text, unless the peer's adapter accepted that update as a `RunProgress`. That state carries the failure count and the most recent failure, as the card does: when several failures coalesce into one update, all are counted and only the last is named.
+
+**Example**
 
 - **WHEN** a session is bound to a Slack peer and an `external` relay peer, and its run's progress card is updated
 - **THEN** the Slack message is edited in place and the relay receives one `progress` frame for the update and no text frame
@@ -784,11 +881,17 @@ A peer whose adapter does not implement `MessageEditor` SHALL receive no rendere
 
 ### Requirement: Relay peers receive structured run progress
 
-The bridge SHALL hand every state it renders for a run's progress card, as a `RunProgress`, to each bound peer whose adapter implements `ProgressRelayer` and not `MessageEditor`, with the session id on the context and with the card's own pacing, coalescing and ordering. The first state SHALL be the `Thinking...` state, and at most one terminal state SHALL be sent; a terminal state SHALL report no call in flight, as the card's terminal line does. A failed `SendProgress` SHALL be logged and not retried; the next state supersedes it, and a lost terminal state is not replaced, so delivery is best-effort.
+The bridge SHALL hand every state it renders for a run's progress card, as a `RunProgress`, to each bound peer whose adapter implements `ProgressRelayer` and not `MessageEditor`, with the session id on the context and with the card's own pacing, coalescing and ordering. The first state SHALL be the `Thinking...` state, and at most one terminal state SHALL be sent; a terminal state SHALL report no call in flight, as the card's terminal line does.
+
+#### Scenario: A run's states reach the relay
+
+**Background for all scenarios in this requirement**
+
+A failed `SendProgress` SHALL be logged and not retried; the next state supersedes it, and a lost terminal state is not replaced, so delivery is best-effort.
 
 A running state SHALL carry, as `CurrentToolDescription`, the `description` argument of the call `CurrentTool` names: the most recently started unfinished call. The value SHALL be used only when it is a JSON string; it SHALL be flattened to one line and trimmed, and a value longer than 120 runes SHALL be cut at 120 runes with `…` appended (at most 121 runes); otherwise it SHALL be empty. The argument SHALL be taken from a call to any tool, built-in or MCP, as given: the bridge SHALL NOT require or check that it is a short label, so it MAY hold written content rather than a summary of the call, and a consumer that shows it to end users is expected to filter by `CurrentTool`. Only the exact, case-sensitive key `description` SHALL be read. No other argument of the call SHALL be carried. A terminal state SHALL carry no description. The rendered card SHALL NOT change.
 
-#### Scenario: A run's states reach the relay
+**Example**
 
 - **WHEN** a run bound to an `external` peer starts at `compact`, calls `read`, then `bash`, which fails, and ends normally
 - **THEN** the relay receives progress states carrying the session id: the first `running` with nothing done, one with `read` in flight, and exactly one terminal state `ok` with two calls done, one failed, `bash` as the last failed tool, and nothing in flight
@@ -820,9 +923,15 @@ A running state SHALL carry, as `CurrentToolDescription`, the `description` argu
 
 ### Requirement: Relay progress frame
 
-The `external` adapter SHALL implement `ProgressRelayer` by POSTing a relay frame with `kind: "progress"` and a `progress` object carrying `status` (`running`, `ok` or `error`), `toolsDone`, `failed`, `running`, `currentTool`, `lastFailedTool`, `lastFailureReason` and `elapsedMs`, every key always present, and no `text`. The object SHALL also carry `currentToolDescription` when the state has one, and SHALL omit the key otherwise, so a frame without a description is unchanged. A non-202 response SHALL be a failed send, recorded on the adapter's status like any other.
+The `external` adapter SHALL implement `ProgressRelayer` by POSTing a relay frame with `kind: "progress"` and a `progress` object carrying `status` (`running`, `ok` or `error`), `toolsDone`, `failed`, `running`, `currentTool`, `lastFailedTool`, `lastFailureReason` and `elapsedMs`, every key always present, and no `text`. The object SHALL also carry `currentToolDescription` when the state has one, and SHALL omit the key otherwise, so a frame without a description is unchanged.
 
 #### Scenario: Frame shape
+
+**Background for all scenarios in this requirement**
+
+A non-202 response SHALL be a failed send, recorded on the adapter's status like any other.
+
+**Example**
 
 - **WHEN** the adapter relays a running state with two calls done and `grep` in flight after 72 seconds
 - **THEN** the POSTed frame has `kind: "progress"`, the session and job ids, and `progress` equal to `{status: "running", toolsDone: 2, failed: 0, running: 1, currentTool: "grep", lastFailedTool: "", lastFailureReason: "", elapsedMs: 72000}`
@@ -881,9 +990,15 @@ The system SHALL store the agent a session runs under in `sessions.agent_name`: 
 
 ### Requirement: Isolation of external sessions from chat session commands
 
-Unless `router.isolateExternalSessions` is `false`, the chat session commands SHALL NOT expose a session of an external conversation's run to a chat peer, unless it is that peer's current session. Such a session holds at least one binding on the `external` channel, or has the same root as a session that does; a session's root is its `root_session_id`, or its own id when that is unset, so the step sessions of one flow run share a root. Concretely, `/sessions` SHALL leave it out of the listing, `/session <id-prefix>` SHALL leave it out of prefix matching (so it is neither shown, switched into, nor named in an ambiguous-prefix listing), and `/crons` SHALL leave out its jobs. The set of such sessions SHALL be read with one store query per command, and a failed query SHALL hide every session except the caller's current one and log a WARN. When the setting is `false`, the commands SHALL behave as without it.
+Unless `router.isolateExternalSessions` is `false`, the chat session commands SHALL NOT expose a session of an external conversation's run to a chat peer, unless it is that peer's current session. Such a session holds at least one binding on the `external` channel, or has the same root as a session that does; a session's root is its `root_session_id`, or its own id when that is unset, so the step sessions of one flow run share a root.
 
 #### Scenario: Listing hides an external conversation
+
+**Background for all scenarios in this requirement**
+
+Concretely, `/sessions` SHALL leave it out of the listing, `/session <id-prefix>` SHALL leave it out of prefix matching (so it is neither shown, switched into, nor named in an ambiguous-prefix listing), and `/crons` SHALL leave out its jobs. The set of such sessions SHALL be read with one store query per command, and a failed query SHALL hide every session except the caller's current one and log a WARN. When the setting is `false`, the commands SHALL behave as without it.
+
+**Example**
 
 - **WHEN** isolation is on and a Slack peer bound to `S1` sends `/sessions` while session `E1` is bound to an `external` peer
 - **THEN** the listing shows `S1` and other sessions, and neither `E1`'s id nor its title
@@ -1009,9 +1124,15 @@ A Slack, Mattermost or Telegram identity with `disableCommands: true` SHALL refu
 
 ### Requirement: A question's message is posted before the question
 
-When a question request carries a non-blank message, the bridge SHALL post that message once per request, as a plain message, to every peer the question is routed to, before the question widget or text prompt and after any intermediate text the agent wrote before the call. When posting the message rewrites a binding to a thread, the question SHALL be posted to the rewritten peer. The bridge SHALL post it even when the request is no longer pending by the time the bridge handles it (the run was cancelled or the question was settled), and SHALL then post no question. On the external relay the message SHALL travel as an ordinary `message` frame ahead of the `question` frame; the frame schema is unchanged. A tool-call card SHALL NOT repeat the message.
+When a question request carries a non-blank message, the bridge SHALL post that message once per request, as a plain message, to every peer the question is routed to, before the question widget or text prompt and after any intermediate text the agent wrote before the call. When posting the message rewrites a binding to a thread, the question SHALL be posted to the rewritten peer.
 
 #### Scenario: Message then question
+
+**Background for all scenarios in this requirement**
+
+The bridge SHALL post it even when the request is no longer pending by the time the bridge handles it (the run was cancelled or the question was settled), and SHALL then post no question. On the external relay the message SHALL travel as an ordinary `message` frame ahead of the `question` frame; the frame schema is unchanged. A tool-call card SHALL NOT repeat the message.
+
+**Example**
 
 - **WHEN** a question request with a message reaches a bound session
 - **THEN** the peer receives the message, then the question

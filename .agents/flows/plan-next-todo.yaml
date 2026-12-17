@@ -126,7 +126,7 @@ flow:
         Description: ${args.chosen_item.description}
 
         Your job:
-        1. Use the openspec tooling (the /opsx:propose skill or the
+        1. Use the openspec tooling (the openspec-propose skill or the
            `openspec` CLI) to either find an existing change for this item
            or create a new one. Project lives under openspec/changes/.
         2. Iterate with the reviewer over chat until the change is ready
@@ -172,7 +172,7 @@ flow:
         - TODO.md updated:  ${args.todo_updated}
         - Validator green:  ${args.validator_passed}
 
-        The change is ready for a follow-up `/opsx:apply ${args.change_name}` run.
+        The change is ready for a follow-up `/openspec-apply-change ${args.change_name}` run.
 
     # Terminal — nothing left to plan.
     - id: nothing-to-do

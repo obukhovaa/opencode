@@ -29,9 +29,15 @@ The system SHALL expose a top-level configuration object `webFetch` with an inte
 
 ### Requirement: Oversized webfetch content is spilled to a file with a head+tail preview
 
-When a `webfetch` call's content exceeds the resolved cap, the system SHALL write the full content to a temp file in the process scratch directory and return, in place of the full content, a header followed by a byte-aligned head+tail excerpt of approximately one cap's worth of bytes. The header SHALL state the total byte size, name the temp file path, and instruct the agent to explore the file with the grep/read tools or sed in bash rather than re-fetching the URL. Content at or below the cap SHALL be returned unchanged with no file written. The returned response SHALL NOT be marked as an error. Each spill SHALL be logged with the URL, total size, resolved cap, and file path.
+When a `webfetch` call's content exceeds the resolved cap, the system SHALL write the full content to a temp file in the process scratch directory and return, in place of the full content, a header followed by a byte-aligned head+tail excerpt of approximately one cap's worth of bytes. The header SHALL state the total byte size, name the temp file path, and instruct the agent to explore the file with the grep/read tools or sed in bash rather than re-fetching the URL.
 
 #### Scenario: Content under the cap is unchanged
+
+**Background for all scenarios in this requirement**
+
+Content at or below the cap SHALL be returned unchanged with no file written. The returned response SHALL NOT be marked as an error. Each spill SHALL be logged with the URL, total size, resolved cap, and file path.
+
+**Example**
 
 - **WHEN** a fetched page's formatted content is no larger than the resolved cap
 - **THEN** the tool result contains the content verbatim and no temp file is written

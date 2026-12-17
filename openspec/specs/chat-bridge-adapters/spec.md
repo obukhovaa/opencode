@@ -22,6 +22,10 @@ MUST implement: private/public access mode per identity, mention extraction, med
 into the bridge media store, outbound text chunking, file upload, and reply-to-thread. The
 adapter MUST NOT use webhook mode (no inbound HTTP exposure required).
 
+#### Scenario: Long-poll loop
+
+**Background for all scenarios in this requirement**
+
 **Outbound prose text MUST be rendered as GitHub-Flavored Markdown (GFM) converted to
 Telegram HTML, not sent unparsed.** The `Send` method's outbound text part SHALL be
 converted via `internal/bridge/markdown.ToTelegramHTML` and sent with
@@ -72,7 +76,7 @@ retry, not a sticky per-adapter latch (each message's chunks attempt HTML conver
 fresh). A chunk MUST NEVER be dropped because of an HTML conversion or entity-parse
 failure.
 
-#### Scenario: Long-poll loop
+**Example**
 
 - **WHEN** the Telegram adapter starts for an identity with a valid token
 - **THEN** it begins long-polling `getUpdates`; received messages are normalized to the bridge's `Inbound` type and forwarded to the orchestrator
@@ -170,6 +174,10 @@ handle: `app_mention`, `message.im`, file uploads. Files via `files.upload`. Soc
 handshake retries and reconnects MUST rely on the library's built-in behavior rather than
 re-implementing in-process retry logic.
 
+#### Scenario: Bot mentioned in channel
+
+**Background for all scenarios in this requirement**
+
 **Outbound prose text MUST be rendered as GitHub-Flavored Markdown (GFM), not the legacy
 mrkdwn dialect.** `chat.postMessage` calls for agent-authored prose (the `Send` method's
 text part) SHALL construct one or more Block Kit `markdown` blocks
@@ -202,7 +210,7 @@ channel or timestamp), and latching on it would permanently downgrade formatting
 identity based on an ambiguous signal. A message MUST NEVER be dropped because of a
 block-construction or block-rendering failure.
 
-#### Scenario: Bot mentioned in channel
+**Example**
 
 - **WHEN** the Slack `app_mention` event arrives for the configured bot identity
 - **THEN** the adapter normalizes the event to an `Inbound` (stripping the bot mention) and forwards it to the orchestrator
@@ -278,9 +286,13 @@ block-construction or block-rendering failure.
 
 The Mattermost adapter SHALL connect to a Mattermost server via WebSocket and the REST API v4. The adapter MUST subscribe to `posted`, `post_edited`, and `post_deleted` events. Outbound text via REST `POST /api/v4/posts`; file attach via multipart upload to `POST /api/v4/files` followed by `POST /api/v4/posts` with `file_ids`. The adapter MUST implement an exponential-backoff reconnect loop with **1s → 30s, 20 attempts max**, matching the existing TS bridge behavior.
 
+#### Scenario: DM routing
+
+**Background for all scenarios in this requirement**
+
 The implementation MAY use either `github.com/mattermost/mattermost/server/public/model` (the official driver) or a hand-rolled HTTP + WebSocket client. The Go port chooses the hand-rolled path because the official lib pulls ~272 transitive dependencies (grpc, protobuf, mlog, msgpack, etc.) which busts the +15 MB binary growth budget for what amounts to a thin JSON-over-WebSocket protocol — the TS bridge already hand-rolls the equivalent contract.
 
-#### Scenario: DM routing
+**Example**
 
 - **WHEN** an inbound `posted` event arrives on a direct-message channel
 - **THEN** the adapter forwards it to the orchestrator without requiring a bot mention
@@ -336,6 +348,10 @@ Each adapter MUST be covered by a Go test suite that mirrors the scenario covera
 
 Each adapter MAY satisfy an optional `bridge.InteractiveQuestionSender` interface to render question-tool prompts using platform-native interactive UI. The interface is opt-in — adapters that do not satisfy it fall back to the bridge's numbered-options text rendering automatically. Adapters that DO satisfy it but fail at send time (missing scope, deprecated feature, network error) MUST return an error so the bridge's question router can retry with the text fallback for that peer.
 
+#### Scenario: Slack adapter implements InteractiveQuestionSender
+
+**Background for all scenarios in this requirement**
+
 The interface signature is:
 
 ```go
@@ -358,7 +374,7 @@ Per-adapter support status in v1:
 - **Telegram**: satisfies the interface via `sendMessage` + `reply_markup.inline_keyboard` (one row per choice).
 - **Mattermost** implements single-select buttons. The adapter SHALL use the trimmed `OPENCODE_BRIDGE_ACTION_URL_BASE`, falling back to the trimmed registrar URL when the override is blank. The registrar password signs the action token. Missing callback configuration or secret triggers the numbered-text fallback.
 
-#### Scenario: Slack adapter implements InteractiveQuestionSender
+**Example**
 
 - **WHEN** the bridge type-asserts a Slack adapter to `bridge.InteractiveQuestionSender`
 - **THEN** the assertion succeeds; calling `SendInteractiveQuestion` produces a `chat.postMessage` with a single actions block whose buttons match the supplied choices in order

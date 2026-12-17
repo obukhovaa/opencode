@@ -10,6 +10,10 @@ Defines the binding-first conversation model: `bridge.Service.Bind` / `Unbind` a
 
 The `internal/bridge` package SHALL expose a `Service.Bind(ctx, sessionId, peers []PeerRef) error` method that associates one or more peers with an opencode session. The method MUST be callable both from in-process callers (the flow engine, the in-process question/permission flows) and indirectly via the `POST /router/bind` HTTP endpoint (which calls this method internally).
 
+#### Scenario: In-process bind from flow engine
+
+**Background for all scenarios in this requirement**
+
 `Bind` MUST:
 
 1. Validate every `PeerRef` (recognized channel, configured identity, syntactically plausible peerId).
@@ -18,7 +22,7 @@ The `internal/bridge` package SHALL expose a `Service.Bind(ctx, sessionId, peers
 4. Start the per-`sessionId` dispatcher goroutine if it isn't already running.
 5. Return aggregated per-peer resolution results so the caller can log which peers were resolved.
 
-#### Scenario: In-process bind from flow engine
+**Example**
 
 - **WHEN** the flow engine calls `bridge.Service.Bind(ctx, "S", [PeerRef{slack, default, D1}])` on step entry
 - **THEN** the row is upserted, the dispatcher goroutine starts, and the call returns before the agent runs its first turn
@@ -53,9 +57,13 @@ The `internal/bridge` package SHALL expose `Service.Unbind(ctx, sessionId, peers
 
 The flow engine SHALL call `bridge.Service.Bind` synchronously **before** invoking the step's agent for any step with `interactive: true`. The peer reference(s) come from the resolved `interaction.target` flow-YAML field (single `PeerRef` or array). The bind MUST complete before the agent's first turn begins, so the first turn's output naturally fans out via the binding.
 
+#### Scenario: Auto-bind precedes agent run
+
+**Background for all scenarios in this requirement**
+
 If `bridge.Service.Bind` returns an error (channel disabled, peer resolution failed, all peers invalid), the step MUST fail fast — the agent's first turn MUST NOT execute, the flow status transitions to `failed` for that step, and `flow.step.failed` is emitted.
 
-#### Scenario: Auto-bind precedes agent run
+**Example**
 
 - **WHEN** an `interactive: true` step starts with `args.reviewer` set
 - **THEN** `bridge.Service.Bind` is invoked synchronously, the bridge row exists, and the dispatcher is started before `agent.Run` is called for the step
@@ -67,6 +75,12 @@ If `bridge.Service.Bind` returns an error (channel disabled, peer resolution fai
 
 ### Requirement: First message creates threads where needed (binding mutation)
 
+First message SHALL create threads where needed (binding mutation).
+
+#### Scenario: Slack channel binding mutates to channel+thread
+
+**Background for all scenarios in this requirement**
+
 For Slack channel peers (`C<id>` without thread-ts) and Mattermost channel peers (without `<rootPostId>`), the first outbound message creates a thread root. The bridge MUST capture the returned thread identifier (`ts` for Slack, `rootPostId` for Mattermost) and MUST mutate the `bridge_sessions.peer_id` value transactionally so that:
 
 - Subsequent outbound fan-out for the same session replies in the same thread (uses the mutated `peer_id` form).
@@ -74,7 +88,7 @@ For Slack channel peers (`C<id>` without thread-ts) and Mattermost channel peers
 
 The mutation MUST happen in the per-peer outbound goroutine, committed before that goroutine signals "delivery complete" for the message. If the mutation transaction fails, the binding is left at the pre-mutation peer ID; the next outbound for this session will create yet another thread (logged at warn level, acceptable degradation).
 
-#### Scenario: Slack channel binding mutates to channel+thread
+**Example**
 
 - **WHEN** session `S` is bound to peer `C0DEF456` (Slack channel, no thread) and the agent emits its first message
 - **THEN** the bridge posts to channel `C0DEF456`, the API returns `ts: "1700000123.000200"`, and the `bridge_sessions` row is updated so `peer_id == "C0DEF456|1700000123.000200"`
@@ -96,6 +110,12 @@ The mutation MUST happen in the per-peer outbound goroutine, committed before th
 
 ### Requirement: User-ID peer resolution to DM channels
 
+The router SHALL resolve a peer specified by user ID to the corresponding direct message channel.
+
+#### Scenario: Slack U-id resolved before bind
+
+**Background for all scenarios in this requirement**
+
 The bridge SHALL accept user-ID forms on `PeerRef.PeerID` and resolve them to DM channels before persistence:
 
 - **Slack**: `peerId` starting with `U` is a user ID. The bridge calls `conversations.open` (with `users: [peerId]`) to obtain a DM channel ID, substitutes it into the row before insert/upsert.
@@ -104,7 +124,7 @@ The bridge SHALL accept user-ID forms on `PeerRef.PeerID` and resolve them to DM
 
 The resolution result MUST be reported back to the caller (HTTP response or in-process return value) so the caller learns the actual peer_id used.
 
-#### Scenario: Slack U-id resolved before bind
+**Example**
 
 - **WHEN** `POST /router/bind` is called with `peers: [{channel: "slack", identity: "default", peerId: "U01ABC123"}]`
 - **THEN** the bridge calls `conversations.open`, obtains `D012345`, and the persisted row has `peer_id == "D012345"`; the HTTP response reports `{resolved: "D012345"}` for this peer
@@ -140,9 +160,13 @@ The bridge MUST NOT require an inbound message from a peer before that peer can 
 
 When a binding has a non-null `mention_handle` (or `interaction.mention` from the flow YAML), the bridge SHALL prepend the mention to the **first** outbound message for that binding only. Subsequent outbound messages within the same conversation do NOT repeat the mention prefix — thread notifications on Slack/Mattermost cover the role of pinging the user; on Telegram the bot is already in the user's DM context.
 
+#### Scenario: Mention prefixed on first message
+
+**Background for all scenarios in this requirement**
+
 The "first outbound" determination is per-binding, persisted via a `mention_consumed_at` column on `bridge_sessions` (NULLABLE timestamp; set to current time on first successful outbound). Once set, the prefix is not added again.
 
-#### Scenario: Mention prefixed on first message
+**Example**
 
 - **WHEN** a binding with `mention_handle == "<@U01ABC>"` is freshly created and the agent emits its first turn
 - **THEN** the outbound text is `<@U01ABC> <agent text>`; the `mention_consumed_at` column is set

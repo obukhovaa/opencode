@@ -19,7 +19,13 @@ The bridge SHALL NOT run heartbeat turns for a binding until a peer of that bind
 
 ### Requirement: The /heartbeat command configures the heartbeat without a model call
 
-The bridge SHALL handle `/heartbeat` as a chat command, without starting an agent run. It SHALL accept:
+The bridge SHALL handle `/heartbeat` as a chat command, without starting an agent run.
+
+#### Scenario: Turn on with a schedule
+
+**Background for all scenarios in this requirement**
+
+It SHALL accept:
 
 - no argument or `status`: report the state, interval, active hours, days, model, agenda file, last beat (time and outcome) and next beat;
 - `on` and `off`;
@@ -32,7 +38,7 @@ The bridge SHALL handle `/heartbeat` as a chat command, without starting an agen
 
 Several of these MAY be combined in one command (`/heartbeat on every 30m hours 05-21 days weekdays`). An invalid argument SHALL leave every setting unchanged and reply with the reason and a usage line. Every successful change SHALL reply with the resulting status. Times SHALL be shown in UTC with a `Z` suffix. A change SHALL NOT be undone by a scheduler pass or a beat that read the binding's row before the change: those write only the fields they own, and nothing when the state or settings changed since they read it.
 
-#### Scenario: Turn on with a schedule
+**Example**
 
 - **WHEN** a peer runs `/heartbeat on every 30m hours 05-21 days weekdays`
 - **THEN** the heartbeat is `on`, beats every 30 minutes from 05:00Z to 21:00Z on weekdays, and the reply names the next beat time
@@ -59,11 +65,17 @@ Several of these MAY be combined in one command (`/heartbeat on every 30m hours 
 
 ### Requirement: /heartbeat accepts natural language through the agent
 
-When the arguments of `/heartbeat` are not the exact form, and the active agent has the `heartbeat` tool, the bridge SHALL hand the request to the agent as an ordinary turn whose prompt carries the request and the current heartbeat status. The agent SHALL apply it with the `heartbeat` tool, whose typed settings (`state`, `every`, `hours`, `days`, `model`, `file`, `now`) SHALL be validated exactly like the exact form and SHALL apply to every chat binding of the calling session. When the active agent lacks the tool, the bridge SHALL reply with the parse error and the exact grammar instead.
+When the arguments of `/heartbeat` are not the exact form, and the active agent has the `heartbeat` tool, the bridge SHALL hand the request to the agent as an ordinary turn whose prompt carries the request and the current heartbeat status. The agent SHALL apply it with the `heartbeat` tool, whose typed settings (`state`, `every`, `hours`, `days`, `model`, `file`, `now`) SHALL be validated exactly like the exact form and SHALL apply to every chat binding of the calling session.
+
+#### Scenario: Schedule in the human's words
+
+**Background for all scenarios in this requirement**
+
+When the active agent lacks the tool, the bridge SHALL reply with the parse error and the exact grammar instead.
 
 The `heartbeat` tool SHALL be registered only for agents that explicitly enable it, and SHALL reach the bridge even when the agent's tool set was built before the bridge started.
 
-#### Scenario: Schedule in the human's words
+**Example**
 
 - **WHEN** a peer runs `/heartbeat every half hour on weekdays, 7 to 23 Oslo time` and the agent has the tool
 - **THEN** the agent receives the request with the current status, sets `every 30m`, the matching UTC hours and `days weekdays` with the tool, and replies with the resulting schedule
@@ -89,9 +101,15 @@ A heartbeat turn SHALL run in the binding's session through that session's dispa
 
 ### Requirement: Beats follow the schedule, defer when busy and coalesce missed beats
 
-A beat SHALL become due at `next_beat_at`. Each day's slots SHALL start at the start of the active hours (00:00 UTC without them) and repeat every interval while inside them, on active days only. Active hours and days SHALL be UTC and SHALL NOT follow daylight saving time. When a beat fires, the next slot SHALL be computed from the current time, so that beats missed while the process was down or the session was busy collapse into one. A due beat SHALL fire only while the current time is inside the active hours of an active day; a beat that comes due late outside them (a catch-up after downtime, or one a busy session held back) SHALL move to the next allowed slot without firing. A due beat SHALL wait, without being queued, while the session is running, a message is queued for it, an interactive flow step owns it, or another beat for the session is queued or running. A session bound to several chats SHALL get at most one beat per slot: when one of its bindings' beats fires or is skipped, the other due bindings of that session SHALL move to their next slot, and the report SHALL reach every bound chat like any reply.
+A beat SHALL become due at `next_beat_at`. Each day's slots SHALL start at the start of the active hours (00:00 UTC without them) and repeat every interval while inside them, on active days only. Active hours and days SHALL be UTC and SHALL NOT follow daylight saving time. When a beat fires, the next slot SHALL be computed from the current time, so that beats missed while the process was down or the session was busy collapse into one.
 
 #### Scenario: Busy session
+
+**Background for all scenarios in this requirement**
+
+A due beat SHALL fire only while the current time is inside the active hours of an active day; a beat that comes due late outside them (a catch-up after downtime, or one a busy session held back) SHALL move to the next allowed slot without firing. A due beat SHALL wait, without being queued, while the session is running, a message is queued for it, an interactive flow step owns it, or another beat for the session is queued or running. A session bound to several chats SHALL get at most one beat per slot: when one of its bindings' beats fires or is skipped, the other due bindings of that session SHALL move to their next slot, and the report SHALL reach every bound chat like any reply.
+
+**Example**
 
 - **WHEN** a beat comes due while the agent is answering a human message
 - **THEN** the beat is queued only after that run ends, and the human's message is never delayed by a beat
@@ -130,9 +148,13 @@ A beat SHALL become due at `next_beat_at`. Each day's slots SHALL start at the s
 
 Each beat's prompt SHALL name the agenda file (default `HEARTBEAT.md` in the working directory) and the current UTC time, and SHALL tell the agent to reply exactly `HEARTBEAT_OK` when nothing needs the human's attention. If the agenda file is missing, or holds only whitespace, markdown headings and empty list items, the beat SHALL be skipped without a model call and recorded as `skipped`.
 
+#### Scenario: No agenda file
+
+**Background for all scenarios in this requirement**
+
 When scheduled beats start being skipped for a reason (the binding's last outcome was not a skip for the same reason), the bridge SHALL post one notice to that binding naming the reason and how to fix it or turn the heartbeat off. Later skips for the same reason SHALL post nothing.
 
-#### Scenario: No agenda file
+**Example**
 
 - **WHEN** a beat comes due and `HEARTBEAT.md` does not exist
 - **THEN** no agent run starts, `/heartbeat status` shows the last beat as skipped, and the chat gets one `Heartbeat due at HH:MMZ skipped: HEARTBEAT.md does not exist. …` notice
@@ -144,9 +166,15 @@ When scheduled beats start being skipped for a reason (the binding's last outcom
 
 ### Requirement: Heartbeat turns are quiet unless there is something to say
 
-While a heartbeat turn runs, the bridge SHALL NOT post a queued acknowledgement, a progress card, tool-call cards or intermediate assistant text for it. Quietness SHALL belong to the heartbeat run itself: a part event of the heartbeat run SHALL stay quiet when it is handled after the run ended, and a part event of the run before the beat SHALL be rendered as usual when it is handled while the beat runs. If the final reply is `HEARTBEAT_OK`, or a reply of at most 300 characters whose first or last line is `HEARTBEAT_OK`, nothing SHALL be posted and the beat SHALL be recorded as `silent`. Any other reply SHALL be posted with a plain-text header line `Heartbeat started at HH:MMZ and ran`, where `HH:MMZ` is when the beat started. The header SHALL carry no emoji, so the first line of the agent's own reply sets the tone of the report. A terminal error other than a cancellation SHALL post one line, `Heartbeat started at HH:MMZ and failed: <reason>`, and record it as `error` with the reason.
+While a heartbeat turn runs, the bridge SHALL NOT post a queued acknowledgement, a progress card, tool-call cards or intermediate assistant text for it. Quietness SHALL belong to the heartbeat run itself: a part event of the heartbeat run SHALL stay quiet when it is handled after the run ended, and a part event of the run before the beat SHALL be rendered as usual when it is handled while the beat runs.
 
 #### Scenario: Nothing new
+
+**Background for all scenarios in this requirement**
+
+If the final reply is `HEARTBEAT_OK`, or a reply of at most 300 characters whose first or last line is `HEARTBEAT_OK`, nothing SHALL be posted and the beat SHALL be recorded as `silent`. Any other reply SHALL be posted with a plain-text header line `Heartbeat started at HH:MMZ and ran`, where `HH:MMZ` is when the beat started. The header SHALL carry no emoji, so the first line of the agent's own reply sets the tone of the report. A terminal error other than a cancellation SHALL post one line, `Heartbeat started at HH:MMZ and failed: <reason>`, and record it as `error` with the reason.
+
+**Example**
 
 - **WHEN** the agent ends a beat with `HEARTBEAT_OK`
 - **THEN** nothing appears in the chat
@@ -163,9 +191,15 @@ While a heartbeat turn runs, the bridge SHALL NOT post a queued acknowledgement,
 
 ### Requirement: A message preempts a running beat
 
-When a human message is queued on a session whose heartbeat turn is in flight, the bridge SHALL cancel the beat's run, on the agent instance the beat runs on, so the message is handled without waiting for the beat. A beat that has not started its run yet SHALL NOT start. A beat cancelled this way SHALL post nothing and SHALL be recorded as `skipped` with the reason `preempted by a message`, and its `next_beat_at` SHALL NOT move back. A beat cancelled in any other way (for example `/abort`) SHALL NOT post the failure line either, and SHALL be recorded as `skipped` with the reason `cancelled`. A run the agent ends with a `canceled` finish SHALL count as cancelled even when it ends with a response carrying text, as a run cancelled while a tool runs does, and that text SHALL NOT be posted. Cancelling SHALL NOT stop another actor's run on the session.
+When a human message is queued on a session whose heartbeat turn is in flight, the bridge SHALL cancel the beat's run, on the agent instance the beat runs on, so the message is handled without waiting for the beat. A beat that has not started its run yet SHALL NOT start. A beat cancelled this way SHALL post nothing and SHALL be recorded as `skipped` with the reason `preempted by a message`, and its `next_beat_at` SHALL NOT move back.
 
 #### Scenario: Message during a beat
+
+**Background for all scenarios in this requirement**
+
+A beat cancelled in any other way (for example `/abort`) SHALL NOT post the failure line either, and SHALL be recorded as `skipped` with the reason `cancelled`. A run the agent ends with a `canceled` finish SHALL count as cancelled even when it ends with a response carrying text, as a run cancelled while a tool runs does, and that text SHALL NOT be posted. Cancelling SHALL NOT stop another actor's run on the session.
+
+**Example**
 
 - **WHEN** a human sends a message while a beat is running
 - **THEN** the beat is cancelled, nothing is posted for it, the message is answered, and `/heartbeat status` shows the last beat as skipped, preempted by a message
@@ -193,9 +227,13 @@ When a heartbeat `model` is set, beats SHALL run on the primary agent with that 
 
 When a daemon's adapter for an identity is registered, the bridge SHALL post a setup reminder to each binding of that identity whose heartbeat state is `unset` and whose last reminder is absent or at least seven days old, explaining `/heartbeat on` and `/heartbeat off`. It SHALL record the reminder time before posting. Bindings whose session has no messages SHALL be skipped. A binding whose state is `on` or `off` SHALL never be reminded.
 
+#### Scenario: Weekly, not on every restart
+
+**Background for all scenarios in this requirement**
+
 The reminder SHALL reach only conversations this daemon serves: top-level direct messages with one person, as the adapter reports them, of an adapter that is inbound-active in this process. It SHALL NOT be posted to a thread peer, a channel or group chat, the `external` relay, any binding of an adapter whose inbound is disabled (mediated), a session whose root is another session (a flow step's or a subagent's), or a session an interactive flow step owns. An adapter that cannot tell a direct message SHALL get no reminder. `router.heartbeatReminder: false` SHALL turn the reminder off for the whole process; it defaults to on. The reminder SHALL NOT be posted when the active agent does not hold the `heartbeat` tool, because it offers describing the heartbeat in your own words, which only that tool carries out. While the agent's tool set is still loading, the bridge SHALL defer the decision to a later scheduler pass rather than post or use up the pass.
 
-#### Scenario: Weekly, not on every restart
+**Example**
 
 - **WHEN** a daemon with an unset heartbeat is redeployed twice in one day
 - **THEN** the human receives one reminder that day, and the next one no sooner than seven days later
@@ -222,9 +260,15 @@ The reminder SHALL reach only conversations this daemon serves: top-level direct
 
 ### Requirement: Only the process that owns a bot schedules its beats
 
-The scheduler SHALL queue beats only for bindings of an adapter that is registered and inbound-active in this process, so the identity lock that admits one such adapter per identity also admits one scheduler per heartbeat. Bindings of a mediated adapter (inbound disabled, which takes no identity lock and may be held by several processes) and of the `external` relay SHALL NOT be scheduled. Turning such a binding's heartbeat on SHALL reply that scheduled beats do not run for it; `/heartbeat now` SHALL still run a beat.
+The scheduler SHALL queue beats only for bindings of an adapter that is registered and inbound-active in this process, so the identity lock that admits one such adapter per identity also admits one scheduler per heartbeat. Bindings of a mediated adapter (inbound disabled, which takes no identity lock and may be held by several processes) and of the `external` relay SHALL NOT be scheduled.
 
 #### Scenario: Mediated daemon
+
+**Background for all scenarios in this requirement**
+
+Turning such a binding's heartbeat on SHALL reply that scheduled beats do not run for it; `/heartbeat now` SHALL still run a beat.
+
+**Example**
 
 - **WHEN** a daemon's only bot is mediated by the orchestrator and a peer runs `/heartbeat on`
 - **THEN** the reply says scheduled beats do not run for this chat, and no scheduled beat is ever queued for it

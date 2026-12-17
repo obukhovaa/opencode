@@ -14,12 +14,16 @@ duration MUST be no shorter than the budget the fetcher itself runs under, so th
 healthy but slow server is not skipped by waiters while its fetch is still legitimately
 in progress.
 
+#### Scenario: Wedged fetcher does not block unrelated waiters
+
+**Background for all scenarios in this requirement**
+
 On backstop expiry the waiting caller SHALL contribute no tools for that server, SHALL
 log a warning naming the server, and MUST NOT delete or otherwise poison the shared
 cache entry — the fetcher retains ownership of the entry's lifecycle, matching the
 existing behavior for a fetch that completed with an error.
 
-#### Scenario: Wedged fetcher does not block unrelated waiters
+**Example**
 
 - **GIVEN** one agent's tool-set resolution has become the fetcher for MCP server `X`
   and is blocked in a call that ignores its context
@@ -46,9 +50,15 @@ existing behavior for a fetch that completed with an error.
 
 Every MCP client SHALL be closed when it is evicted, idle past its timeout, unpooled and its call has finished, or the registry shuts down. Closing SHALL run off the tool-call path: no tool result and no cache waiter SHALL wait for a client to close.
 
-A stdio transport's close blocks until the child process exits, honouring no context. A stdio server that has not exited a grace period after its stdin closed SHALL be signalled — SIGTERM to its process group, then SIGKILL after a further grace period — so the close completes and no process is leaked. Any other close that exceeds `mcpInitTimeout` SHALL be abandoned and the abandonment logged with the server name.
+A stdio transport's close blocks until the child process exits, honouring no context.
 
 #### Scenario: A close that never completes does not park the caller
+
+**Background for all scenarios in this requirement**
+
+A stdio server that has not exited a grace period after its stdin closed SHALL be signalled — SIGTERM to its process group, then SIGKILL after a further grace period — so the close completes and no process is leaked. Any other close that exceeds `mcpInitTimeout` SHALL be abandoned and the abandonment logged with the server name.
+
+**Example**
 
 - **GIVEN** an MCP server whose close blocks indefinitely
 - **WHEN** a tool call using it returns
@@ -74,6 +84,10 @@ When connecting an MCP client — on its first use for a connection identity, or
 in addition to the per-call tool-invocation budget (`callToolTimeoutSeconds` /
 `mcpCallToolTimeout`). The handshake deadline SHALL NOT be configurable per server. A call on an already-connected client performs no handshake.
 
+#### Scenario: Handshake that never returns fails within the budget
+
+**Background for all scenarios in this requirement**
+
 On handshake deadline expiry the system SHALL return a tool error — not a Go error —
 whose text names the tool, states that the MCP server did not complete its handshake,
 names the elapsed budget, and advises trying a different approach or skipping the step.
@@ -82,7 +96,7 @@ The response MUST NOT terminate the agent turn.
 When the surrounding context is already cancelled, the returned error SHALL reflect
 that upstream cause rather than attributing the failure to the handshake budget.
 
-#### Scenario: Handshake that never returns fails within the budget
+**Example**
 
 - **GIVEN** an MCP server whose transport starts successfully but which never responds
   to `Initialize`
@@ -108,9 +122,15 @@ that upstream cause rather than attributing the failure to the handshake budget.
 
 ### Requirement: The agent loop bounds every tool call
 
-The agent loop SHALL bound each tool call, on the parallel and the sequential path, by `toolCallTimeoutSeconds`: the agent's `.opencode.json` value, else its markdown frontmatter value, else the top-level value, else 1200 seconds; 0 SHALL disable the bound. `task`, `question` and `bash` SHALL be exempt. For an MCP tool the bound SHALL be at least the server's per-call timeout plus 60 seconds. Time the call spends waiting on a permission prompt SHALL NOT count towards the bound. On expiry the loop SHALL cancel the call's context, stop waiting for it and record an error result naming the tool and the bound, and the turn SHALL continue. A cancelled run SHALL NOT wait for a bounded tool that ignores its context.
+The agent loop SHALL bound each tool call, on the parallel and the sequential path, by `toolCallTimeoutSeconds`: the agent's `.opencode.json` value, else its markdown frontmatter value, else the top-level value, else 1200 seconds; 0 SHALL disable the bound. `task`, `question` and `bash` SHALL be exempt. For an MCP tool the bound SHALL be at least the server's per-call timeout plus 60 seconds. Time the call spends waiting on a permission prompt SHALL NOT count towards the bound.
 
 #### Scenario: Tool ignores its context
+
+**Background for all scenarios in this requirement**
+
+On expiry the loop SHALL cancel the call's context, stop waiting for it and record an error result naming the tool and the bound, and the turn SHALL continue. A cancelled run SHALL NOT wait for a bounded tool that ignores its context.
+
+**Example**
 
 - **WHEN** a non-exempt tool never returns and ignores cancellation
 - **THEN** after the bound the model receives an error result for that call and the turn continues

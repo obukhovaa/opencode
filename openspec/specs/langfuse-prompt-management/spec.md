@@ -20,6 +20,10 @@ resolve credentials and base URL from the surrounding `telemetry.langfuse`
 block, including its `env:VAR_NAME` indirection and `LANGFUSE_*` environment
 fallbacks.
 
+#### Scenario: Prompts enabled without tracing
+
+**Background for all scenarios in this requirement**
+
 Prompt management SHALL be gated on `prompts.enabled` alone and SHALL NOT
 require `telemetry.langfuse.enabled`; tracing and prompt management are
 independent capabilities over shared credentials. When prompts are enabled,
@@ -28,7 +32,7 @@ configuration load SHALL fail if the credentials do not resolve, or if
 block SHALL NOT be validated. The fields SHALL appear in the generated
 configuration JSON schema.
 
-#### Scenario: Prompts enabled without tracing
+**Example**
 
 - **WHEN** `telemetry.langfuse.prompts.enabled` is true, credentials resolve, and `telemetry.langfuse.enabled` is false
 - **THEN** configuration load succeeds and prompt references resolve
@@ -61,7 +65,13 @@ Exactly one of `prompt` / `langfusePromptPath` MUST be present: declaring both,
 or neither, SHALL be a load error naming the step, with no precedence rule
 applied. Neither an inline `prompt` nor a `langfusePromptPath` consisting only
 of whitespace SHALL count as a declared source, and the runtime SHALL agree
-with validation on that. `langfusePromptLabel` SHALL be a load error unless
+with validation on that.
+
+#### Scenario: Reference in place of an inline prompt
+
+**Background for all scenarios in this requirement**
+
+`langfusePromptLabel` SHALL be a load error unless
 `langfusePromptPath` is also present.
 
 The check SHALL run after `extends` template merging, so that a template and a
@@ -75,7 +85,7 @@ so a declared prompt source replaces the SOURCE rather than colliding with it.
 `langfusePromptLabel` SHALL remain independently inheritable, so a step may
 declare only a label and take the path from its template.
 
-#### Scenario: Reference in place of an inline prompt
+**Example**
 
 - **WHEN** a step declares `langfusePromptPath` and no `prompt`
 - **THEN** the flow loads
@@ -126,6 +136,10 @@ IS the inline prompt, so a non-empty body together with `langfusePromptPath`
 SHALL be a load error. Declaring neither source SHALL remain legal and SHALL
 leave the agent on its built-in prompt.
 
+#### Scenario: Markdown agent referencing a managed prompt
+
+**Background for all scenarios in this requirement**
+
 Where definition layers merge, a declared prompt source SHALL replace the
 inherited source wholly: a later inline prompt SHALL clear an inherited
 reference, and a later reference SHALL clear an inherited inline prompt, so
@@ -140,7 +154,7 @@ otherwise valid agent is worse than ignoring it loudly. A `langfusePromptPath`
 SHALL be trimmed on the merged entry, so a whitespace-only value is treated as
 absent by every consumer and not just by validation.
 
-#### Scenario: Markdown agent referencing a managed prompt
+**Example**
 
 - **WHEN** a markdown agent declares `langfusePromptPath` in frontmatter and has an empty body
 - **THEN** the agent loads carrying the reference and no inline prompt
@@ -172,7 +186,13 @@ under the given label from the Langfuse prompts API, sending the configured
 credentials as HTTP Basic auth. A prompt path MAY contain slashes — they are
 part of the name and render as folders in the Langfuse UI — and SHALL be
 escaped as a single path SEGMENT so that the request addresses one name rather
-than a sub-path. The escaping SHALL be lossless for every character legal in a
+than a sub-path.
+
+#### Scenario: Slash-bearing path is one escaped name
+
+**Background for all scenarios in this requirement**
+
+The escaping SHALL be lossless for every character legal in a
 Langfuse prompt name: in particular a space SHALL be encoded such that the
 server decodes it back to a space, not to `+`.
 
@@ -193,7 +213,7 @@ chat payload whose blocks carry neither a role nor text SHALL be reported as an
 unsupported shape naming the payload type, NOT as an empty prompt: those are
 different mistakes with different remedies.
 
-#### Scenario: Slash-bearing path is one escaped name
+**Example**
 
 - **WHEN** a reference names the path `flows/react-on-jira/prepare-plan`
 - **THEN** the request addresses that name as a single escaped path segment, not as nested path segments
@@ -228,6 +248,10 @@ same reference on a cold cache SHALL result in a single upstream request.
 When a re-fetch fails and a cached copy exists, the system SHALL serve the
 cached copy and log a warning rather than returning an error.
 
+#### Scenario: Repeat resolution inside the TTL
+
+**Background for all scenarios in this requirement**
+
 A failed fetch SHALL be remembered for a bounded retry floor, and resolutions
 within that floor SHALL replay its outcome — the cached copy where one exists,
 the cached error otherwise — without issuing another request. A failed fetch
@@ -242,7 +266,7 @@ cancellation rather than a cached copy: a caller can wait on the per-reference
 lock for longer than its own deadline, and serving stale text with no error
 would report a cancelled run as a successful resolution.
 
-#### Scenario: Repeat resolution inside the TTL
+**Example**
 
 - **WHEN** the same reference is resolved three times within `cacheTTL`
 - **THEN** exactly one upstream request is made
@@ -286,14 +310,20 @@ fail the caller with an error naming the prompt path, and SHALL NOT fall back to
 an inline default, an empty prompt, or a built-in prompt. A missing prompt, a
 missing label and rejected credentials SHALL be distinguishable in the returned
 error. A prompt that resolves to empty or whitespace-only text SHALL be treated
-as a resolution failure. Resolving a reference while prompt management is
+as a resolution failure.
+
+#### Scenario: Cold miss propagates
+
+**Background for all scenarios in this requirement**
+
+Resolving a reference while prompt management is
 disabled SHALL fail rather than silently yielding no prompt.
 
 For a flow step the failure SHALL be routed through the step's normal error
 path, so that a step's `fallback` handling applies to it as it does to any other
 step failure. For an agent type the failure SHALL fail agent construction.
 
-#### Scenario: Cold miss propagates
+**Example**
 
 - **WHEN** a reference is resolved with nothing cached and the request fails
 - **THEN** an error is returned naming the path
@@ -329,6 +359,10 @@ all behave the same.
 A step that is about to be postponed SHALL NOT resolve its prompt, since it
 returns before the prompt is used.
 
+#### Scenario: Managed step prompt is substituted like an inline one
+
+**Background for all scenarios in this requirement**
+
 An agent type's prompt SHALL be resolved when the agent is constructed, not when
 the agent registry is loaded, so that an edit in Langfuse reaches the next agent
 built from that definition within the cache TTL rather than requiring a process
@@ -348,7 +382,7 @@ model switch. A path that omits the resolved text would silently run the
 built-in prompt, which reads as "Langfuse is being ignored" rather than as an
 error, and is the failure mode this requirement exists to prevent.
 
-#### Scenario: Managed step prompt is substituted like an inline one
+**Example**
 
 - **WHEN** a step resolves a managed prompt containing `${args.*}` placeholders
 - **THEN** the placeholders are substituted exactly as they would be in an inline prompt
@@ -381,6 +415,10 @@ references that resolve to the same path and label. The pass SHALL be bounded in
 parallelism and in total duration. Every pre-fetch failure SHALL be logged and
 SHALL NOT prevent startup; such a reference SHALL simply be fetched at use time.
 
+#### Scenario: Warm-up populates the cache
+
+**Background for all scenarios in this requirement**
+
 The fetching SHALL NOT delay startup either: nothing downstream waits on its
 result, and a slow or unreachable Langfuse would otherwise show up as a boot
 hang for the pass's full duration.
@@ -391,7 +429,7 @@ per entry point — its absence loses traces — whereas a referencing agent can
 be constructed at all without the client, so omitting it makes the agent vanish
 from that entry point rather than degrade.
 
-#### Scenario: Warm-up populates the cache
+**Example**
 
 - **WHEN** startup pre-fetches a reference and it is resolved shortly afterwards
 - **THEN** the resolution is served from cache with no further upstream request
