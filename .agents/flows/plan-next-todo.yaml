@@ -172,7 +172,7 @@ flow:
         - TODO.md updated:  ${args.todo_updated}
         - Validator green:  ${args.validator_passed}
 
-        The change is ready for a follow-up `/openspec-apply-change ${args.change_name}` run.
+        The change is ready for a follow-up `/skill:openspec-apply-change ${args.change_name}` run.
 
     # Terminal — nothing left to plan.
     - id: nothing-to-do
