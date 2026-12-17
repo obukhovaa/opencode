@@ -8,9 +8,13 @@ Defines the schema-conformance contract of the injected `struct_output` tool: gi
 
 When the output schema is an object with `properties`, the `struct_output` tool MUST, before returning its result, fill in any property the caller omitted that declares a `default` in the schema, using a deep copy of that default value. It MUST descend recursively into properties that are present and are themselves objects, materializing their nested defaults. It MUST NOT overwrite a value the caller supplied, even if the schema also declares a default for that property.
 
+#### Scenario: Omitted field with a default is filled
+
+**Background for all scenarios in this requirement**
+
 This keeps the returned JSON (which flow routing derives its args from) complete, so a routing rule that references a defaulted field evaluates against a present key rather than matching no rule.
 
-#### Scenario: Omitted field with a default is filled
+**Example**
 
 - **WHEN** `struct_output` is called with a payload that omits a property whose schema declares `"default": []`
 - **THEN** the returned JSON MUST contain that property set to the declared default (`[]`)
@@ -33,11 +37,17 @@ This keeps the returned JSON (which flow routing derives its args from) complete
 
 ### Requirement: struct_output rejects a missing required field that has no default
 
-When the output schema is an object with `properties`, the `struct_output` tool MUST, after applying defaults, reject the call if any field listed in the schema's top-level `required` is still absent. The rejection MUST be an error tool response naming the missing field(s), so the agent loop re-enters and the model retries with a complete payload rather than persisting an incomplete output. A required field that declares a default is satisfied by the materialized default and MUST NOT trigger a rejection.
+When the output schema is an object with `properties`, the `struct_output` tool MUST, after applying defaults, reject the call if any field listed in the schema's top-level `required` is still absent. The rejection MUST be an error tool response naming the missing field(s), so the agent loop re-enters and the model retries with a complete payload rather than persisting an incomplete output.
+
+#### Scenario: Required field with no default is missing
+
+**Background for all scenarios in this requirement**
+
+A required field that declares a default is satisfied by the materialized default and MUST NOT trigger a rejection.
 
 Non-object schemas, and object schemas without a `properties` map (the wrapped single-`output` fallback), are exempt: they pass through with the pre-existing JSON-validity check only.
 
-#### Scenario: Required field with no default is missing
+**Example**
 
 - **WHEN** `struct_output` is called with a payload that omits a `required` property that declares no default
 - **THEN** the tool MUST return an error response naming the missing property

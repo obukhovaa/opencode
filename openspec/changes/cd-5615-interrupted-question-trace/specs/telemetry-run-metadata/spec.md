@@ -6,6 +6,10 @@ When a run ends, the system SHALL record `turns_used` and `finish_reason` on its
 
 `turns_used` SHALL count the model calls the run's agent made, summed across non-interactive re-entries after background tasks, the forced max-turns wrap-up included. A compaction's summarizer call SHALL NOT be counted.
 
+#### Scenario: Natural finish
+
+**Background for all scenarios in this requirement**
+
 `finish_reason` SHALL be:
 - `canceled` when the run returned a cancellation error;
 - `error` when it returned any other error, or panicked;
@@ -17,7 +21,7 @@ When a run ends, the system SHALL record `turns_used` and `finish_reason` on its
 
 A run that would read `canceled` SHALL read `interrupted` instead when its cancellation cut off a tool call waiting for a person's input (a `question`).
 
-#### Scenario: Natural finish
+**Example**
 
 - **WHEN** the model ends its turn on the first call
 - **THEN** the trace carries `turns_used = 1` and `finish_reason = end_turn`
@@ -73,9 +77,13 @@ A run that would read `canceled` SHALL read `interrupted` instead when its cance
 
 When a run's cancellation (not a deadline) cuts off a tool call waiting for a person's input, the system SHALL record that tool's observation without level `ERROR` and without an error span status, with the reason in its status message. The trace output SHALL prefer the interrupted question's non-blank `message`, then the last non-blank assistant reply, then a neutral marker. It SHALL NOT be the cancellation error.
 
+#### Scenario: Answer, then a follow-up question, then a redeploy
+
+**Background for all scenarios in this requirement**
+
 The model and the session SHALL still receive the same error tool result as before, and the run SHALL still return the cancellation error. A real tool failure, a deadline, and the cancellation of a tool that does not wait for a person SHALL stay errors.
 
-#### Scenario: Answer, then a follow-up question, then a redeploy
+**Example**
 
 - **WHEN** the agent writes "Your plan renews on 1 January." and calls `question`, and the pod gets SIGTERM before the user answers
 - **THEN** the `question` observation is not at level `ERROR`, its status message says it was interrupted, and the trace output is "Your plan renews on 1 January."

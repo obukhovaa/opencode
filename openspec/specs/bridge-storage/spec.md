@@ -131,7 +131,13 @@ The bridge SHALL ship an `internal/bridge/store.go` wrapper that multiplexes bet
 
 ### Requirement: Type mapping consistent across providers
 
-The migration DDL MUST use the following type mapping per provider. MySQL column widths are sized so the **compound primary key fits within InnoDB's 3072-byte key-length limit** under utf8mb4 (4 bytes/char): `(255 + 32 + 64 + 128) × 4 = 1916 bytes < 3072`. Without this constraint the migration fails at apply time with `Error 1071 (42000): Specified key was too long`. SQLite has no equivalent limit but the same logical upper bounds apply for cross-provider struct consistency in the sqlc-generated Go code.
+The migration DDL MUST use the following type mapping per provider. MySQL column widths are sized so the **compound primary key fits within InnoDB's 3072-byte key-length limit** under utf8mb4 (4 bytes/char): `(255 + 32 + 64 + 128) × 4 = 1916 bytes < 3072`. Without this constraint the migration fails at apply time with `Error 1071 (42000): Specified key was too long`.
+
+#### Scenario: Both providers store the same row shape
+
+**Background for all scenarios in this requirement**
+
+SQLite has no equivalent limit but the same logical upper bounds apply for cross-provider struct consistency in the sqlc-generated Go code.
 
 | Logical | SQLite | MySQL |
 |---|---|---|
@@ -146,25 +152,37 @@ The migration DDL MUST use the following type mapping per provider. MySQL column
 
 For MySQL the `bridge_sessions` table MUST include `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci` and an inline named FK constraint `CONSTRAINT fk_bridge_sessions_session FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL`. SQLite uses a `CREATE TRIGGER ... AFTER UPDATE` for `bridge_sessions.updated_at` maintenance; MySQL uses a `BEFORE UPDATE` trigger.
 
-#### Scenario: Both providers store the same row shape
+**Example**
 
 - **WHEN** the bridge inserts a `bridge_sessions` row on either provider
 - **THEN** the row carries `project_id`, `channel`, `identity_id`, `peer_id`, `session_id`, `created_at`, and `updated_at` with semantically equivalent values
 
 ### Requirement: SQLite single-writer file lock
 
-For SQLite deployments the bridge SHALL acquire an OS file lock on `<config.Data.Directory>/bridge.lock` at startup via a new `internal/fileutil/lock.go`. The implementation MUST be hand-rolled: `lock_unix.go` with build tag `//go:build unix` wrapping `syscall.Flock(LOCK_EX|LOCK_NB)`, `lock_windows.go` with build tag `//go:build windows` wrapping `LockFileEx` from `golang.org/x/sys/windows` with `LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`. If the lock cannot be acquired, the bridge MUST refuse to start and report the contention in `/health`. The lock MUST be released automatically on process exit.
+For SQLite deployments the bridge SHALL acquire an OS file lock on `<config.Data.Directory>/bridge.lock` at startup via a new `internal/fileutil/lock.go`. The implementation MUST be hand-rolled: `lock_unix.go` with build tag `//go:build unix` wrapping `syscall.Flock(LOCK_EX|LOCK_NB)`, `lock_windows.go` with build tag `//go:build windows` wrapping `LockFileEx` from `golang.org/x/sys/windows` with `LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`.
 
 #### Scenario: Two opencode processes against the same SQLite
+
+**Background for all scenarios in this requirement**
+
+If the lock cannot be acquired, the bridge MUST refuse to start and report the contention in `/health`. The lock MUST be released automatically on process exit.
+
+**Example**
 
 - **WHEN** a second `opencode serve` starts pointing at the same `Data.Directory`
 - **THEN** the second process's bridge fails to acquire `bridge.lock`, refuses to start the bridge, and reports the contention in `/health`; the second process's API server still starts normally
 
 ### Requirement: MySQL per-identity GET_LOCK
 
-For MySQL deployments the bridge SHALL acquire one MySQL named lock per enabled identity via `GET_LOCK(?, 0)`. The lock name MUST be `'opencode_bridge:' + SHA1_HEX(project_id + ':' + channel + ':' + identity_id)`. The implementation MUST satisfy two constraints: (1) each lock is held on a dedicated `*sql.Conn` obtained via `db.Conn(ctx)` and never returned to the pool for the adapter's lifetime, because `GET_LOCK` is per-connection; (2) on connection drop the bridge MUST detect via ping failure, reconnect, and re-acquire the lock before resuming — while unreacquired the adapter MUST be marked `degraded` in `/health`.
+For MySQL deployments the bridge SHALL acquire one MySQL named lock per enabled identity via `GET_LOCK(?, 0)`. The lock name MUST be `'opencode_bridge:' + SHA1_HEX(project_id + ':' + channel + ':' + identity_id)`.
 
 #### Scenario: Two opencode processes contend for one identity
+
+**Background for all scenarios in this requirement**
+
+The implementation MUST satisfy two constraints: (1) each lock is held on a dedicated `*sql.Conn` obtained via `db.Conn(ctx)` and never returned to the pool for the adapter's lifetime, because `GET_LOCK` is per-connection; (2) on connection drop the bridge MUST detect via ping failure, reconnect, and re-acquire the lock before resuming — while unreacquired the adapter MUST be marked `degraded` in `/health`.
+
+**Example**
 
 - **WHEN** two opencode processes with the same `project_id` both try to start Slack identity `default`
 - **THEN** the first acquires the `GET_LOCK`, the second's acquisition returns 0 (not available), the second's Slack `default` adapter is marked disabled with "another opencode instance owns this identity", and the second process's other identities come up normally

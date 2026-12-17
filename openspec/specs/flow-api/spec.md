@@ -6,6 +6,12 @@ Defines the flow-execution HTTP surface (`GET|POST|DELETE /flow`, `GET /flow/sta
 ## Requirements
 ### Requirement: Flow execution API endpoints
 
+The server SHALL expose the flow execution endpoints described below.
+
+#### Scenario: GET /flow lists available flows
+
+**Background for all scenarios in this requirement**
+
 The HTTP server SHALL expose four flow-execution endpoints under `/flow/*`:
 
 | Method | Path | Purpose |
@@ -26,7 +32,7 @@ The endpoints from the prior `spec/20260518T010000-flow-api-and-orchestrator.md`
 - `POST /flow/input` — reviewer replies come in via chat platforms through the normal bridge inbound path; no second HTTP input mechanism.
 - `GET /flow/output` — final step output is read via the existing `GET /session/{id}/messages` endpoint; `struct_output` results are already in the session message stream.
 
-#### Scenario: GET /flow lists available flows
+**Example**
 
 - **WHEN** `GET /flow` is called and `.opencode/flows/review.yaml` and `.opencode/flows/release.yaml` exist
 - **THEN** the response is a JSON array containing two entries with `id`, `name`, `description`, and `args.schema` fields
@@ -68,7 +74,13 @@ The endpoints from the prior `spec/20260518T010000-flow-api-and-orchestrator.md`
 
 ### Requirement: SSE events for flow progress
 
-The existing `GET /event` SSE stream SHALL carry these new event types: `flow.step.started`, `flow.step.completed`, `flow.step.failed`, `flow.step.retrying`, `flow.waiting_for_input`, `flow.completed`, `flow.failed`. Event payload schemas:
+The existing `GET /event` SSE stream SHALL carry these new event types: `flow.step.started`, `flow.step.completed`, `flow.step.failed`, `flow.step.retrying`, `flow.waiting_for_input`, `flow.completed`, `flow.failed`.
+
+#### Scenario: Step lifecycle emits started→completed pair
+
+**Background for all scenarios in this requirement**
+
+Event payload schemas:
 
 | Type | Payload fields |
 |---|---|
@@ -82,7 +94,7 @@ The existing `GET /event` SSE stream SHALL carry these new event types: `flow.st
 
 External orchestrators subscribing to `/event` MUST be able to combine these with `GET /flow/status` to catch up on any events emitted before the SSE connection was established (the existing message-broker semantics — events are not buffered for late subscribers).
 
-#### Scenario: Step lifecycle emits started→completed pair
+**Example**
 
 - **WHEN** an autonomous step runs to completion
 - **THEN** the SSE stream emits `flow.step.started` then `flow.step.completed` for that step
@@ -110,6 +122,12 @@ External orchestrators subscribing to `/event` MUST be able to combine these wit
 
 ### Requirement: --flow, --flow-args, --flow-exit CLI flags on serve
 
+The serve command SHALL support `--flow`, `--flow-args` and `--flow-exit`.
+
+#### Scenario: Server boots, becomes healthy, then auto-starts flow
+
+**Background for all scenarios in this requirement**
+
 The `opencode serve` command SHALL accept three new flags supporting the k8s Job entrypoint pattern:
 
 | Flag | Purpose |
@@ -119,7 +137,7 @@ The `opencode serve` command SHALL accept three new flags supporting the k8s Job
 | `--flow-exit` | Exit the process after the flow completes (success OR failure); default behavior when `--flow` is set; only applies to `--flow`-triggered flows (not `POST /flow`-triggered ones) |
 | `--flow-recover-running` | Start the auto-run with `flow.RunOptions.RecoverRunning`: `running` `flow_states` rows left by a process the orchestrator knows to be dead are resumed, not replayed — the serve-mode spelling of `recoverRunning` on `POST /flow` (see `flow-runtime-resume`) |
 
-#### Scenario: Server boots, becomes healthy, then auto-starts flow
+**Example**
 
 - **WHEN** `opencode serve --port 8080 --flow review --flow-args /ws/args.json --flow-exit` is invoked
 - **THEN** the server starts and `/health` reports ready BEFORE the flow begins; the orchestrator can subscribe to SSE before any `flow.step.*` events are emitted
@@ -136,7 +154,13 @@ The `opencode serve` command SHALL accept three new flags supporting the k8s Job
 
 ### Requirement: interactive flow step type with interaction block
 
-The flow YAML schema SHALL support an `interactive: true` flag on step definitions, accompanied by an `interaction:` block. When the flow engine enters a step with `interactive: true`:
+The flow YAML schema SHALL support an `interactive: true` flag on step definitions, accompanied by an `interaction:` block.
+
+#### Scenario: Single-reviewer interactive step
+
+**Background for all scenarios in this requirement**
+
+When the flow engine enters a step with `interactive: true`:
 
 1. Resolve `interaction.target` from flow-args expression (e.g., `${args.reviewer}`).
 2. Call `bridge.Service.Bind(sessionId, target)` synchronously. If the bridge is not enabled (`cfg.Router == nil`), the step MUST fail fast with a clear error indicating the bridge is required for interactive steps.
@@ -149,7 +173,7 @@ The flow YAML schema SHALL support an `interactive: true` flag on step definitio
 
 `interaction.target` MUST accept either a single `PeerRef` object or an array of `PeerRef` objects, supporting multi-reviewer scenarios.
 
-#### Scenario: Single-reviewer interactive step
+**Example**
 
 ```yaml
 - id: spec-review
@@ -214,6 +238,10 @@ files that contribute reusable step templates, and a step SHALL be able to decla
 the step's own keys override them. Composition MUST happen at load time before
 validation, so that a merged step is validated exactly as an inline step is and a
 template cannot introduce a step shape inline YAML could not.
+
+#### Scenario: A step inherits a template
+
+**Background for all scenarios in this requirement**
 
 A template is a top-level key whose name begins with `.` in an included file. Only
 `local:` include entries are supported; a `remote:` or `project:` entry MUST be
@@ -290,7 +318,7 @@ template tokens are populated explicitly from `f.ID` and `step.ID` at that call 
 (`service.go:654-656`) on the Run context for telemetry, so they cannot be the source
 of the template tokens.
 
-#### Scenario: A step inherits a template
+**Example**
 - **WHEN** a flow includes a file defining `.resolve-team` with `agent` and `prompt`, and a step declares `extends: [".resolve-team"]` and no `agent` or `prompt`
 - **THEN** the step runs with the template's agent and prompt, indistinguishable at execution from having declared them inline
 
@@ -389,13 +417,20 @@ The flow status response SHALL carry the FlowState iteration as `iteration` on e
 - **THEN** the retained completed-step record carries the older run's iteration and the newer run's current-step record carries its own iteration
 
 ### Requirement: Flow steps pick their model from a weighted pool
-A flow step SHALL accept `modelPool`, `modelSeed` and `modelShadowRate`, each substituted with `${args.*}` / `${step.*}` like `model`. `modelPool` SHALL resolve to a JSON array of entries `{"model": string, "weight": number, "effort"?: string, "shadowWeight"?: number}`. The pool SHALL be inactive, and the step's `model` / `reasoningEffort` SHALL apply as before, when the value is empty, unresolved, `[]`, has no usable entry, or every usable entry has weight 0. An entry SHALL be unusable, and be skipped with a warning, when its model is not in the deployed catalog (built-in or `customModels`), its model is empty or repeats an earlier entry's, its weight or shadow weight is negative or not finite, or its effort is not a reasoning level. A value that does not decode into such an array SHALL fail the step. `modelSeed` SHALL default to the flow's root session id, with a warning, when empty or unresolved. `modelShadowRate` SHALL be a number from 0 to 100; anything else SHALL count as 0 with a warning, and an absent rate is 0.
+
+A flow step SHALL accept `modelPool`, `modelSeed` and `modelShadowRate`, each substituted with `${args.*}` / `${step.*}` like `model`. `modelPool` SHALL resolve to a JSON array of entries `{"model": string, "weight": number, "effort"?: string, "shadowWeight"?: number}`.
+
+#### Scenario: Deterministic pick
+
+**Background for all scenarios in this requirement**
+
+The pool SHALL be inactive, and the step's `model` / `reasoningEffort` SHALL apply as before, when the value is empty, unresolved, `[]`, has no usable entry, or every usable entry has weight 0. An entry SHALL be unusable, and be skipped with a warning, when its model is not in the deployed catalog (built-in or `customModels`), its model is empty or repeats an earlier entry's, its weight or shadow weight is negative or not finite, or its effort is not a reasoning level. A value that does not decode into such an array SHALL fail the step. `modelSeed` SHALL default to the flow's root session id, with a warning, when empty or unresolved. `modelShadowRate` SHALL be a number from 0 to 100; anything else SHALL count as 0 with a warning, and an absent rate is 0.
 
 The primary entry SHALL be chosen by weighted rendezvous hashing: `hashUnit(s)` maps the first 8 bytes of `sha256(s)`, read as a big-endian unsigned integer `x`, to `((x >> 11) + 0.5) / 2^53`; each usable entry with weight `w > 0` scores `w / -ln(hashUnit(seed + ":" + model))`; the highest score wins and ties go to the smaller model id. The step SHALL be shadow-sampled when `hashUnit(seed + ":shadow") * 100 < rate` and at least one other usable entry has a positive shadow weight; the shadow entry SHALL be chosen the same way among the other usable entries with keys `seed + ":shadow:" + model`, weighted by `shadowWeight` when set, else by `weight`, a weight of 0 counting as 1. An entry's effort SHALL be its own `effort`, else the step's resolved `reasoningEffort`, clamped to the levels its model accepts (`max` → `xhigh` → `high`; a model that cannot reason, or a value that is not a level, → empty).
 
 When the pool is active the runtime SHALL write `args.pool.<step id>` before building the agent and before rendering the prompt, as `{"model", "effort", "bucket", "shadow", "shadow_model", "shadow_effort"}` where `bucket` is `floor(hashUnit(seed + ":shadow") * 100)`, `shadow` is a boolean and the shadow fields are empty when `shadow` is false, and SHALL run the step on the picked model and effort. When the pool is inactive the runtime SHALL remove `args.pool.<step id>` if present. The keys SHALL be inheritable through `extends` and rejected in dynamic flows. Literal values SHALL be checked at load: a literal pool must decode and every entry must be well formed (an unknown model only warns), a literal rate must be a number from 0 to 100, and `modelSeed` or `modelShadowRate` without `modelPool` SHALL fail the load.
 
-#### Scenario: Deterministic pick
+**Example**
 - **WHEN** a step with an active pool runs twice with the same seed and the same usable entries
 - **THEN** both runs pick the same model and effort and write the same `args.pool.<step id>`
 
@@ -431,9 +466,16 @@ The runtime SHALL own the `pool` arg. A flow whose `args` schema or step `output
 - **THEN** the run is refused with an invalid-flow-args error
 
 ### Requirement: Flow steps can deny tools
-A flow step SHALL accept `denyTools`, a list of tool-name globs (case-insensitive, `*` wildcards as in agent `tools`). The step's agent SHALL be built without matching tools, on top of its own `tools` / `allowTools`, and every subagent the step spawns (synchronous or async `task`) SHALL inherit the list. A call to a denied tool that still reaches dispatch SHALL be answered with an error result and not executed. `struct_output` SHALL never be denied. Blank entries SHALL fail the load, the key SHALL be inheritable through `extends`, and dynamic flows SHALL reject it.
+
+A flow step SHALL accept `denyTools`, a list of tool-name globs (case-insensitive, `*` wildcards as in agent `tools`). The step's agent SHALL be built without matching tools, on top of its own `tools` / `allowTools`, and every subagent the step spawns (synchronous or async `task`) SHALL inherit the list. A call to a denied tool that still reaches dispatch SHALL be answered with an error result and not executed. `struct_output` SHALL never be denied.
 
 #### Scenario: Denied MCP tool
+
+**Background for all scenarios in this requirement**
+
+Blank entries SHALL fail the load, the key SHALL be inheritable through `extends`, and dynamic flows SHALL reject it.
+
+**Example**
 - **WHEN** a step declares `denyTools: ["gitlab_create_*"]` and its agent has the GitLab MCP server
 - **THEN** no `gitlab_create_*` tool is offered to the step's agent or to its subagents
 

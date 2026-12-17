@@ -8,9 +8,15 @@ Bound stalled model stream recovery while allowing queued input to guide a safe 
 
 ### Requirement: Stalled model turns SHALL be resent at most twice
 
-For Anthropic, OpenAI and Gemini, a stalled model turn SHALL have at most two stall resends. Exhaustion SHALL fail a normal turn with a clear stall error. An exhausted max-turns wrap-up SHALL instead retain the forced-tool-choice contract: return previously accepted structured output (if any), without a hard error, and set `TurnsExhausted` so the flow exhaustion policy applies. Other recovery paths within that turn SHALL NOT reset the stall budget. A successful agent iteration starts a new stall budget. The existing inactivity timeout, HTTP/transient retry policies and flow step retry SHALL remain unchanged.
+For Anthropic, OpenAI and Gemini, a stalled model turn SHALL have at most two stall resends. Exhaustion SHALL fail a normal turn with a clear stall error. An exhausted max-turns wrap-up SHALL instead retain the forced-tool-choice contract: return previously accepted structured output (if any), without a hard error, and set `TurnsExhausted` so the flow exhaustion policy applies. Other recovery paths within that turn SHALL NOT reset the stall budget.
 
 #### Scenario: Repeated stalled calls
+
+**Background for all scenarios in this requirement**
+
+A successful agent iteration starts a new stall budget. The existing inactivity timeout, HTTP/transient retry policies and flow step retry SHALL remain unchanged.
+
+**Example**
 - **WHEN** the initial call and both resends stall
 - **THEN** exactly three stalled calls occur and the turn fails
 

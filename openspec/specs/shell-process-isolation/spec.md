@@ -16,13 +16,19 @@ from any descendant MUST fail rather than resolve to the terminal opencode rende
 
 This is the load-bearing isolation guarantee: redirecting a command's standard streams is
 not sufficient, because credential-prompting programs deliberately bypass redirected
-stdin by opening `/dev/tty` directly. Isolation MUST therefore be a property of how the
+stdin by opening `/dev/tty` directly.
+
+#### Scenario: A command tries to prompt on the terminal
+
+**Background for all scenarios in this requirement**
+
+Isolation MUST therefore be a property of how the
 shell is spawned, not of how each command is invoked.
 
 On platforms without POSIX sessions the requirement is satisfied vacuously and the spawn
 path MUST still succeed.
 
-#### Scenario: A command tries to prompt on the terminal
+**Example**
 - **GIVEN** opencode is rendering its TUI on a terminal
 - **WHEN** a command run through the persistent shell attempts to open `/dev/tty`
 - **THEN** the open fails, and no byte written by that command appears on opencode's
@@ -50,10 +56,14 @@ non-interactive.
 The system MUST NOT configure any askpass helper that could cause a credential prompt to
 be answered silently or incorrectly; the required outcome is a fast, explicit failure.
 
+#### Scenario: Git operation that would prompt for credentials
+
+**Background for all scenarios in this requirement**
+
 The shell's inherited environment SHALL be opencode's environment filtered by the tool
 environment deny list (see the `tool-process-environment` capability).
 
-#### Scenario: Git operation that would prompt for credentials
+**Example**
 - **WHEN** a command run through the persistent shell performs a git operation against a
   remote requiring credentials that are not already available
 - **THEN** git fails immediately with a diagnostic rather than waiting for input
@@ -104,11 +114,16 @@ error) ends the shell session.
 
 When that happens the system SHALL report the shell's own exit status as the
 command's exit status, and SHALL state that the session ended and what was lost.
+
+#### Scenario: A command exits the shell with a status
+
+**Background for all scenarios in this requirement**
+
 It MUST NOT report the command as interrupted or timed out: the command ran to
 completion and did exactly what it was asked to. Output the command produced
 before ending the session SHALL still be returned.
 
-#### Scenario: A command exits the shell with a status
+**Example**
 - **WHEN** a command that writes output and then exits with status 3 is run
 - **THEN** the reported exit code is 3, the command's output is returned, the
   result is not marked interrupted, and the message explains that the session

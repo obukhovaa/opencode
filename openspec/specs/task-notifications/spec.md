@@ -53,9 +53,16 @@ The system SHALL persist a `synthetic` boolean column on the `messages` table, d
 - **THEN** the `synthetic` field is exposed on the `message.Message` struct produced by sqlc-generated bindings
 
 ### Requirement: Auto-continue on idle session
-If the target session is idle (no in-flight `agent.Run` on ANY agent instance — the busy check answers from the process-global session-run ledger, see `session-run-exclusivity`) at the time `EnqueueTaskCompletion` writes its pair, AND the completed task is not flow-owned (see "Flow-owned tasks never auto-resume"), the primitive SHALL start a fresh `agent.Run(ctx, sessionID, "", maxTurnsOverride)` immediately after the write. The empty content argument signals the agent that the new turn input is in the just-written synthetic ToolResult.
+
+If the target session is idle (no in-flight `agent.Run` on ANY agent instance — the busy check answers from the process-global session-run ledger, see `session-run-exclusivity`) at the time `EnqueueTaskCompletion` writes its pair, AND the completed task is not flow-owned (see "Flow-owned tasks never auto-resume"), the primitive SHALL start a fresh `agent.Run(ctx, sessionID, "", maxTurnsOverride)` immediately after the write.
 
 #### Scenario: Idle session auto-resumes
+
+**Background for all scenarios in this requirement**
+
+The empty content argument signals the agent that the new turn input is in the just-written synthetic ToolResult.
+
+**Example**
 - **WHEN** a background bash spawned OUTSIDE a flow step completes and the bound session has no in-flight `agent.Run` on any instance
 - **THEN** `EnqueueTaskCompletion` writes the synthetic pair, then invokes `agent.Run` against the same session; the agent observes the new synthetic ToolResult and produces a follow-up Assistant message
 
@@ -116,6 +123,11 @@ reports at complete tool-batch boundaries, rather than waiting for every task to
 This includes interactive flow steps, which use `NonInteractive: true`.
 
 TUI and bridge `yield` instead release their run slot like a normal `end_turn`.
+
+#### Scenario: Explicit stop suppresses the release handoff
+
+**Background for all scenarios in this requirement**
+
 Subsequent reports SHALL use the existing idle auto-resume path to continue the same
 session. A report racing with release MUST remain eligible for consumption or resume;
 yielding MUST NOT strand it.
@@ -126,7 +138,7 @@ and an unseen report skipped auto-resume while the session was busy. The report
 SHALL remain available for a later run. This does not change idle auto-resume for
 new reports arriving after release or existing turn-budget exhaustion behavior.
 
-#### Scenario: Explicit stop suppresses the release handoff
+**Example**
 
 - **GIVEN** a report commits while an interactive turn owns the session slot
 - **WHEN** the turn finishes with `permission_denied`, `canceled` or `error`
@@ -149,7 +161,13 @@ new reports arriving after release or existing turn-budget exhaustion behavior.
 
 ### Requirement: Flow-owned tasks never auto-resume
 
-A background task spawned under a flow step's step-scoped context (`tools.StepScopedContextKey` present at spawn time — async task subagents, background bash, monitor) SHALL be marked flow-owned (`task.Task.FlowOwned`). `EnqueueTaskCompletion` SHALL NOT call `deps.ResumeSession` for a flow-owned task's completion — regardless of the session's busy state. Everything else about the completion is unchanged: the synthetic pair is written, terminal statuses transition the registry state and honor the `notified` CAS, and monitor-events remain non-terminal.
+A background task spawned under a flow step's step-scoped context (`tools.StepScopedContextKey` present at spawn time — async task subagents, background bash, monitor) SHALL be marked flow-owned (`task.Task.FlowOwned`). `EnqueueTaskCompletion` SHALL NOT call `deps.ResumeSession` for a flow-owned task's completion — regardless of the session's busy state.
+
+#### Scenario: Flow-owned bash completion after the step ended
+
+**Background for all scenarios in this requirement**
+
+Everything else about the completion is unchanged: the synthetic pair is written, terminal statuses transition the registry state and honor the `notified` CAS, and monitor-events remain non-terminal.
 
 While the owning step's run is active, it consumes reports at tool-batch boundaries
 and waits for the first report or inbox message when idle. A monitor event can wake
@@ -160,7 +178,7 @@ the completed step's session (GENAI-239).
 
 A flow-owned task that outlives its step (a detached `bash`/`monitor` subprocess when the step's Run exits on a timeout or turn-budget exhaustion) therefore has NO consumer for its completion. This is accepted: the pair is still written and remains visible to the transcript, `tasklist`, and any later iteration of the step, and the runtime's wait-timeout note already enumerates the abandoned tasks. The alternative is the zombie turn above.
 
-#### Scenario: Flow-owned bash completion after the step ended
+**Example**
 
 - **GIVEN** a flow step spawned a background bash and the step's Run has since ended (the subprocess outlived the step)
 - **WHEN** the subprocess exits and `EnqueueTaskCompletion` fires with a terminal status

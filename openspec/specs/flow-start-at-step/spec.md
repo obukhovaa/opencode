@@ -39,9 +39,15 @@ A supplied output for a step that declares `output.schema` SHALL be a JSON objec
 
 ### Requirement: The supplied outputs route to the start step as a resume would walk them
 
-Before writing anything, the engine SHALL walk from the flow's first step over the supplied outputs, evaluating each step's rules on its output at iteration 1, as the resume planner walks completed rows. Every step the walk reaches SHALL be a done step or `StartAt`; the walk SHALL reach `StartAt`; and every done step SHALL be reached. The first arrival at `StartAt` SHALL decide its args and predecessor. A done step the walk did not reach `StartAt` through SHALL be refused when `StartAt` can route to it through a chain of rules or fallbacks whose last edge is one the diamond-convergence guard checks: a rule from another step without `cycle: true` or `postpone: true`. Recorded as completed, such a step would never run after `StartAt`. A done step that `StartAt` can enter only through a `cycle: true` rule (a rewind), a postpone, a self-loop or a fallback SHALL be recorded, because the guard lets that arrival through and the step runs again.
+Before writing anything, the engine SHALL walk from the flow's first step over the supplied outputs, evaluating each step's rules on its output at iteration 1, as the resume planner walks completed rows. Every step the walk reaches SHALL be a done step or `StartAt`; the walk SHALL reach `StartAt`; and every done step SHALL be reached. The first arrival at `StartAt` SHALL decide its args and predecessor.
 
 #### Scenario: A gap before the start step is refused
+
+**Background for all scenarios in this requirement**
+
+A done step the walk did not reach `StartAt` through SHALL be refused when `StartAt` can route to it through a chain of rules or fallbacks whose last edge is one the diamond-convergence guard checks: a rule from another step without `cycle: true` or `postpone: true`. Recorded as completed, such a step would never run after `StartAt`. A done step that `StartAt` can enter only through a `cycle: true` rule (a rewind), a postpone, a self-loop or a fallback SHALL be recorded, because the guard lets that arrival through and the step runs again.
+
+**Example**
 
 - **WHEN** a flow `gather → draft → review` is started at `review` with an output for `gather` only
 - **THEN** the run is refused, naming `draft`, and no flow state is written
@@ -125,9 +131,15 @@ A run with `StartAt` SHALL be refused when the flow's existing state has work a 
 
 ### Requirement: A presented output is asked about with no model call
 
-On a presented step's first entry in the run, after the interactive bind and the `waiting_for_input` transition, the engine SHALL ask the supplied question on the step's own session through the question service and wait for the answer, with no model call. The engine SHALL post only the question: what the person reviews is whatever the caller puts in it. An answer that is exactly the accept label SHALL complete the step with the supplied output through the normal completion path, and no agent attempt SHALL run.
+On a presented step's first entry in the run, after the interactive bind and the `waiting_for_input` transition, the engine SHALL ask the supplied question on the step's own session through the question service and wait for the answer, with no model call. The engine SHALL post only the question: what the person reviews is whatever the caller puts in it.
 
 #### Scenario: Accepting completes the step with no model call
+
+**Background for all scenarios in this requirement**
+
+An answer that is exactly the accept label SHALL complete the step with the supplied output through the normal completion path, and no agent attempt SHALL run.
+
+**Example**
 
 - **WHEN** a run presents `confirm` with the question "Does this look right?" and options Continue and Change something, accept Continue, and the person answers Continue
 - **THEN** the question is asked on `confirm`'s own session, `confirm` completes with the supplied output, its rules route the run on, and no agent runs for it
@@ -153,9 +165,15 @@ Any answer other than exactly the accept label, including a multi-select that ad
 
 ### Requirement: A presentation is used once per run
 
-A presentation SHALL be used on the step's first entry in the run only. A later entry of the same step, by self-loop or cycle, SHALL run the agent as usual. A first entry that continues the step's own unfinished work from an earlier run SHALL NOT ask the question and SHALL run the step's agent as usual, on the step's session. Such an entry is the one the resume planner makes for a step whose row, as it stood before the run wrote anything, is `running`, `postponed`, `waiting_for_input` or `failed`, or for the pending next iteration of a step whose `completed` row routes back to itself. That entry SHALL still use up the presentation, so a later entry of the step in the same run also runs the agent. A step with no row, or with a `completed` row that a re-trigger re-runs from the flow's first step, SHALL present.
+A presentation SHALL be used on the step's first entry in the run only. A later entry of the same step, by self-loop or cycle, SHALL run the agent as usual. A first entry that continues the step's own unfinished work from an earlier run SHALL NOT ask the question and SHALL run the step's agent as usual, on the step's session.
 
 #### Scenario: A self-looping step presents once
+
+**Background for all scenarios in this requirement**
+
+Such an entry is the one the resume planner makes for a step whose row, as it stood before the run wrote anything, is `running`, `postponed`, `waiting_for_input` or `failed`, or for the pending next iteration of a step whose `completed` row routes back to itself. That entry SHALL still use up the presentation, so a later entry of the step in the same run also runs the agent. A step with no row, or with a `completed` row that a re-trigger re-runs from the flow's first step, SHALL present.
+
+**Example**
 
 - **WHEN** a presented step is accepted and its rules route it back to itself
 - **THEN** its second iteration runs the agent and the question is not asked again

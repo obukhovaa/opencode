@@ -32,9 +32,15 @@ The system SHALL expose a per-server MCP configuration field `callToolMaxOutputB
 
 ### Requirement: Oversized MCP tool output is spilled to a file with a head+tail preview
 
-When an MCP tool call's combined output exceeds the resolved cap, the system SHALL write the full output to a temp file in the process scratch directory and return, in place of the full output, a compact preview consisting of a header followed by a byte-aligned head+tail excerpt (approximately one cap's worth of bytes total). The header SHALL state the total byte size, name the temp file path, and instruct the agent to explore the file with the grep/read tools or sed in bash rather than re-running the tool. Output at or below the cap SHALL be returned unchanged with no file written. The returned response SHALL NOT be marked as an error. The spill file SHALL be created directly inside the scratch directory even when the tool name contains path separators or other unsafe filename characters (the server-supplied name is sanitized to a single safe path component), concurrent spills SHALL never overwrite one another (unique file names), and each spill SHALL be logged with the tool name, total size, resolved cap, and file path.
+When an MCP tool call's combined output exceeds the resolved cap, the system SHALL write the full output to a temp file in the process scratch directory and return, in place of the full output, a compact preview consisting of a header followed by a byte-aligned head+tail excerpt (approximately one cap's worth of bytes total).
 
 #### Scenario: Output under the cap is unchanged
+
+**Background for all scenarios in this requirement**
+
+The header SHALL state the total byte size, name the temp file path, and instruct the agent to explore the file with the grep/read tools or sed in bash rather than re-running the tool. Output at or below the cap SHALL be returned unchanged with no file written. The returned response SHALL NOT be marked as an error. The spill file SHALL be created directly inside the scratch directory even when the tool name contains path separators or other unsafe filename characters (the server-supplied name is sanitized to a single safe path component), concurrent spills SHALL never overwrite one another (unique file names), and each spill SHALL be logged with the tool name, total size, resolved cap, and file path.
+
+**Example**
 
 - **WHEN** a tool returns output no larger than the resolved cap
 - **THEN** the tool result contains the output verbatim and no temp file is written

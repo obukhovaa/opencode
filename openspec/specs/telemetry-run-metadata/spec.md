@@ -20,6 +20,10 @@ When a run ends, the system SHALL record `turns_used` and `finish_reason` on its
 
 `turns_used` SHALL count the model calls the run's agent made, summed across non-interactive re-entries after background tasks, the forced max-turns wrap-up included. A compaction's summarizer call SHALL NOT be counted.
 
+#### Scenario: Natural finish
+
+**Background for all scenarios in this requirement**
+
 `finish_reason` SHALL be:
 - `canceled` when the run returned a cancellation error;
 - `error` when it returned any other error, or panicked;
@@ -29,7 +33,7 @@ When a run ends, the system SHALL record `turns_used` and `finish_reason` on its
 - otherwise `max_tokens` when the final message stopped on the output-token limit;
 - and `end_turn` for every other finish, an accepted `struct_output` included.
 
-#### Scenario: Natural finish
+**Example**
 
 - **WHEN** the model ends its turn on the first call
 - **THEN** the trace carries `turns_used = 1` and `finish_reason = end_turn`
@@ -80,9 +84,15 @@ A subagent run nested in its caller's trace is an observation of that trace. Its
 
 ### Requirement: A nested subagent's trace metadata stays on its own observation
 
-A subagent run whose context carries its caller's trace SHALL write its custom metadata (`agent_id`, `session_id`, `model_id`, `parent_session_id`, `requester`, flow args), its input and its output as observation attributes, and SHALL NOT write them as trace-level attributes, so the caller's trace keeps its own values. A child session run whose context carries no caller trace (an async subagent, an auto-resumed subagent session) SHALL be the root of its own trace and SHALL record them at trace level, as a root run does. A root run's trace attributes SHALL be unchanged.
+A subagent run whose context carries its caller's trace SHALL write its custom metadata (`agent_id`, `session_id`, `model_id`, `parent_session_id`, `requester`, flow args), its input and its output as observation attributes, and SHALL NOT write them as trace-level attributes, so the caller's trace keeps its own values.
 
 #### Scenario: Parent trace survives a subagent
+
+**Background for all scenarios in this requirement**
+
+A child session run whose context carries no caller trace (an async subagent, an auto-resumed subagent session) SHALL be the root of its own trace and SHALL record them at trace level, as a root run does. A root run's trace attributes SHALL be unchanged.
+
+**Example**
 
 - **WHEN** a `coder` run on model A for requester alice runs a foreground `explorer` subagent on model B for requester bob
 - **THEN** the trace's `agent_id`, `session_id`, `model_id` and `requester` are coder's, and explorer's values, `parent_session_id` included, are on its observation
@@ -94,9 +104,15 @@ A subagent run whose context carries its caller's trace SHALL write its custom m
 
 ### Requirement: Runs started through POST /flow carry their flow tag
 
-On a pool pod, a run started through `POST /flow` SHALL publish a `flow:<flowID>` tag in its run identity, even when the request carries no other identity field. Outside pool mode the run SHALL NOT publish a flow tag, because the run identity is process-wide and the server may serve chat turns alongside the run; its `llmApiKey`, `telemetryUserId` and `telemetryTeam` SHALL behave as in pool mode. The tag SHALL shadow every `flow:` tag from `telemetry.tags`, so the run's traces and provider metadata carry exactly one `flow:` tag. A blank flow ID SHALL render no tag. A flow started by `opencode serve --flow` SHALL NOT publish a flow tag, and its configured `flow:` tag SHALL stay in effect. The tag SHALL be cleared with the rest of the run identity when the run ends.
+On a pool pod, a run started through `POST /flow` SHALL publish a `flow:<flowID>` tag in its run identity, even when the request carries no other identity field. Outside pool mode the run SHALL NOT publish a flow tag, because the run identity is process-wide and the server may serve chat turns alongside the run; its `llmApiKey`, `telemetryUserId` and `telemetryTeam` SHALL behave as in pool mode.
 
 #### Scenario: Pooled run on a pod booted with flow:none
+
+**Background for all scenarios in this requirement**
+
+The tag SHALL shadow every `flow:` tag from `telemetry.tags`, so the run's traces and provider metadata carry exactly one `flow:` tag. A blank flow ID SHALL render no tag. A flow started by `opencode serve --flow` SHALL NOT publish a flow tag, and its configured `flow:` tag SHALL stay in effect. The tag SHALL be cleared with the rest of the run identity when the run ends.
+
+**Example**
 
 - **WHEN** a pool pod whose `telemetry.tags` include `flow:none` receives `POST /flow` with `flowID: pr-review`
 - **THEN** the run's traces carry `flow:pr-review` and not `flow:none`

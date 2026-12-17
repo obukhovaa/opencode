@@ -9,6 +9,12 @@ a raw `/command` string delivered to the model.
 ## Requirements
 ### Requirement: Slash invocations are classified into action and prompt kinds
 
+Slash invocations SHALL be classified into action and prompt kinds.
+
+#### Scenario: Prompt command is classified as a prompt invocation
+
+**Background for all scenarios in this requirement**
+
 Every `/`-prefixed invocation SHALL resolve to exactly one of three outcomes:
 
 - **Action command** — a command that performs an application action and carries no
@@ -24,7 +30,7 @@ Classification SHALL be derived from the command's own declaration (whether it h
 prompt content) rather than from a hand-maintained list at each call site, so a
 newly added command is classified consistently by every caller.
 
-#### Scenario: Prompt command is classified as a prompt invocation
+**Example**
 
 - **WHEN** the user selects `/review` from the command completion popup
 - **THEN** it is classified as a prompt invocation and staged for editing
@@ -48,13 +54,17 @@ editable text of the form `/<name> <args>` and SHALL NOT create or send a messag
 The `<name>` written back SHALL be a form that resolves to the same command or skill
 when submitted (`skill:<skill-name>` for skills).
 
+#### Scenario: Selecting a skill stages it in the editor
+
+**Background for all scenarios in this requirement**
+
 Staged text SHALL be inserted so that the invocation occupies its own line: when the
 cursor is not already at the start of a line, a line break is inserted before it.
 
 The editor's existing content SHALL be preserved; staging is additive, so several
 invocations and free-form prose can accumulate in one message.
 
-#### Scenario: Selecting a skill stages it in the editor
+**Example**
 
 - **WHEN** the user types `/flow-c`, selects `skill:flow-creator` from the popup, and
   the skill declares no argument placeholders
@@ -82,13 +92,17 @@ still be presented as it is today. On submit the collected values SHALL be writt
 into the editor as the argument portion of the staged invocation, not substituted into
 a message.
 
+#### Scenario: Multi-field values round-trip through the editor
+
+**Background for all scenarios in this requirement**
+
 The written argument text SHALL reproduce the collected values when it is parsed again
 at submit time: a value containing whitespace SHALL be quoted, and a value containing
 a quote character SHALL be escaped so that parsing yields the original value.
 
 Cancelling the dialog SHALL leave the editor unchanged and stage nothing.
 
-#### Scenario: Multi-field values round-trip through the editor
+**Example**
 
 - **WHEN** the user selects a command whose content references `$0` and `$1`, and
   enters `HEAD~3` and `src/internal tools` in the dialog
@@ -114,6 +128,10 @@ Cancelling the dialog SHALL leave the editor unchanged and stage nothing.
 On submit, the message text SHALL be scanned for prompt invocations and each one
 SHALL be replaced, in place, by its expanded content. Text that is not an invocation
 SHALL be preserved verbatim, in its original position relative to the expanded blocks.
+
+#### Scenario: Two skills and prose compose one message
+
+**Background for all scenarios in this requirement**
 
 A line is a prompt invocation if and only if all of the following hold:
 
@@ -142,7 +160,7 @@ At most 10 invocations SHALL be expanded in a single submit; a message containin
 SHALL be rejected with a warning stating the count, and the editor content SHALL be
 preserved.
 
-#### Scenario: Two skills and prose compose one message
+**Example**
 
 - **WHEN** the user submits
 
@@ -183,13 +201,17 @@ non-empty content — prose, another invocation, or a second action command — 
 rejected with a warning naming the offending command. Nothing is sent, no action runs,
 and the editor content is preserved so the user can correct it.
 
+#### Scenario: A bare action command still runs
+
+**Background for all scenarios in this requirement**
+
 Text on the action command's own line counts as other content unless the command
 declares an argument hint. That hint is what distinguishes an action command that takes
 arguments (`/rename`, `/loop`) from one that does not (`/new`, `/compact`): trailing
 text after an argument-less action command SHALL be treated as a rejected composition
 rather than silently discarded.
 
-#### Scenario: A bare action command still runs
+**Example**
 
 - **WHEN** the user types `/compact` and submits
 - **THEN** the session compaction action runs and no user message is created
@@ -252,6 +274,10 @@ and no queue entry is created.
 Argument parsing SHALL split the argument string on whitespace while honouring single
 and double quotes, so a quoted value is one positional argument.
 
+#### Scenario: A quoted argument stays whole
+
+**Background for all scenarios in this requirement**
+
 Bindings SHALL be applied as follows:
 
 - `$ARGUMENTS` — the full, unsplit argument string.
@@ -275,7 +301,7 @@ recover exactly, including values containing non-ASCII whitespace.
 An invocation whose expansion leaves the whole message empty SHALL be rejected rather
 than sent, so a command with an empty body cannot create a blank message.
 
-#### Scenario: A quoted argument stays whole
+**Example**
 
 - **WHEN** a command whose content references `$0` and `$1` is invoked as
   `/<name> "two words" third`
@@ -339,7 +365,13 @@ editor SHALL therefore show, before submit, which invocations the current draft
 actually resolves to.
 
 For each recognized invocation, in the order it appears, the editor SHALL display a
-chip naming it. Chips SHALL distinguish an invocation that will expand into the
+chip naming it.
+
+#### Scenario: A resolvable skill is announced
+
+**Background for all scenarios in this requirement**
+
+Chips SHALL distinguish an invocation that will expand into the
 message, an action command that will run instead, and one that will cause submission
 to be rejected. A `/…` line that does not resolve SHALL produce no chip: the absence
 of a chip is how the user learns their text will be sent verbatim.
@@ -360,7 +392,7 @@ container: chips that do not fit are omitted and accounted for by a trailing cou
 
 In shell mode the draft is a shell command, so no invocation SHALL be recognized.
 
-#### Scenario: A resolvable skill is announced
+**Example**
 
 - **WHEN** the draft is `/skill:reviewer the diff`
 - **THEN** a chip naming `/skill:reviewer` is shown above the input

@@ -5,13 +5,19 @@ One connected, initialized MCP client per server and connection identity, reused
 ## Requirements
 ### Requirement: MCP clients are reused across calls
 
-The MCP registry SHALL keep a connected, initialized client per MCP server and connection identity and SHALL use it for every tool call and tool discovery on that server, rather than starting, initializing and closing a client per call. The connection identity SHALL be the server name and its launch configuration (type, command, arguments, environment, URL), and for HTTP servers also the full set of resolved request headers — static headers, the context-scoped Authorization override, the `peerHeader` value and the `peerAuthorHeader` value. Calls with different resolved headers SHALL NOT share an HTTP client. A stdio server receives no per-call input, so one stdio client SHALL serve every session, agent, bridge peer and flow run; calls to it are multiplexed on its one process.
+The MCP registry SHALL keep a connected, initialized client per MCP server and connection identity and SHALL use it for every tool call and tool discovery on that server, rather than starting, initializing and closing a client per call.
+
+#### Scenario: A stdio server is spawned once
+
+**Background for all scenarios in this requirement**
+
+The connection identity SHALL be the server name and its launch configuration (type, command, arguments, environment, URL), and for HTTP servers also the full set of resolved request headers — static headers, the context-scoped Authorization override, the `peerHeader` value and the `peerAuthorHeader` value. Calls with different resolved headers SHALL NOT share an HTTP client. A stdio server receives no per-call input, so one stdio client SHALL serve every session, agent, bridge peer and flow run; calls to it are multiplexed on its one process.
 
 SSE servers SHALL NOT be pooled: each call SHALL get its own client, whose event stream lives for the whole call, because a dropped SSE event stream cannot be detected on a pooled client.
 
 Connecting SHALL run under the registry's own lifetime, not a caller's context: a caller that stops waiting SHALL NOT fail the connect for other callers, and concurrent first callers of one identity SHALL share a single connect.
 
-#### Scenario: A stdio server is spawned once
+**Example**
 
 - **WHEN** an agent calls tools of a stdio MCP server three times in a session
 - **THEN** the server process is spawned once and `initialize` is sent once
@@ -39,11 +45,17 @@ Connecting SHALL run under the registry's own lifetime, not a caller's context: 
 
 ### Requirement: Clients whose session or process is gone are replaced
 
-A call that fails because the server terminated its session (HTTP 404, `ErrSessionTerminated`) or because the request could not be written to a stdio server that has exited SHALL evict that client and SHALL be retried once on a freshly connected client, because the request provably did not execute. The client SHALL be evicted without retrying when a call fails with any other transport error, with its per-call timeout (enforced even while the transport is blocked writing the request), or — for an HTTP client — with a JSON-RPC error whose code is not one of the standard method-not-found, invalid-params, internal-error, request-interrupted or resource-not-found codes, which is how a server rejects a session it no longer knows. A stdio client SHALL also be evicted when its caller abandons a call mid-flight, so the server stops working on the abandoned request once its other calls finish. An evicted client SHALL NOT be handed to new callers; calls already running on it SHALL complete, and it SHALL be closed when the last of them finishes.
+A call that fails because the server terminated its session (HTTP 404, `ErrSessionTerminated`) or because the request could not be written to a stdio server that has exited SHALL evict that client and SHALL be retried once on a freshly connected client, because the request provably did not execute.
+
+#### Scenario: Session terminated by the server
+
+**Background for all scenarios in this requirement**
+
+The client SHALL be evicted without retrying when a call fails with any other transport error, with its per-call timeout (enforced even while the transport is blocked writing the request), or — for an HTTP client — with a JSON-RPC error whose code is not one of the standard method-not-found, invalid-params, internal-error, request-interrupted or resource-not-found codes, which is how a server rejects a session it no longer knows. A stdio client SHALL also be evicted when its caller abandons a call mid-flight, so the server stops working on the abandoned request once its other calls finish. An evicted client SHALL NOT be handed to new callers; calls already running on it SHALL complete, and it SHALL be closed when the last of them finishes.
 
 Tool discovery (`tools/list`) on a pooled client SHALL follow the same eviction rules, judged against the registry's lifetime rather than the fetch's own budget, so a fetch that times out evicts the client. Because `tools/list` has no side effects, a discovery fetch whose client is evicted SHALL be retried once on a fresh client while its budget lasts.
 
-#### Scenario: Session terminated by the server
+**Example**
 
 - **GIVEN** a warm HTTP client whose session the server has dropped
 - **WHEN** a tool is called and the server answers 404
@@ -94,9 +106,15 @@ An MCP server MAY declare `clientIdleTimeoutSeconds`. A pooled client with no ca
 
 ### Requirement: Stdio server processes are contained
 
-Stdio MCP servers SHALL be started in a session of their own where the platform supports it, which makes each a process-group leader and leaves it without a controlling terminal. Their stderr SHALL be drained continuously so a long-lived server cannot block on a full pipe. When a stdio client is closed and its process has not exited within a grace period after stdin is closed, the process group SHALL be sent SIGTERM and, after a further grace period, SIGKILL. Signals SHALL only be sent while Close is still waiting on the process, i.e. before it is reaped.
+Stdio MCP servers SHALL be started in a session of their own where the platform supports it, which makes each a process-group leader and leaves it without a controlling terminal. Their stderr SHALL be drained continuously so a long-lived server cannot block on a full pipe. When a stdio client is closed and its process has not exited within a grace period after stdin is closed, the process group SHALL be sent SIGTERM and, after a further grace period, SIGKILL.
 
 #### Scenario: A server that ignores stdin EOF is stopped
+
+**Background for all scenarios in this requirement**
+
+Signals SHALL only be sent while Close is still waiting on the process, i.e. before it is reaped.
+
+**Example**
 
 - **GIVEN** a stdio MCP server that keeps running after its stdin closes
 - **WHEN** its client is closed
@@ -112,9 +130,13 @@ Stdio MCP servers SHALL be started in a session of their own where the platform 
 
 On application shutdown the registry SHALL stop handing out clients, abort connects still in progress, close every pooled client and wait, bounded by the shutdown context, for the closes to finish. At shutdown a stdio server SHALL be sent SIGTERM at once and SIGKILL within the shutdown budget, so even the shortest shutdown (the non-interactive ForceShutdown) leaves no server process behind. Cancelling the registry's base context SHALL also close the pool.
 
+#### Scenario: Shutdown leaves no server processes
+
+**Background for all scenarios in this requirement**
+
 In non-interactive mode an interrupt or termination signal SHALL cancel the run rather than kill the process, so the shutdown above still runs; a second signal SHALL terminate as before.
 
-#### Scenario: Shutdown leaves no server processes
+**Example**
 
 - **GIVEN** pooled stdio MCP clients, one of them a server that ignores stdin EOF and SIGTERM
 - **WHEN** the application shuts down with a one-second budget

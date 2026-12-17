@@ -9,6 +9,10 @@ Defines how the flow runtime behaves when a flow is re-triggered or a step ends 
 
 When `flow.Service.Run` is invoked for a `(sessionPrefix, flowID)` pair that already has `flow_states` rows in the orchestrator MySQL store, the runtime MUST decide whether to **resume** (route initial work via `collectResumableSteps`, honoring per-step cached outputs for previously-completed steps) or **restart** (route initial work to step 0 with a fresh `stepWork`).
 
+#### Scenario: Re-trigger of cleanly-completed prior run restarts from step 0
+
+**Background for all scenarios in this requirement**
+
 The decision is governed by a "resumable work" predicate over the existing rows that folds two concerns:
 
 **(a) Status-driven** — any row in an in-flight status short-circuits the predicate to true:
@@ -39,7 +43,7 @@ The `fresh = true` path is unchanged from the prior contract: existing `flow_sta
 
 The existing `hasRunning` early-return path (where `Run` fans the existing in-progress rows out to the `flowStates` channel without spawning new step work) is preserved as-is — it serves the cross-process replay case where another instance of `Run` is currently executing the flow, distinct from the re-trigger case covered here.
 
-#### Scenario: Re-trigger of cleanly-completed prior run restarts from step 0
+**Example**
 
 - **GIVEN** a flow `F` with `flow.session.prefix: "${args.k}"` and steps `[s0, s1, s2]`, and the orchestrator MySQL holds `flow_states` rows for `prefix-F-s0`, `prefix-F-s1`, `prefix-F-s2` all with `status = completed`, and the per-step sessions are non-empty
 - **WHEN** `Run(ctx, sessionPrefix, F.ID, args, fresh=false)` is invoked
@@ -146,6 +150,10 @@ The `FlowSession` struct in `internal/flow/flow.go` MUST expose a `ResumeOnFailu
 
 The motivating use case for stable `session.prefix` is that successive re-triggers of the same external event-keyed flow accumulate LLM conversation history per step. The runtime MUST preserve this invariant.
 
+#### Scenario: Re-trigger preserves per-step messages
+
+**Background for all scenarios in this requirement**
+
 When `Run` takes the restart-from-step-0 path under `fresh = false`:
 
 - The runtime MUST NOT call `s.sessions.Delete`, `s.sessions.DeleteTree`, or any other operation that removes the messages, files, or other content of any per-step session.
@@ -153,7 +161,7 @@ When `Run` takes the restart-from-step-0 path under `fresh = false`:
 - The agent invoked at step 0 sees the prior turns as conversation context when the runtime calls `agent.Run` on that session.
 - The `flow_states.status` row for each step transitions from `completed` → `running` (overwritten at `Run` entry, lines around the initial-work loop) → `completed` (overwritten at step end), so a future `ListFlowStatesByRootSession` reflects the latest run's outcomes.
 
-#### Scenario: Re-trigger preserves per-step messages
+**Example**
 
 - **GIVEN** a completed prior run for a flow with a single step `s0`, and `messages` table contains 10 rows for the session `prefix-F-s0`
 - **WHEN** `Run(…, fresh=false)` is invoked again with new args
@@ -167,6 +175,12 @@ When `Run` takes the restart-from-step-0 path under `fresh = false`:
 
 ### Requirement: A step's session and flow state exist before its setup can fail
 
+The runtime SHALL create the step session and flow state before starting fallible setup.
+
+#### Scenario: Fresh run on MySQL writes the initial row
+
+**Background for all scenarios in this requirement**
+
 `flow_states.session_id` is a foreign key to `sessions(id)` (`fk_flow_states_session`); MySQL always enforces it. A step's setup — agent id and model templating, `NewAgent` (which may resolve a Langfuse-managed agent prompt) and the step's own `langfusePromptPath` — can fail before any model call, and the failure is recorded on the step's `flow_states` row. The runtime MUST therefore create the step's session and a `running` row before that setup runs:
 
 - `Run` MUST create each initial step's session (via `resolveSession`, so a `session.fork` copy still happens exactly once) before inserting that step's initial `running` row. It MUST NOT insert a `flow_states` row whose session does not exist.
@@ -174,7 +188,7 @@ When `Run` takes the restart-from-step-0 path under `fresh = false`:
 - A step failure MUST be recorded as a `failed` row. When the row is missing anyway, the failure MUST be inserted rather than lost, without re-creating a missing session (a missing session means a concurrent run's fresh start deleted it).
 - A failure MUST be published on the `flowStates` channel, with its error event, whether or not it could be persisted, so the API still emits `flow.step.failed` and `flow.failed` when the database refuses writes.
 
-#### Scenario: Fresh run on MySQL writes the initial row
+**Example**
 
 - **GIVEN** a fresh run (`fresh = true`) of a flow on MySQL
 - **WHEN** step 0's agent is built
@@ -196,9 +210,13 @@ When `Run` takes the restart-from-step-0 path under `fresh = false`:
 
 Every flow step that delegates to the agent SHALL invoke the new `agent.Service.RunWith` entry point with `RunOptions{NonInteractive: true}`. This ensures the agent's end-of-turn wait engages for background tasks the step's agent spawns, so the step's `AgentEvent` (and any `struct_output` it produces) reflects the post-completion state rather than the immediate pre-completion ack.
 
+#### Scenario: Per-step agent invocation in flow.Service.Run
+
+**Background for all scenarios in this requirement**
+
 Headless `cmd/flow.go`, `cmd/acp.go` one-shot invocations, and any other entry point whose lifetime ends with a single `agent.Run` return MUST also set `NonInteractive: true`. Interactive entry points (TUI loop, `internal/bridge/service/dispatch.go`) MUST leave the flag false (the default) so their existing auto-resume semantics are preserved.
 
-#### Scenario: Per-step agent invocation in flow.Service.Run
+**Example**
 
 - **GIVEN** a flow definition with a step whose agent spawns a background task
 - **WHEN** the flow runner reaches that step
@@ -223,6 +241,12 @@ Headless `cmd/flow.go`, `cmd/acp.go` one-shot invocations, and any other entry p
 
 ### Requirement: Per-step `timeout` field bounds the non-interactive wait
 
+Per-step `timeout` field SHALL bound the non-interactive wait.
+
+#### Scenario: Step.Timeout caps the wait
+
+**Background for all scenarios in this requirement**
+
 The `Step` struct in `internal/flow/flow.go` SHALL gain a `Timeout` field, parseable from step YAML as a Go duration string (e.g. `"15m"`):
 
 ```yaml
@@ -235,7 +259,7 @@ steps:
 
 When `Step.Timeout > 0`, the flow runner SHALL wrap the agent invocation's ctx with `context.WithTimeout(parentCtx, step.Timeout)` before calling `agent.RunWith`. The deadline applies to the entire `RunWith` invocation — including the inner agentic loop AND the non-interactive end-of-turn wait — and cascades through to `WaitForActiveTasks`.
 
-#### Scenario: Step.Timeout caps the wait
+**Example**
 
 - **GIVEN** a flow step with `timeout: 30s` whose agent spawns a 10-minute background bash task
 - **WHEN** the model emits `struct_output` and the non-interactive wait begins
@@ -291,13 +315,17 @@ The TUI loop, the chat bridge dispatch loop, and the auto-resume callback in `ta
 
 The flow step runner SHALL make available a **step-scoped context** that lives for the duration of a single flow step and is bounded by the step's deadline (the `Step.Timeout` value, or the `OPENCODE_NON_INTERACTIVE_TASK_WAIT_TIMEOUT` default, or the surrounding orchestrator deadline — same precedence chain used for the non-interactive wait). This context MUST be distinct from the per-turn context that `agent.RunWith` cancels at the end of each agentic turn.
 
+#### Scenario: Step-scoped context outlives a turn but not the step
+
+**Background for all scenarios in this requirement**
+
 Detached background work spawned during the step — specifically `task async` subagents — MUST derive its context from this step-scoped context (see `task-async-mode`), so that:
 - a single turn ending does NOT cancel in-flight subagents, but
 - the step's deadline (or the step completing) DOES cancel them.
 
 This replaces the previous behavior in which async subagents ran on an unbounded `context.Background()` and could outlive the step (and even the job) indefinitely.
 
-#### Scenario: Step-scoped context outlives a turn but not the step
+**Example**
 
 - **GIVEN** a flow step with `timeout: 15m` whose agent spawns async subagents
 - **WHEN** the agent's current turn ends
@@ -314,7 +342,13 @@ This replaces the previous behavior in which async subagents ran on an unbounded
 
 ### Requirement: Schema-bearing step that ends in prose triggers a forcing wrap-up turn
 
-When a non-interactive flow step declares an `output.schema` and the step's agent finishes without a usable `struct_output`, the flow runner SHALL issue exactly one additional bounded "forcing" turn — re-invoking the same step agent and session with the `struct_output` tool forced (via the provider forced-tool-choice mechanism), bounded to a single turn — before the step's result is accepted or the step is failed. This applies to three finish shapes:
+When a non-interactive flow step declares an `output.schema` and the step's agent finishes without a usable `struct_output`, the flow runner SHALL issue exactly one additional bounded "forcing" turn — re-invoking the same step agent and session with the `struct_output` tool forced (via the provider forced-tool-choice mechanism), bounded to a single turn — before the step's result is accepted or the step is failed.
+
+#### Scenario: Prose result is upgraded to struct_output
+
+**Background for all scenarios in this requirement**
+
+This applies to three finish shapes:
 
 1. **Prose:** a non-empty text response with no `struct_output` (the original behavior). The forcing turn is attempted on the success path before the text fallback is accepted.
 2. **Empty:** neither `struct_output` nor any text. The forcing turn is attempted before the step is recorded as failed.
@@ -326,7 +360,7 @@ If the forcing turn yields a non-empty `struct_output`, the runner MUST use it a
 
 The forcing turn MUST NOT run during the step's normal agentic turns (which keep the provider's default tool choice), MUST be attempted at most once per step execution, MUST NOT apply to interactive steps, MUST NOT be attempted when the parent context is already cancelled (a forced turn could not run), and MUST NOT be attempted when the run ended because its turn budget was exhausted (the run has no budget left to spend; on the inner max-turns gate the agent loop has additionally already spent its own forced `struct_output` wrap-up turn — see the forced-tool-choice capability).
 
-#### Scenario: Prose result is upgraded to struct_output
+**Example**
 
 - **WHEN** a schema-bearing non-interactive step's agent ends with a non-empty text response and no `struct_output`
 - **THEN** the runner issues one forcing turn with `struct_output` forced on the same session
@@ -371,7 +405,13 @@ The forcing turn MUST NOT run during the step's normal agentic turns (which keep
 
 A step's `output.schema` constrains the shape of a produced document; it cannot express "a document must arrive". The runner therefore detects a missing `struct_output` only after the turn is over, and SHALL NOT treat that detection as immediately terminal.
 
-When a step declares `output.schema` and its run returns with **neither** a usable `struct_output` **nor** any assistant text, the flow runner SHALL spend exactly **one** bounded re-prompt on the same session before recording a failure. The re-prompt MUST state that the step requires a `struct_output` call and MUST name the schema's fields (its `required` entries when present, otherwise its `properties` keys) — on interactive and non-interactive steps alike.
+When a step declares `output.schema` and its run returns with **neither** a usable `struct_output` **nor** any assistant text, the flow runner SHALL spend exactly **one** bounded re-prompt on the same session before recording a failure.
+
+#### Scenario: Empty interactive turn is rescued by the re-prompt
+
+**Background for all scenarios in this requirement**
+
+The re-prompt MUST state that the step requires a `struct_output` call and MUST name the schema's fields (its `required` entries when present, otherwise its `properties` keys) — on interactive and non-interactive steps alike.
 
 A `struct_output` call the schema **rejected** SHALL count as not usable everywhere on this path: the runner MUST treat it as a missing result for the purposes of the re-prompt, the forcing turn, and the terminal-failure check, MUST NOT publish the rejection text as the step's output, and MUST NOT set `isStructOutput` for it. The recorded error SHALL distinguish a rejected call from an absent one.
 
@@ -394,7 +434,7 @@ That budget MUST stay short. Since the ledger is process-wide, `ErrSessionBusy` 
 
 Correspondingly, a re-prompt or forcing turn MUST install the step-scoped context value on the run it issues, so background work it spawns is flow-owned and cannot auto-resume the session out from under the step (see `task-notifications`, "Flow-owned tasks never auto-resume").
 
-#### Scenario: Empty interactive turn is rescued by the re-prompt
+**Example**
 
 - **WHEN** an `interactive: true` step declaring `output.schema` has its agent end a turn with no `struct_output` call and no text, the turn budget is not exhausted, and the parent context is alive
 - **THEN** the runner issues exactly one unforced re-prompt naming the required schema fields and the `question` primitive
@@ -427,9 +467,15 @@ Correspondingly, a re-prompt or forcing turn MUST install the step-scoped contex
 
 When a schema-bearing step is finally failed for producing no `struct_output` and no text, the step error SHALL retain its existing prefix (`step "<id>" expects structured output but agent produced empty response`) and SHALL append the most recent non-empty assistant text from the step's session, when one exists.
 
-The failing turn says nothing by construction, so the lookup MUST scan backwards through session history past it. The appended text MUST be collapsed to a single line and truncated to a bounded byte length, cutting on a UTF-8 rune boundary — `flow_states.output` is a `utf8mb4` column on MySQL and rejects invalid sequences, and that write is the one that records the terminal status. The error SHALL also record whether the failure was a turn-budget exhaustion or followed a spent re-prompt. Unavailability of session history (no message service, a failed read, or a session with no assistant prose) MUST degrade to the bare error rather than fail the step differently.
+The failing turn says nothing by construction, so the lookup MUST scan backwards through session history past it.
 
 #### Scenario: Step error explains itself
+
+**Background for all scenarios in this requirement**
+
+The appended text MUST be collapsed to a single line and truncated to a bounded byte length, cutting on a UTF-8 rune boundary — `flow_states.output` is a `utf8mb4` column on MySQL and rejects invalid sequences, and that write is the one that records the terminal status. The error SHALL also record whether the failure was a turn-budget exhaustion or followed a spent re-prompt. Unavailability of session history (no message service, a failed read, or a session with no assistant prose) MUST degrade to the bare error rather than fail the step differently.
+
+**Example**
 
 - **WHEN** a schema-bearing step fails because its agent produced no `struct_output` and no text, and an earlier turn in that session said "I have no tool that can list this client's products, so I cannot present them."
 - **THEN** the step error contains both the historical prefix and that assistant text

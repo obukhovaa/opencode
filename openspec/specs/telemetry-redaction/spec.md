@@ -7,9 +7,15 @@ Prevents credentials and other sensitive values from leaving the process inside 
 
 ### Requirement: Every content-bearing telemetry payload is redacted before export
 
-The system SHALL apply secret redaction to every telemetry attribute that carries caller- or environment-derived content, specifically: tool call input, tool call output, LLM request payload, LLM response payload, trace-level input, trace-level output, span metadata values, and span error/status messages. No content-bearing attribute SHALL reach the telemetry backend without passing through redaction. Attributes that carry only structural or diagnostic signal — span and tool names, timings, token usage, cost, model name, session and user identifiers, and observation type — SHALL NOT be modified.
+The system SHALL apply secret redaction to every telemetry attribute that carries caller- or environment-derived content, specifically: tool call input, tool call output, LLM request payload, LLM response payload, trace-level input, trace-level output, span metadata values, and span error/status messages. No content-bearing attribute SHALL reach the telemetry backend without passing through redaction.
 
 #### Scenario: Tool output carrying a credential
+
+**Background for all scenarios in this requirement**
+
+Attributes that carry only structural or diagnostic signal — span and tool names, timings, token usage, cost, model name, session and user identifiers, and observation type — SHALL NOT be modified.
+
+**Example**
 
 - **WHEN** a tool's output contains a value matching an enabled detector and tool output capture is permitted
 - **THEN** the exported span's output attribute contains the replacement marker in place of the value
@@ -63,9 +69,15 @@ The system SHALL redact a payload before applying any size cap to it. A payload 
 
 ### Requirement: Built-in detectors cover the observed credential shapes
 
-The system SHALL ship a built-in detector set, enabled by default, that detects at minimum: GitLab personal access tokens, Slack tokens, AWS access key identifiers, Langfuse public and secret keys, Anthropic API keys, GitHub tokens, JSON Web Tokens, PEM-encoded private key blocks, credentials embedded in a URL's userinfo component, credentials in an HTTP authorization header, and values assigned to an environment-variable-style name denoting a secret. The set SHALL cover every credential class enumerated by the production scan that motivated this capability. Detection SHALL NOT depend on the credential appearing alone on a line or at a payload boundary; a credential embedded in JSON, in shell output, in a URL, or in a quoted and escaped string SHALL be detected. Each detector SHALL have a stable name that appears in its replacement marker.
+The system SHALL ship a built-in detector set, enabled by default, that detects at minimum: GitLab personal access tokens, Slack tokens, AWS access key identifiers, Langfuse public and secret keys, Anthropic API keys, GitHub tokens, JSON Web Tokens, PEM-encoded private key blocks, credentials embedded in a URL's userinfo component, credentials in an HTTP authorization header, and values assigned to an environment-variable-style name denoting a secret.
 
 #### Scenario: Bare credentials of each built-in shape
+
+**Background for all scenarios in this requirement**
+
+The set SHALL cover every credential class enumerated by the production scan that motivated this capability. Detection SHALL NOT depend on the credential appearing alone on a line or at a payload boundary; a credential embedded in JSON, in shell output, in a URL, or in a quoted and escaped string SHALL be detected. Each detector SHALL have a stable name that appears in its replacement marker.
+
+**Example**
 
 - **WHEN** a payload contains a bare credential of any built-in shape
 - **THEN** that value is replaced in the exported attribute
@@ -122,9 +134,15 @@ The system SHALL ship a built-in detector set, enabled by default, that detects 
 
 ### Requirement: Ordinary text resembling a credential is not redacted
 
-The system SHALL NOT redact strings that share a credential prefix but are ordinary text. A generic detector for an ambiguous prefix SHALL accept a candidate only when its body is at least 40 characters, or when its body contains an uppercase letter and contains no lowercase-alphabetic segment of two or more characters delimited by a hyphen or underscore. Prefix-specific detectors SHALL NOT be subject to this gate. The system SHALL NOT use a Shannon-entropy threshold as the sole or primary discriminator for an ambiguous prefix.
+The system SHALL NOT redact strings that share a credential prefix but are ordinary text. A generic detector for an ambiguous prefix SHALL accept a candidate only when its body is at least 40 characters, or when its body contains an uppercase letter and contains no lowercase-alphabetic segment of two or more characters delimited by a hyphen or underscore. Prefix-specific detectors SHALL NOT be subject to this gate.
 
 #### Scenario: Known false positives are preserved
+
+**Background for all scenarios in this requirement**
+
+The system SHALL NOT use a Shannon-entropy threshold as the sole or primary discriminator for an ambiguous prefix.
+
+**Example**
 
 - **WHEN** a payload contains a string matching an ambiguous credential prefix followed by hyphenated lowercase English words, such as a fragment of a longer word like "task-", "risk-" or "disk-"
 - **THEN** the payload is exported unchanged, with no replacement marker
@@ -185,9 +203,15 @@ The system SHALL treat a replacement marker already present in a payload as prot
 
 ### Requirement: Replacement markers identify the detector and distinguish distinct secrets
 
-The system SHALL replace a detected value with a marker naming the detector that matched. In the default mode the marker SHALL also carry a fingerprint derived from a cryptographic hash of the matched value, such that two occurrences of the same secret produce the same fingerprint and two different secrets produce different fingerprints with high probability. The marker SHALL NOT contain any substring of the original value. The system SHALL support a mode that omits the fingerprint and a mode that removes the value entirely.
+The system SHALL replace a detected value with a marker naming the detector that matched. In the default mode the marker SHALL also carry a fingerprint derived from a cryptographic hash of the matched value, such that two occurrences of the same secret produce the same fingerprint and two different secrets produce different fingerprints with high probability. The marker SHALL NOT contain any substring of the original value.
 
 #### Scenario: Same secret in two spans
+
+**Background for all scenarios in this requirement**
+
+The system SHALL support a mode that omits the fingerprint and a mode that removes the value entirely.
+
+**Example**
 
 - **WHEN** the same credential appears in two different exported spans under the default mode
 - **THEN** both markers carry the same detector name and the same fingerprint
@@ -210,9 +234,15 @@ The system SHALL replace a detected value with a marker naming the detector that
 
 ### Requirement: Redaction is configurable and enabled by default
 
-The system SHALL expose a `telemetry.redaction` configuration object with: an `enabled` boolean defaulting to **true**; a `mode` selecting the replacement marker form; a `disableBuiltins` list naming built-in detectors to switch off; a `pii` toggle enabling the personal-data detector group, defaulting to **false**; a `rules` array of operator-supplied detectors, each with a name, a regular-expression pattern, an optional capture-group index and an optional replacement; and an `allowlist` of literal values never to redact. Operator rules SHALL be expressed as an array of objects, never as an object keyed by operator-supplied names, so that configuration loading cannot alter a rule name or pattern. The configuration object SHALL appear in the generated configuration JSON schema. Configuration loading SHALL preserve the case of every rule name and pattern.
+Redaction SHALL be configurable and enabled by default.
 
 #### Scenario: Enabled by default
+
+**Background for all scenarios in this requirement**
+
+The system SHALL expose a `telemetry.redaction` configuration object with: an `enabled` boolean defaulting to **true**; a `mode` selecting the replacement marker form; a `disableBuiltins` list naming built-in detectors to switch off; a `pii` toggle enabling the personal-data detector group, defaulting to **false**; a `rules` array of operator-supplied detectors, each with a name, a regular-expression pattern, an optional capture-group index and an optional replacement; and an `allowlist` of literal values never to redact. Operator rules SHALL be expressed as an array of objects, never as an object keyed by operator-supplied names, so that configuration loading cannot alter a rule name or pattern. The configuration object SHALL appear in the generated configuration JSON schema. Configuration loading SHALL preserve the case of every rule name and pattern.
+
+**Example**
 
 - **WHEN** the configuration does not mention `telemetry.redaction`
 - **THEN** built-in secret detectors are active on all content-bearing payloads
@@ -282,9 +312,13 @@ The system SHALL validate operator-supplied redaction rules when configuration i
 
 The system SHALL carry a committed test corpus derived from the credential shapes and false positives observed in the production incident, partitioned into values that MUST be redacted and values that MUST NOT be redacted. The test suite SHALL assert both directions and SHALL fail if any must-redact value survives or any must-not-redact value is altered. The corpus SHALL contain no real credential.
 
+#### Scenario: All must-redact cases are caught
+
+**Background for all scenarios in this requirement**
+
 Every must-redact value SHALL be unmistakably non-live while preserving the length, character class and internal structure of the shape it stands for, so that detector coverage is unaffected. Where preserving a shape would still cause an external secret scanner to reject the corpus, the value SHALL be altered further until it does not, and the deviation SHALL be recorded alongside it; the overriding constraint is that the detector's own matching semantics remain exercised. Where the shape's character class permits alphabetic text, the value SHALL embed a literal marker identifying it as an example; where it does not — a hexadecimal key, for instance — the value SHALL use a recognisably constant filler instead. Must-not-redact values SHALL be committed verbatim: they carry no credential, and their exact characters are what the false-positive regression tests.
 
-#### Scenario: All must-redact cases are caught
+**Example**
 
 - **WHEN** the corpus's must-redact section is run through redaction with default configuration
 - **THEN** every entry is replaced, both in bare form and in its embedded-context form

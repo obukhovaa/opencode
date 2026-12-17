@@ -6,9 +6,15 @@ Defines the HTTP surface for the chat bridge: routes mounted under `/router/*` o
 ## Requirements
 ### Requirement: HTTP surface mounted on existing opencode mux under `/router/*`
 
-The bridge SHALL mount all HTTP routes on opencode's existing API mux (`internal/api/server.go`). The bridge MUST NOT start a second HTTP server, and MUST reuse opencode's existing auth middleware and the localhost-only default network posture. All bridge routes MUST live under the `/router/*` namespace. The bridge MUST NOT expose bare `/send`, `/identities/*`, or `/config/groups` paths — the only published external consumer (the `openrouter-communication` skill) is updated in lockstep with this change.
+The bridge SHALL mount all HTTP routes on opencode's existing API mux (`internal/api/server.go`). The bridge MUST NOT start a second HTTP server, and MUST reuse opencode's existing auth middleware and the localhost-only default network posture. All bridge routes MUST live under the `/router/*` namespace.
 
 #### Scenario: Routes available under /router/ on the existing port
+
+**Background for all scenarios in this requirement**
+
+The bridge MUST NOT expose bare `/send`, `/identities/*`, or `/config/groups` paths — the only published external consumer (the `openrouter-communication` skill) is updated in lockstep with this change.
+
+**Example**
 
 - **WHEN** `opencode serve --port 3456` runs with the bridge enabled
 - **THEN** `POST /router/send`, `/router/identities/*`, `/router/bind`, `/router/unbind`, `/router/config/groups` are reachable on port 3456
@@ -25,6 +31,12 @@ The bridge SHALL mount all HTTP routes on opencode's existing API mux (`internal
 
 ### Requirement: POST /router/send for proactive delivery
 
+The router SHALL support proactive delivery through `POST /router/send`.
+
+#### Scenario: Send text to a configured peer
+
+**Background for all scenarios in this requirement**
+
 The bridge SHALL expose `POST /router/send` matching the functional contract of the TS bridge's `/send` endpoint at `health.ts`, with two intentional differences:
 
 1. No `autoBind` field — explicit `/router/bind` is the only binding path.
@@ -32,7 +44,7 @@ The bridge SHALL expose `POST /router/send` matching the functional contract of 
 
 Request body specifies destination (channel, identity, peerId), message content, optional mention prefix, and optional attachments. Response includes per-recipient delivery status. Tests MUST cover the scenarios in `health-send.test.js` (446 LOC), adapted to the new path.
 
-#### Scenario: Send text to a configured peer
+**Example**
 
 - **WHEN** `POST /router/send` is called with `{channel:"slack", identity:"default", peerId:"D012345", text:"hi"}`
 - **THEN** the request is dispatched to the Slack adapter and the response reports per-peer success/failure
@@ -61,6 +73,10 @@ Request body specifies destination (channel, identity, peerId), message content,
 
 The bridge SHALL expose `POST /router/bind` to associate one or more peers with an opencode session, and `POST /router/unbind` to dissociate. Both endpoints operate on the `bridge_sessions` table directly and start/stop the per-`sessionId` dispatch goroutine as appropriate.
 
+#### Scenario: Bind a session to a single Slack DM
+
+**Background for all scenarios in this requirement**
+
 `POST /router/bind` request body:
 
 ```json
@@ -84,7 +100,7 @@ The bridge SHALL expose `POST /router/bind` to associate one or more peers with 
 { "sessionId": "sess-uuid", "peers": [...] }    // unbind specific peers
 ```
 
-#### Scenario: Bind a session to a single Slack DM
+**Example**
 
 - **WHEN** `POST /router/bind` is called with `{sessionId: "S", peers: [{channel: "slack", identity: "default", peerId: "D012345"}]}`
 - **THEN** a `bridge_sessions` row exists with the specified values; the per-`S` dispatch goroutine starts; subsequent inbound from `D012345` resolves to session `S`
@@ -150,9 +166,15 @@ The bridge SHALL expose `GET|POST /router/config/groups`. The request body of `P
 
 ### Requirement: Extended /health reports per-identity bridge status
 
-The `GET /health` endpoint SHALL include a `bridge` object with overall status, per-identity adapter status, and per-identity binding count. The per-identity entry MUST include at minimum `status` (one of `running`, `degraded`, `disabled`, `error`), `lastError` (string or null), `lastInboundAt` (unix-millis timestamp or null), `lastFailureAt` (unix-millis timestamp or null — distinct from `lastInboundAt` so transient delivery failures surface independently of inbound flow), and `boundSessions` (count of active bindings for this identity).
+The `GET /health` endpoint SHALL include a `bridge` object with overall status, per-identity adapter status, and per-identity binding count.
 
 #### Scenario: All adapters healthy
+
+**Background for all scenarios in this requirement**
+
+The per-identity entry MUST include at minimum `status` (one of `running`, `degraded`, `disabled`, `error`), `lastError` (string or null), `lastInboundAt` (unix-millis timestamp or null), `lastFailureAt` (unix-millis timestamp or null — distinct from `lastInboundAt` so transient delivery failures surface independently of inbound flow), and `boundSessions` (count of active bindings for this identity).
+
+**Example**
 
 - **WHEN** `GET /health` is called and all enabled identities are running
 - **THEN** the response includes `bridge.status == "ok"` and `bridge.adapters[<id>].status == "running"` for every enabled identity
@@ -174,9 +196,15 @@ The `GET /health` endpoint SHALL include a `bridge` object with overall status, 
 
 ### Requirement: All mutating endpoints persist via UpdateCfgFile
 
-Every mutation endpoint that changes `.opencode.json` MUST persist via `config.UpdateCfgFile` (the exported, atomic temp-write + rename + parent-dir fsync version shipped under the `config-atomic-writeback` capability) AND mutate the in-memory `cfg` alongside per that capability's documented contract. The bridge MUST NOT write `.opencode.json` directly. `/router/bind` and `/router/unbind` do NOT modify `.opencode.json` — they only touch the `bridge_sessions` table — and are exempt from this requirement.
+Every mutation endpoint that changes `.opencode.json` MUST persist via `config.UpdateCfgFile` (the exported, atomic temp-write + rename + parent-dir fsync version shipped under the `config-atomic-writeback` capability) AND mutate the in-memory `cfg` alongside per that capability's documented contract. The bridge MUST NOT write `.opencode.json` directly.
 
 #### Scenario: Crash mid-CRUD leaves prior or new file, never truncated
+
+**Background for all scenarios in this requirement**
+
+`/router/bind` and `/router/unbind` do NOT modify `.opencode.json` — they only touch the `bridge_sessions` table — and are exempt from this requirement.
+
+**Example**
 
 - **WHEN** a `POST /router/identities/slack` request is interrupted by SIGKILL during the writeback
 - **THEN** `.opencode.json` on disk is either the prior contents or the new contents — never a truncated/invalid JSON
@@ -202,9 +230,15 @@ The bridge endpoints MUST use opencode's existing API middleware for authenticat
 
 ### Requirement: Pool-mode inbound is delivered only to an owned interactive session
 
-When `opencode serve` runs with `--pool-mode`, `POST /router/inbound` SHALL accept an inbound only when the peer has a binding whose session the flow engine has marked interactive in the current process. Otherwise it SHALL respond `409` with a JSON body carrying `sessionNotOwned: true` and SHALL NOT enqueue the inbound. In pool mode, the inbound dispatcher SHALL NOT hand an inbound to the workspace default agent. The flow engine SHALL set the interactive marker before it binds a step's peers and clear it only after they are unbound. Without `--pool-mode`, behaviour is unchanged.
+When `opencode serve` runs with `--pool-mode`, `POST /router/inbound` SHALL accept an inbound only when the peer has a binding whose session the flow engine has marked interactive in the current process. Otherwise it SHALL respond `409` with a JSON body carrying `sessionNotOwned: true` and SHALL NOT enqueue the inbound. In pool mode, the inbound dispatcher SHALL NOT hand an inbound to the workspace default agent.
 
 #### Scenario: Container restarted mid-step
+
+**Background for all scenarios in this requirement**
+
+The flow engine SHALL set the interactive marker before it binds a step's peers and clear it only after they are unbound. Without `--pool-mode`, behaviour is unchanged.
+
+**Example**
 
 - **WHEN** a pool pod's process restarts while an interactive step was waiting, the peer's binding survives, and the orchestrator forwards a reply
 - **THEN** the endpoint responds `409` with `sessionNotOwned: true` and no agent runs
@@ -225,6 +259,12 @@ When `opencode serve` runs with `--pool-mode`, `POST /router/inbound` SHALL acce
 - **THEN** the endpoint responds `202` and a session is allocated as before
 
 ### Requirement: POST /router/inbound 429 carries Retry-After and saturation body
+
+A rate-limited `POST /router/inbound` SHALL return 429 with Retry-After and a saturation response.
+
+#### Scenario: Channel full returns enriched 429
+
+**Background for all scenarios in this requirement**
 
 When `POST /router/inbound` returns `429 Too Many Requests` because the shared inbound
 channel is full (`default:` branch in the non-blocking select), the response SHALL include:
@@ -247,7 +287,7 @@ channel is full (`default:` branch in the non-blocking select), the response SHA
 The existing `"inbound dispatcher full; retry"` string is replaced by the structured body
 above. Callers that parse only the status code are unaffected (they still receive 429).
 
-#### Scenario: Channel full returns enriched 429
+**Example**
 
 - **GIVEN** the shared `inboundCh` (cap 64) is full when `POST /router/inbound` arrives
 - **WHEN** the non-blocking select takes the `default:` branch
@@ -285,9 +325,16 @@ above. Callers that parse only the status code are unaffected (they still receiv
 - **THEN** the response is 400 and nothing is enqueued
 
 ### Requirement: Request-bound question replies preserve router state
-`POST /router/questions/{requestID}/reply` SHALL use existing router HTTP authentication and require an expected sessionId and exactly one of answers or text. Text SHALL use the existing single-prompt label/numeric/multiple/custom codec inside the runner. Answer counts, multiplicity, canonical labels and Custom permission SHALL be validated before settling the exact request/session through the in-process service. Pending/nudge state SHALL be cleared; only canonical option labels SHALL enter stale-click suppression. Malformed input SHALL return 400; lifecycle/session conflicts SHALL return 409, with a machine-readable code. An unavailable router SHALL return 503. No refusal SHALL enqueue generic inbound.
+
+`POST /router/questions/{requestID}/reply` SHALL use existing router HTTP authentication and require an expected sessionId and exactly one of answers or text. Text SHALL use the existing single-prompt label/numeric/multiple/custom codec inside the runner. Answer counts, multiplicity, canonical labels and Custom permission SHALL be validated before settling the exact request/session through the in-process service.
 
 #### Scenario: A recovered selected answer settles the router
+
+**Background for all scenarios in this requirement**
+
+Pending/nudge state SHALL be cleared; only canonical option labels SHALL enter stale-click suppression. Malformed input SHALL return 400; lifecycle/session conflicts SHALL return 409, with a machine-readable code. An unavailable router SHALL return 503. No refusal SHALL enqueue generic inbound.
+
+**Example**
 - **WHEN** a live request is answered with its exact session
 - **THEN** Ask receives canonical answers, future nudge sweeps do not remind for it, and duplicate choice clicks are suppressed
 
@@ -316,9 +363,16 @@ above. Callers that parse only the status code are unaffected (they still receiv
 - **THEN** the question closes as unanswered, the reply returns 409 queued_input_pending, and the queued input remains
 
 ### Requirement: Settled replies have bounded idempotent acknowledgements
-The runner SHALL retain at most 256 settled reply receipts for five minutes, with request/session identity and a digest of the submitted representation, never prompt/answer text. An identical replay within that window SHALL return 200 with alreadyAnswered true without another Reply, including while a replacement question is pending. A different session or payload SHALL conflict. First success SHALL return alreadyAnswered false. Receipt expiry, eviction or process loss SHALL NOT allow an old request to answer a newer question.
+
+The runner SHALL retain at most 256 settled reply receipts for five minutes, with request/session identity and a digest of the submitted representation, never prompt/answer text. An identical replay within that window SHALL return 200 with alreadyAnswered true without another Reply, including while a replacement question is pending. A different session or payload SHALL conflict. First success SHALL return alreadyAnswered false.
 
 #### Scenario: Applied answer response is lost
+
+**Background for all scenarios in this requirement**
+
+Receipt expiry, eviction or process loss SHALL NOT allow an old request to answer a newer question.
+
+**Example**
 - **WHEN** the same exact request/session/payload is retried while its receipt remains
 - **THEN** the caller gets 200 alreadyAnswered true and no second answer occurs, without requiring the old pending request to exist
 

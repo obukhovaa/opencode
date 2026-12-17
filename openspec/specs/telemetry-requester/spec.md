@@ -39,9 +39,15 @@ Every Langfuse trace SHALL carry a `requester` metadata field (namespaced like e
 
 ### Requirement: Chat turns are attributed to the message author
 
-The chat bridge SHALL run each inbound turn with the message author as the run context's requester, resolved to an email address when the adapter implements `bridge.UserEmailResolver` and the platform returns one, else the raw author id. The Slack resolver SHALL look up workspace (`U…`) and Enterprise Grid (`W…`) user ids. Resolved and email-less results SHALL be cached per channel, identity and author for one hour. A lookup SHALL be bounded by a timeout; a failed lookup SHALL fall back to the author id and SHALL be cached for a short period (5 minutes), so a permanent failure costs at most one platform call and one warning per author per period.
+The chat bridge SHALL run each inbound turn with the message author as the run context's requester, resolved to an email address when the adapter implements `bridge.UserEmailResolver` and the platform returns one, else the raw author id. The Slack resolver SHALL look up workspace (`U…`) and Enterprise Grid (`W…`) user ids. Resolved and email-less results SHALL be cached per channel, identity and author for one hour.
 
 #### Scenario: Shared thread with two authors
+
+**Background for all scenarios in this requirement**
+
+A lookup SHALL be bounded by a timeout; a failed lookup SHALL fall back to the author id and SHALL be cached for a short period (5 minutes), so a permanent failure costs at most one platform call and one warning per author per period.
+
+**Example**
 
 - **WHEN** two people post in the same bound session
 - **THEN** each turn's traces carry that turn's author
@@ -77,9 +83,15 @@ A cron job SHALL store a requester when created: the explicit `CreateParams.Requ
 
 ### Requirement: Detached work inherits the requester
 
-Work that outlives or is detached from the turn that started it SHALL keep that turn's requester: a detached async subagent SHALL run with the requester of the turn that spawned it; the first turn's session-title generation SHALL carry the turn's requester, resolved as the turn's own trace resolves it (a non-blank `requester` flow arg, else the run context's requester); a chat-bridge `/compact` SHALL run its compaction with the command author's requester, resolved as for a chat turn; and a background task (async `task`, `bash` with `run_in_background`, `monitor`) SHALL record its spawning turn's requester so the turn its completion auto-resumes runs with it.
+Detached work SHALL inherit the requester.
 
 #### Scenario: Background task
+
+**Background for all scenarios in this requirement**
+
+Work that outlives or is detached from the turn that started it SHALL keep that turn's requester: a detached async subagent SHALL run with the requester of the turn that spawned it; the first turn's session-title generation SHALL carry the turn's requester, resolved as the turn's own trace resolves it (a non-blank `requester` flow arg, else the run context's requester); a chat-bridge `/compact` SHALL run its compaction with the command author's requester, resolved as for a chat turn; and a background task (async `task`, `bash` with `run_in_background`, `monitor`) SHALL record its spawning turn's requester so the turn its completion auto-resumes runs with it.
+
+**Example**
 
 - **WHEN** a turn attributed to a person spawns an async subagent
 - **THEN** the subagent's traces carry that person as requester

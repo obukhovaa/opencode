@@ -7,9 +7,16 @@ Defines how image data is checked before it reaches a provider. Image attachment
 ## Requirements
 
 ### Requirement: Undecodable images are replaced by a note
-Providers reject image data they cannot decode: Kimi answers `400 failed to decode image`, Bedrock resets the HTTP/2 stream (`INTERNAL_ERROR`). Before an `image/png`, `image/jpeg`, `image/gif` or `image/webp` attachment is sent, its data SHALL be decoded; when the data is not one of those formats, its header is corrupt, its dimensions are not positive, or its pixel data fails to decode, the image SHALL be replaced by a text block `[Image omitted (<n> bytes): <reason>; the file is saved at "<path>" and can be inspected with file tools]` (the path clause only when the attachment has a saved path). Validation SHALL run at conversion time, not at ingestion, so sessions already holding such an image recover on their next turn. Results SHALL be memoized by content hash so replayed images are not decoded on every turn.
+
+Undecodable images SHALL be replaced by a note.
 
 #### Scenario: Truncated upload in history
+
+**Background for all scenarios in this requirement**
+
+Providers reject image data they cannot decode: Kimi answers `400 failed to decode image`, Bedrock resets the HTTP/2 stream (`INTERNAL_ERROR`). Before an `image/png`, `image/jpeg`, `image/gif` or `image/webp` attachment is sent, its data SHALL be decoded; when the data is not one of those formats, its header is corrupt, its dimensions are not positive, or its pixel data fails to decode, the image SHALL be replaced by a text block `[Image omitted (<n> bytes): <reason>; the file is saved at "<path>" and can be inspected with file tools]` (the path clause only when the attachment has a saved path). Validation SHALL run at conversion time, not at ingestion, so sessions already holding such an image recover on their next turn. Results SHALL be memoized by content hash so replayed images are not decoded on every turn.
+
+**Example**
 - **WHEN** a session holds a truncated PNG saved at `.opencode/bridge/media/photo.png`
 - **THEN** the request carries a text block naming the corruption (`corrupt png data`) and that path instead of the image, and the turn succeeds on Kimi, Bedrock Kimi and Bedrock Claude
 

@@ -7,6 +7,12 @@ Defines how the effective list of context files (`AGENTS.md`, `CLAUDE.md` and si
 ## Requirements
 ### Requirement: Resolution precedence is step > agent > global
 
+Step settings SHALL take precedence over agent settings, which override global settings.
+
+#### Scenario: Mixed modes — step `append` over agent `replace` discards global
+
+**Background for all scenarios in this requirement**
+
 The system SHALL resolve the effective context path list for a given agent turn by
 evaluating three ordered layers from highest to lowest priority:
 
@@ -43,7 +49,7 @@ The global `contextPaths` list itself is never modified by agent or step configu
 today (trailing-slash entries recurse unconditionally; file entries silently skip
 missing files; dedupe via EvalSymlinks+lowercase).
 
-#### Scenario: Mixed modes — step `append` over agent `replace` discards global
+**Example**
 
 - **WHEN** the global config has `contextPaths: ["AGENTS.md"]`, the agent declares
   `context: { paths: ["AGENTS.agent.md"], mode: replace }`, and the step declares
@@ -101,7 +107,13 @@ missing files; dedupe via EvalSymlinks+lowercase).
 The `context` object (`paths: []string`, `mode: string`, `nested: bool`) SHALL be
 accepted in the `agents.<name>` map in `.opencode.json` (as `Agent.Context`) and in
 markdown-agent YAML frontmatter (as `AgentInfo.Context`, parsed automatically by the
-existing frontmatter decoder). Merge precedence follows the existing two-site merge
+existing frontmatter decoder).
+
+#### Scenario: Markdown-agent frontmatter sets scoped paths
+
+**Background for all scenarios in this requirement**
+
+Merge precedence follows the existing two-site merge
 pattern: `applyConfigOverrides` applies the `.opencode.json` value, and
 `mergeMarkdownIntoExisting` applies the markdown value, both mirroring the `Tools` /
 `DeferredTools` `maps.Copy` pattern. The merged value is declared in the generated
@@ -113,7 +125,7 @@ key lowercased to `"myagent"` by viper — the same hazard documented and tested
 `DeferredTools`. The `Context` struct values (`paths`, `mode`, `nested`) are not map
 keys and are not affected by key folding.
 
-#### Scenario: Markdown-agent frontmatter sets scoped paths
+**Example**
 
 - **WHEN** `.opencode/agents/runtime.md` declares `context: { paths: ["RUNTIME.md"],
   mode: replace }` in its YAML frontmatter
@@ -145,6 +157,10 @@ string), `${flow.step}` (step ID or empty string), `${env.VAR}` (value of enviro
 variable `VAR`, or empty string). No shell execution, no glob expansion, no recursive
 substitution, no other template syntax.
 
+#### Scenario: Agent ID substitution resolves a per-agent file
+
+**Background for all scenarios in this requirement**
+
 An entry that still contains a literal `${...}` after substitution (due to an unknown
 token name), or in which any recognized substitution token (`${agent}`, `${flow.id}`,
 `${flow.step}`, `${env.VAR}`) expands to an empty value, SHALL be skipped with a
@@ -155,7 +171,7 @@ strictly inside `workDir` (i.e. `strings.HasPrefix(abs, workDir+"/")` after syml
 resolution); entries that escape are rejected with a WARN log naming the entry and the
 resolved path. No such entry ever reaches the filesystem.
 
-#### Scenario: Agent ID substitution resolves a per-agent file
+**Example**
 
 - **WHEN** an agent has `context.paths = ["AGENTS.${agent}.md"]` and the agent ID is
   `workhorse`
@@ -191,12 +207,16 @@ digest sufficient to distinguish different resolution configurations). A
 `singleflight.Group` over the cache prevents redundant concurrent computation for the
 same key. Within a session, the same agent always produces the same context block.
 
+#### Scenario: Two agents with different resolved sets in one process
+
+**Background for all scenarios in this requirement**
+
 The resolved string is never modified after first computation. Two distinct agents with
 different resolved path lists get separate cached values; two turns of the same agent
 return the same cached string (pointer-reuse acceptable). After a process restart the
 cache is empty and re-computed on first use.
 
-#### Scenario: Two agents with different resolved sets in one process
+**Example**
 
 - **WHEN** agent A resolves `["AGENTS.md"]` and agent B resolves `["AGENTS.runtime.md"]`
   in the same process
@@ -212,6 +232,12 @@ cache is empty and re-computed on first use.
   the cache is hit on the second call
 
 ### Requirement: Preserved observable formats
+
+The implementation SHALL preserve the externally observable formats below.
+
+#### Scenario: `# From:` header format is stable
+
+**Background for all scenarios in this requirement**
 
 The following behaviors of the existing resolution system SHALL be preserved exactly
 when scoped resolution falls through to the global `contextPaths` (i.e. no agent or
@@ -230,7 +256,7 @@ step override):
 These formats apply within each layer when `mode: append` is active; the merged output
 is the concatenation of layer outputs in global → agent → step order.
 
-#### Scenario: `# From:` header format is stable
+**Example**
 
 - **WHEN** the resolver reads `/workspace/AGENTS.md`
 - **THEN** the entry in the assembled block is exactly `# From:/workspace/AGENTS.md\n`

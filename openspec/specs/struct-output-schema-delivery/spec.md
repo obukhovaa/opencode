@@ -31,11 +31,15 @@ derived from the step's `output.schema` may reach `ToolInfo`.
 The parameter surface SHALL be a single `output` parameter of type `object`,
 declared required.
 
+#### Scenario: Two steps with different schemas ship identical tool blocks
+
+**Background for all scenarios in this requirement**
+
 This is what keeps the provider's cached prefix (`tools` → `system` → `messages`)
 stable across consecutive steps of one agent, so the first request of a step can
 read the previous step's cache entry instead of writing a new one.
 
-#### Scenario: Two steps with different schemas ship identical tool blocks
+**Example**
 
 - **WHEN** two `struct_output` tools are built from two different output schemas in `message` mode
 - **THEN** their `ToolInfo` values MUST be equal — same name, same description, same parameters, same required list
@@ -54,7 +58,13 @@ read the previous step's cache entry instead of writing a new one.
 ### Requirement: Message delivery applies only where it can be faithfully expressed
 
 Message delivery SHALL be used only for schemas and models that the invariant
-`{"output": {"type": "object"}}` surface can represent. The runtime SHALL fall
+`{"output": {"type": "object"}}` surface can represent.
+
+#### Scenario: Non-object root schema keeps the legacy surface
+
+**Background for all scenarios in this requirement**
+
+The runtime SHALL fall
 back to `tool` delivery, without erroring, when:
 
 - the schema's root is not an object with properties (e.g. `{"type": "array"}`),
@@ -68,7 +78,7 @@ back to `tool` delivery, without erroring, when:
 Behavior for every such schema SHALL be identical to the behavior before message
 delivery existed.
 
-#### Scenario: Non-object root schema keeps the legacy surface
+**Example**
 
 - **WHEN** an agent's output schema is `{"type": "array", "items": {...}}` and the configured delivery is `message`
 - **THEN** the tool's parameters MUST be the legacy single-`output` wrapper carrying the schema
@@ -130,11 +140,17 @@ matching fingerprint MUST inject nothing.
 
 The presence check SHALL run against the message list actually being sent — after
 summary filtering — so that a compaction which drops the envelope causes it to be
-re-injected. This SHALL hold both for a later run and for a compaction that
+re-injected.
+
+#### Scenario: Second turn of the same step does not re-inject
+
+**Background for all scenarios in this requirement**
+
+This SHALL hold both for a later run and for a compaction that
 happens part-way through a run, after which the remainder of that run MUST still
 carry the schema.
 
-#### Scenario: Second turn of the same step does not re-inject
+**Example**
 
 - **WHEN** a run starts on a session whose history already contains an envelope with the current schema's fingerprint
 - **THEN** no new envelope message is created
@@ -164,11 +180,15 @@ model. Validation SHALL materialize declared defaults for absent properties and
 SHALL reject a payload still missing a required field with an error tool result
 that names the missing fields, so the agent loop can retry.
 
+#### Scenario: Wrapped payload is unwrapped before it is returned
+
+**Background for all scenarios in this requirement**
+
 The tool result content SHALL be the bare schema-conformant document — never the
 `output` wrapper — so downstream consumers of the step output are unaffected by the
 delivery mode.
 
-#### Scenario: Wrapped payload is unwrapped before it is returned
+**Example**
 
 - **WHEN** the model calls `struct_output` with `{"output": {...document...}}`
 - **THEN** the tool result content MUST be the document alone
@@ -208,10 +228,16 @@ agent. A per-agent value SHALL override the top-level value. The effective defau
 SHALL be `message`.
 
 An unrecognized value SHALL fall back to the default and log a warning rather than
-fail the run. Matching SHALL be exact — case-sensitive and without whitespace
-trimming — so the set the runtime accepts equals the published JSON Schema enum.
+fail the run.
 
 #### Scenario: Per-agent value overrides the global value
+
+**Background for all scenarios in this requirement**
+
+Matching SHALL be exact — case-sensitive and without whitespace
+trimming — so the set the runtime accepts equals the published JSON Schema enum.
+
+**Example**
 
 - **WHEN** the top level sets `message` and an agent sets `tool`
 - **THEN** that agent's `struct_output` carries the schema in its tool parameters while other agents' do not

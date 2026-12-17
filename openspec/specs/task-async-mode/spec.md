@@ -5,13 +5,18 @@
 Extends the existing `task` tool with an `async: true` parameter that runs the subagent in the background and returns an immediate ack to the caller. On subagent completion, cost is rolled up to the parent session and a synthetic completion notification is injected via the task-notifications primitive. The synchronous default (`async: false`) is preserved so existing callers (cron, the agent's natural usage) see no behavior change. `taskstop` against an `agent_*` task cancels the subagent's context and emits a `StatusKilled` completion.
 ## Requirements
 ### Requirement: `async` parameter on task tool
+
 The existing `task` tool's input schema SHALL gain a new optional boolean parameter `async` (default `false`). When omitted or `false`, the tool MUST behave exactly as today (synchronous, blocks on subagent completion, returns final response). When `true`, the tool SHALL spawn the subagent in the background and return immediately with an ack.
+
+#### Scenario: Default synchronous behavior preserved
+
+**Background for all scenarios in this requirement**
 
 The `task` tool's `async: true` ack semantics are unchanged — the parent agent receives an immediate ack with `task_id` and `task_session_id`, the subagent runs in a detached goroutine bound to its own context, and the cost rollup + synthetic completion fire when the subagent's `done` channel emits.
 
 When the parent agent is itself running under `NonInteractive: true` (i.e., the flow step's primary agent), the parent's `agent.RunWith` MUST wait for the subagent's terminal state before returning, just like for `bash run_in_background`. The subagent's synthetic completion is committed to the PARENT'S session message log via `EnqueueTaskCompletion`, and the parent's wait observes the parent-side task transition via the parent's per-task `done` channel.
 
-#### Scenario: Default synchronous behavior preserved
+**Example**
 - **WHEN** any existing caller invokes the task tool without `async`
 - **THEN** behavior is identical to the prior implementation; the tool blocks on `result := <-done` and returns the subagent's final response
 
@@ -38,6 +43,12 @@ When the parent agent is itself running under `NonInteractive: true` (i.e., the 
 
 ### Requirement: Async spawn ack format
 
+Asynchronous task submission SHALL acknowledge the spawned task in the format below.
+
+#### Scenario: Ack content
+
+**Background for all scenarios in this requirement**
+
 When `async: true`, the tool's ack ToolResult SHALL contain at minimum:
 - The literal phrase "Async subagent task started"
 - A `task_id:` line with the task ID (`agent_*` prefix)
@@ -47,7 +58,7 @@ When `async: true`, the tool's ack ToolResult SHALL contain at minimum:
 
 The ack MUST NOT frame `output_file` as a progress-polling target and MUST NOT instruct the agent to read it "to check progress".
 
-#### Scenario: Ack content
+**Example**
 
 - **WHEN** the agent invokes async task with `subagent_type: "workhorse"` and `task_title: "rebuild fixtures"`
 - **THEN** the ack contains lines matching `^task_id: agent_[A-Z2-7]+$`, `^subagent: workhorse$`, and an output_file line
@@ -59,6 +70,12 @@ The ack MUST NOT frame `output_file` as a progress-polling target and MUST NOT i
 - **AND** it MUST NOT contain wording that presents reading the `output_file` as a way to inspect progress before completion
 
 ### Requirement: Subagent lifecycle in async mode
+
+The runtime SHALL manage asynchronous subagents through completion or cancellation.
+
+#### Scenario: Subagent completes successfully
+
+**Background for all scenarios in this requirement**
 
 The async spawn SHALL:
 1. Validate the subagent type the same way the synchronous path does.
@@ -77,7 +94,7 @@ The async spawn SHALL:
    - Invokes `task.EnqueueTaskCompletion` with `Kind: KindTask`, `OriginatingToolName: "task"`, `Status: StatusCompleted` (or `StatusFailed` if the run errored, including a context cancellation from the step-scoped deadline; `StatusKilled` remains reserved for `taskstop`).
 7. Return the ack ToolResult to the original tool call.
 
-#### Scenario: Subagent completes successfully
+**Example**
 
 - **WHEN** an async subagent finishes its run with a normal assistant message
 - **THEN** the cost rollup runs against the parent session, the final response (with trailers) is written to the output file AND becomes the `Content` of the synthetic Tool message; an `agent.Run` is auto-started on the parent if idle

@@ -15,6 +15,10 @@ draft text can arrive. The rule is: the text begins with `!` at its first charac
 no preceding whitespace, and the `!` is followed by at least one non-whitespace character
 that is not part of a syntax the rule excludes.
 
+#### Scenario: Recognised invocation
+
+**Background for all scenarios in this requirement**
+
 The rule SHALL exclude, at minimum, markdown image syntax (`![`) and the inequality
 operator (`!=`), so that ordinary prose and pasted markdown are not diverted into the
 shell. Recognition SHALL yield the command text with the leading `!` removed.
@@ -22,7 +26,7 @@ shell. Recognition SHALL yield the command text with the leading `!` removed.
 Any entry path that does not use this predicate is a defect: the point of the requirement
 is that typed, pasted, and submitted text cannot disagree about what is a command.
 
-#### Scenario: Recognised invocation
+**Example**
 - **WHEN** the draft text is `!ls -la`
 - **THEN** it is recognised as a shell invocation with command `ls -la`
 
@@ -94,13 +98,17 @@ An interactive command SHALL instead be run with opencode's terminal released to
 the command owns the terminal for its lifetime and can prompt, read a password, or run a
 full-screen program. When it exits, the TUI SHALL be restored and redrawn.
 
+#### Scenario: Password prompt is answerable
+
+**Background for all scenarios in this requirement**
+
 Classification SHALL be deterministic and inspectable: it is derived from the command's
 leading program name matched against a built-in list of known-interactive programs, which
 users SHALL be able to extend through configuration. Classification MUST only ever
 promote a command to interactive; a command classified as captured MUST NOT be silently
 re-run interactively, because re-running a command that already had effects is not safe.
 
-#### Scenario: Password prompt is answerable
+**Example**
 - **WHEN** the user runs `!sudo -v` from shell mode
 - **THEN** the terminal is released to `sudo`, the user sees and answers the real password
   prompt, and the TUI is restored after `sudo` exits

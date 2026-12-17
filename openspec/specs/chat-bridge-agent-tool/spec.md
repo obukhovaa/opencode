@@ -6,6 +6,12 @@ Defines the in-process `router_send` agent tool: how it is conditionally registe
 ## Requirements
 ### Requirement: router_send tool conditionally registered
 
+The runtime SHALL register `router_send` only when its registration conditions hold.
+
+#### Scenario: Agent mode with router configured
+
+**Background for all scenarios in this requirement**
+
 The opencode tool registry SHALL register a `router_send` tool iff BOTH conditions are met at startup:
 
 1. The agent being constructed has `mode: "agent"` (NOT `mode: "subagent"`).
@@ -15,7 +21,7 @@ If either condition fails, the tool MUST NOT appear in the agent's tool list —
 
 The conditional registration runs once at agent construction time. If the config changes mid-flight (e.g., a new identity is added via `POST /router/identities/slack`), already-running agents do NOT gain the tool — it appears only in agents constructed after the config change. This matches the way other tool-registration decisions work in opencode.
 
-#### Scenario: Agent mode with router configured
+**Example**
 
 - **WHEN** an agent with `mode: "agent"` is constructed in a process where `cfg.Router.Channels.Slack.Apps` has one enabled app
 - **THEN** the agent's tool list includes `router_send`
@@ -32,7 +38,13 @@ The conditional registration runs once at agent construction time. If the config
 
 ### Requirement: Tool description enumerates configured channels
 
-The `router_send` tool's description SHALL be built at registration time from a snapshot of `cfg.Router`. The description MUST enumerate:
+The `router_send` tool's description SHALL be built at registration time from a snapshot of `cfg.Router`.
+
+#### Scenario: Description reflects two channels and two identities
+
+**Background for all scenarios in this requirement**
+
+The description MUST enumerate:
 
 - Each configured channel (`telegram`, `slack`, `mattermost`, `external`).
 - For each channel, each enabled identity by ID.
@@ -41,7 +53,7 @@ The `router_send` tool's description SHALL be built at registration time from a 
 
 The description format MUST be agent-friendly natural text, not a JSON dump — the agent reads the description as part of its system context.
 
-#### Scenario: Description reflects two channels and two identities
+**Example**
 
 - **WHEN** the tool is registered in a process where Slack has identities `default` and `secondary` (both enabled) and Telegram has identity `default` (enabled)
 - **THEN** the tool description lists all three (slack:default, slack:secondary, telegram:default) with their peer-id format
@@ -63,6 +75,12 @@ The description format MUST be agent-friendly natural text, not a JSON dump — 
 
 ### Requirement: router_send tool input schema
 
+The `router_send` tool SHALL validate requests against its input schema.
+
+#### Scenario: Valid call delivers to peer
+
+**Background for all scenarios in this requirement**
+
 The `router_send` tool SHALL accept the following input parameters:
 
 | Field | Type | Required | Notes |
@@ -76,7 +94,7 @@ The `router_send` tool SHALL accept the following input parameters:
 
 The tool MUST reject input with 4xx-equivalent errors (returned as tool error responses) for: unknown channel, unknown identity, malformed peerId, oversize file, or empty text.
 
-#### Scenario: Valid call delivers to peer
+**Example**
 
 - **WHEN** the agent calls `router_send` with `{channel: "slack", identity: "default", peerId: "C0DEF456", text: "Build green"}`
 - **THEN** the bridge delivers the message to the Slack channel; the tool's response reports `{delivered: true}`
@@ -111,9 +129,13 @@ This is symmetric with how other in-process opencode services are called from to
 
 When the request targets a single peer the response is `{delivered: bool, error?: string}`. The tool MUST NOT report partial success — single-peer delivery is binary. The agent's prompt can rely on `delivered: true` meaning "the message reached the platform's API".
 
+#### Scenario: Successful delivery
+
+**Background for all scenarios in this requirement**
+
 (Note: this differs from the `POST /router/send` external API which always reports an array — internal-tool path simplifies for the single-peer common case. Multi-peer delivery within a single tool call is NOT in scope for v1; agents wanting fan-out should make multiple tool calls or trigger a session binding via the orchestrator.)
 
-#### Scenario: Successful delivery
+**Example**
 
 - **WHEN** the tool delivers successfully
 - **THEN** the response is `{"delivered": true}`
@@ -158,9 +180,15 @@ Each `external` peer is a separate conversation. A turn with an inbound peer SHA
 
 ### Requirement: A turn without an inbound peer stays in its own conversations
 
-A turn with no inbound peer (a flow step, an auto-resumed task, a cron run) belongs to the `external` peers bound to its session or its parent session. It SHALL `router_send` to an `external` peer only when that peer is one of them, matched exactly on channel, identity and peer id, and SHALL `router_send` to a chat peer only when there are none: an auto-resumed turn of an external conversation carries no inbound peer and must not leave the conversation either. Any other send, and any send whose binding lookup fails, SHALL be refused with the same tool error.
+A turn with no inbound peer (a flow step, an auto-resumed task, a cron run) belongs to the `external` peers bound to its session or its parent session. It SHALL `router_send` to an `external` peer only when that peer is one of them, matched exactly on channel, identity and peer id, and SHALL `router_send` to a chat peer only when there are none: an auto-resumed turn of an external conversation carries no inbound peer and must not leave the conversation either.
 
 #### Scenario: Its own and another session's conversation
+
+**Background for all scenarios in this requirement**
+
+Any other send, and any send whose binding lookup fails, SHALL be refused with the same tool error.
+
+**Example**
 
 - **WHEN** an auto-resumed turn with no inbound peer calls `router_send` to an external peer bound to its own session, and then to one bound to another session
 - **THEN** the first send is dispatched, and the second is refused

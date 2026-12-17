@@ -18,7 +18,13 @@ with the same precedence rules as the existing `tools` map and declared in
 the generated JSON schema. A tool is deferred only when it is enabled, it
 matches a truthy `deferredTools` pattern (exact match wins over wildcard,
 most-specific wildcard wins), and it is not a hard-excluded tool. Pattern
-matching SHALL be case-insensitive. When an agent has no `deferredTools`
+matching SHALL be case-insensitive.
+
+#### Scenario: No config means no change
+
+**Background for all scenarios in this requirement**
+
+When an agent has no `deferredTools`
 config, runtime behavior and provider request payloads MUST be identical to
 the pre-feature system: no wrapper, no `toolsearch` tool, no prompt
 additions. When the `toolsearch` tool is disabled for an agent via its
@@ -26,7 +32,7 @@ additions. When the `toolsearch` tool is disabled for an agent via its
 ignored entirely (fail-open: all tools load normally) and a warning logged
 once — deferral without a discovery path would strand tools.
 
-#### Scenario: No config means no change
+**Example**
 
 - **WHEN** an agent without `deferredTools` runs a session
 - **THEN** its toolset, system prompt, and serialized provider request are identical to the pre-feature behavior
@@ -63,7 +69,13 @@ The system SHALL register a `toolsearch` tool in the agent's toolset
 whenever the agent has at least one deferred tool (and `toolsearch` is not
 disabled via `tools`), regardless of the resolved model — the toolset is
 frozen per agent instance, and a mid-session model switch must not strand
-deferred tools. Whether `toolsearch` is serialized into a given request is a
+deferred tools.
+
+#### Scenario: Keyword search activates a deferred tool
+
+**Background for all scenarios in this requirement**
+
+Whether `toolsearch` is serialized into a given request is a
 per-request provider decision: fallback-path requests include it, native-path
 requests omit it in favor of the server-side tool search tool. The system
 MUST NOT register `toolsearch` when nothing is deferred.
@@ -95,7 +107,7 @@ left without letters or digits are discarded. A `pattern` that reduces to no
 usable term SHALL take the no-match path. `query` SHALL NOT be normalized:
 its `+term` syntax means "require this term", not a quantifier.
 
-#### Scenario: Keyword search activates a deferred tool
+**Example**
 
 - **WHEN** the model calls `toolsearch` with `query: "send slack message"` and a deferred `mcp_slack_send_message` tool exists
 - **THEN** the result contains that tool's full contract and the tool is activated for subsequent requests in this session
@@ -140,7 +152,13 @@ its `+term` syntax means "require this term", not a quantifier.
 Models SHALL carry a `SupportsToolSearch` capability flag, set only where
 the serving endpoint executes Anthropic server-side tool search (Claude
 models on anthropic, bedrock, vertexai; NOT kimi, openai-compatible, or
-gemini). For such models the anthropic client SHALL: emit deferred tools
+gemini).
+
+#### Scenario: Single-turn discovery and call
+
+**Background for all scenarios in this requirement**
+
+For such models the anthropic client SHALL: emit deferred tools
 with their full schema plus `defer_loading: true` (the flag remains set
 after activation); include the GA server tool-search tool
 (`tool_search_tool_regex_20251119`) in the serialized tools array while
@@ -155,7 +173,7 @@ response stream carries `tool_search_tool_result` references, the named
 tools are marked activated for that session in the same turn, and replayed
 blocks on session resume backfill the same state.
 
-#### Scenario: Single-turn discovery and call
+**Example**
 
 - **WHEN** a Claude model on the native path searches for a deferred tool
 - **THEN** the server tool search returns tool references in the same response stream
@@ -185,7 +203,13 @@ activates a tool, subsequent requests SHALL include it **appended after**
 the stable tool ordering (baseline insertion order, then externals sorted by
 name), with multiple activated tools ordered by their session activation
 sequence — never inserted mid-list — so previously serialized tool
-positions are unchanged. Activation state SHALL be scoped per session
+positions are unchanged.
+
+#### Scenario: Two-turn activation on OpenAI-compatible models
+
+**Background for all scenarios in this requirement**
+
+Activation state SHALL be scoped per session
 (sessions served by the same long-lived agent instance MUST NOT observe
 each other's activations), survive compaction within a running process, and
 carry across a mid-session provider or model switch. After a process
@@ -193,7 +217,7 @@ restart, native-path sessions recover activation from replayed
 `tool_search_tool_result` blocks; fallback-path sessions MAY require
 re-discovery (self-correcting via `toolsearch`).
 
-#### Scenario: Two-turn activation on OpenAI-compatible models
+**Example**
 
 - **WHEN** the model calls `toolsearch` for a deferred tool on the fallback path
 - **THEN** the current request's payload did not contain the tool, the result carries its contract as text, and the next request's payload includes it appended after the previously sent tools
@@ -233,12 +257,18 @@ vanish.
 Token counting used for auto-compaction SHALL mirror serialization: local
 estimation counts only the tools that would be serialized for the session's
 current request (activated + non-deferred + the search tool), not the full
-schemas of non-activated deferred tools. The anthropic count_tokens request
+schemas of non-activated deferred tools.
+
+#### Scenario: Compaction not triggered by phantom tokens
+
+**Background for all scenarios in this requirement**
+
+The anthropic count_tokens request
 SHALL remain valid when the native path is active: the server tool-search
 entry and `defer_loading` flags are mapped into the count-tokens tool union
 rather than dropped or sent as empty union members.
 
-#### Scenario: Compaction not triggered by phantom tokens
+**Example**
 
 - **WHEN** an agent defers many MCP tools on the fallback path
 - **THEN** the token estimate excludes their unserialized schemas and auto-compaction does not fire earlier than an equivalent session without those tools
@@ -255,14 +285,20 @@ an agent's effective `deferredTools` config is non-empty (regardless of
 whether any currently known tool matches): it explains the tag convention,
 lists deferred **builtin** tool names when any exist, and states that
 deferred MCP tools are announced as they become available — computed from
-config at prompt-build time so it is identical on every request. The
+config at prompt-build time so it is identical on every request.
+
+#### Scenario: Static announcement is cache-stable
+
+**Background for all scenarios in this requirement**
+
+The
 system SHALL announce deferred MCP tools (which resolve asynchronously)
 via a user-role delta message listing newly available deferred names,
 injected only when that session's announced-set changes — never on every
 turn — with the announced-set scoped per session. Both blocks MUST be
 absent for agents with no `deferredTools` config.
 
-#### Scenario: Static announcement is cache-stable
+**Example**
 
 - **WHEN** an agent defers builtin tools and runs multiple turns
 - **THEN** the system prompt bytes, including the announcement block, are identical across turns
@@ -280,7 +316,13 @@ absent for agents with no `deferredTools` config.
 
 ### Requirement: Both activation paths are e2e-verified
 
-The repository SHALL ship two e2e checks under `scripts/test/`. The
+The repository SHALL ship two e2e checks under `scripts/test/`.
+
+#### Scenario: Fallback e2e runs offline
+
+**Background for all scenarios in this requirement**
+
+The
 fallback-path check MUST be fully self-contained: it drives a session
 against an in-process mock OpenAI-compatible server (the `cmd/*-e2e` driver
 pattern) and asserts the wire-level contract — the first request omits the
@@ -295,7 +337,7 @@ asserts the request carried `defer_loading: true` plus the server
 tool-search tool, and that the model successfully discovered and invoked a
 deferred tool.
 
-#### Scenario: Fallback e2e runs offline
+**Example**
 
 - **WHEN** `make test-e2e` runs on a machine with no provider credentials
 - **THEN** the fallback deferred-tools script executes against the local mock and passes
@@ -314,9 +356,15 @@ deferred tool.
 
 ### Requirement: Replayed tool references are limited to the declared tools
 
-When it replays server-side tool searches, the Anthropic client SHALL drop every `tool_reference` that names a tool the request does not declare in `tools[]` (deferred `defer_loading` entries and activated tools count as declared). A turn that lost any reference SHALL be replayed without its reasoning blocks; a search left with no references and no error code SHALL be removed together with its `server_tool_use`. Plain `tool_use` blocks for undeclared tools SHALL be kept. One WARN per request SHALL name the dropped tools and the turns. The `count_tokens` request SHALL apply the same filter. A history whose references are all declared SHALL be sent unchanged.
+When it replays server-side tool searches, the Anthropic client SHALL drop every `tool_reference` that names a tool the request does not declare in `tools[]` (deferred `defer_loading` entries and activated tools count as declared). A turn that lost any reference SHALL be replayed without its reasoning blocks; a search left with no references and no error code SHALL be removed together with its `server_tool_use`. Plain `tool_use` blocks for undeclared tools SHALL be kept.
 
 #### Scenario: Session replayed under an agent without the found tools
+
+**Background for all scenarios in this requirement**
+
+One WARN per request SHALL name the dropped tools and the turns. The `count_tokens` request SHALL apply the same filter. A history whose references are all declared SHALL be sent unchanged.
+
+**Example**
 
 - **WHEN** a session whose earlier turn found `datadog_search_logs` by tool search is replayed under an agent that does not declare it
 - **THEN** the request carries no reference to `datadog_search_logs`, that turn carries no thinking blocks, and the request is accepted

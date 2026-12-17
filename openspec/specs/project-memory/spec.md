@@ -11,9 +11,16 @@ The runtime SHALL use existing file tools for memory and SHALL NOT register a me
 - **THEN** the agent's tool inventory and provider tool definitions remain unchanged
 
 ### Requirement: Capability-aware reminder
-The system reminder SHALL describe only operations supported by the agent's available tools and permissions, at one of two capability levels: read-only, or read+write. Write capability SHALL imply read capability; writing without reading is not supported. File editing tools SHALL count as memory writers only alongside the read tool they depend on. Agents without a usable read capability SHALL receive no memory reminder. Automatic index loading MUST NOT bypass denied or approval-required reads and MUST verify that the opened index matches the canonical path whose permissions were checked.
+
+The system reminder SHALL describe only operations supported by the agent's available tools and permissions, at one of two capability levels: read-only, or read+write. Write capability SHALL imply read capability; writing without reading is not supported. File editing tools SHALL count as memory writers only alongside the read tool they depend on. Agents without a usable read capability SHALL receive no memory reminder.
 
 #### Scenario: Reader only
+
+**Background for all scenarios in this requirement**
+
+Automatic index loading MUST NOT bypass denied or approval-required reads and MUST verify that the opened index matches the canonical path whose permissions were checked.
+
+**Example**
 - **WHEN** the agent can read but cannot write memory
 - **THEN** it receives index/retrieval guidance and no instruction to create, edit or prune memory
 

@@ -13,7 +13,13 @@ enforced by unit tests so the surface cannot silently re-bloat.
 Every builtin tool description registered via `ToolInfo.Description` SHALL
 state the tool's purpose and only the non-obvious operational contract
 (parameter interactions, hard failure modes, output truncation/spillover
-behavior, concurrency or permission notes that change agent behavior). Tool
+behavior, concurrency or permission notes that change agent behavior).
+
+#### Scenario: Description budgets are test-enforced
+
+**Background for all scenarios in this requirement**
+
+Tool
 descriptions MUST NOT contain multi-step workflow tutorials, Q/A or
 good/bad-example blocks, section-template boilerplate (`WHEN TO USE`,
 `FEATURES`, `LIMITATIONS`, `TIPS`), or restatements of what the parameter
@@ -32,7 +38,7 @@ SHALL appear in exactly one place: the `bash` tool description. An individual
 tool description MAY state its own shell-equivalent preference (e.g. `delete`
 over `rm`); builtin base prompts MUST NOT carry cross-tool routing lists.
 
-#### Scenario: Description budgets are test-enforced
+**Example**
 
 - **WHEN** `go test ./internal/llm/tools` runs
 - **THEN** a budget test iterates every statically defined builtin tool description
@@ -56,7 +62,13 @@ retain: agent identity, memory-file guidance (AGENTS.md/CLAUDE.md), output
 conventions for their surface (CLI markdown, `file_path:line_number`
 references), engineering conventions (minimal correct change, follow
 surrounding code), action blast-radius care and git discipline, permission
-denial semantics, and prompt-injection flagging. They MUST NOT contain Q/A
+denial semantics, and prompt-injection flagging.
+
+#### Scenario: Base prompt budgets are test-enforced
+
+**Background for all scenarios in this requirement**
+
+They MUST NOT contain Q/A
 example dialogues, the same rule stated more than once, tool-routing lists
 duplicating tool descriptions, or step-numbered task recipes.
 
@@ -87,7 +99,7 @@ construction. No budget-test change is required; an acknowledging comment in
 assembled prompts (e.g. the byte-identical backward-compat test) need to guard
 discovery off when the test workspace could contain nested context files.
 
-#### Scenario: Base prompt budgets are test-enforced
+**Example**
 
 - **WHEN** `go test ./internal/llm/prompt` runs
 - **THEN** a budget test asserts each builtin base prompt is within its byte budget
@@ -134,9 +146,14 @@ any prompt-surface reduction: the structured-output gating prompt
 reviewer details, and the background-tasks no-poll contract (its `# Background
 tasks` header, the `` DO NOT use `sleep N` `` instruction, and mentions of
 `run_in_background`, `task` async mode, `monitor`, `tasklist`, `taskstop`).
-Appendix gating logic (which agents receive which appendix) MUST NOT change.
 
 #### Scenario: No-poll contract intact after slimming
+
+**Background for all scenarios in this requirement**
+
+Appendix gating logic (which agents receive which appendix) MUST NOT change.
+
+**Example**
 
 - **WHEN** the system prompt is assembled for any agent with tool access
 - **THEN** the background-tasks appendix is present with its header, the no-sleep instruction, and all five background-primitive tool references

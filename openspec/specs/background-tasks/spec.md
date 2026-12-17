@@ -126,6 +126,10 @@ the same event wait without a success claim or `struct_output` (see `yield-tool`
 All flow steps, including interactive flow steps, use this non-interactive runtime
 mode. Interactive flow input is delivered through the step session's inbox.
 
+#### Scenario: Composition rejection with a pending monitor report
+
+**Background for all scenarios in this requirement**
+
 Explicit `permission_denied`, `canceled` and `error` finish reasons SHALL end the run
 before consuming queued reviewer input or entering a background report wait. Pending
 reports MUST NOT turn these stop outcomes into another model call or a natural
@@ -163,7 +167,7 @@ subagents as defined in `background-task-stall-detection`; it MUST NOT treat a s
 monitor as stalled. Periodic progress logs SHALL name still-pending tasks by ID, kind
 and age without imposing a deadline. No progress log is needed for an immediate return.
 
-#### Scenario: Composition rejection with a pending monitor report
+**Example**
 
 - **GIVEN** a monitor report commits while a composition child awaits permission
 - **WHEN** the permission request is rejected
@@ -262,6 +266,12 @@ and age without imposing a deadline. No progress log is needed for an immediate 
 
 ### Requirement: Task registry exposes a wait primitive
 
+Task registry SHALL expose a wait primitive.
+
+#### Scenario: Wait returns when all pending tasks finish
+
+**Background for all scenarios in this requirement**
+
 The `task.Registry` interface SHALL expose these methods:
 
 ```
@@ -287,7 +297,7 @@ type WaitOptions struct {
 
 The wait MUST use snapshot-at-start semantics: tasks registered AFTER the wait begins are NOT included in the wait set. This keeps the contract bounded and deterministic.
 
-#### Scenario: Wait returns when all pending tasks finish
+**Example**
 
 - **GIVEN** two `bash run_in_background` tasks and one `monitor` task are running for session `S`
 - **WHEN** `WaitForActiveTasks(ctx, "S", WaitOptions{IncludeMonitor: true})` is called
@@ -328,9 +338,14 @@ exactly that session; a new subscription SHALL wait for the next notification.
 Consumers MUST subscribe before inspecting durable history and pending work.
 These channels are wake signals; committed messages remain the source of report
 content. They SHALL wake on non-terminal monitor events as well as completions.
-`WaitForActiveTasks` SHALL retain its separate snapshot terminal-state semantics.
 
 #### Scenario: Watcher wakes on an intermediate report
+
+**Background for all scenarios in this requirement**
+
+`WaitForActiveTasks` SHALL retain its separate snapshot terminal-state semantics.
+
+**Example**
 
 - **GIVEN** a session watcher was installed before a monitor spawned
 - **WHEN** the monitor commits an event without exiting
@@ -341,11 +356,17 @@ content. They SHALL wake on non-terminal monitor events as well as completions.
 
 When the non-interactive wait returns `ctx.Err()` (the surrounding ctx was cancelled or its deadline elapsed) AND there are still tasks pending, the runtime SHALL inject a synthetic Assistant message into the session message log BEFORE breaking the outer agentic loop. The message has Role=`Assistant`, Parts=`[TextContent]`, and `Synthetic: true`.
 
-The text body MUST enumerate every still-pending task's `task_id`, `Kind`, `started_at` (RFC3339), `output_file` path, and a short description. It MUST explicitly state that the step's terminal turn was produced WITHOUT observing these completions, and recommend that any subsequent invocation on this session inspect the `output_file` paths before re-spawning equivalent work.
+The text body MUST enumerate every still-pending task's `task_id`, `Kind`, `started_at` (RFC3339), `output_file` path, and a short description.
+
+#### Scenario: Timeout produces an observable note for the next invocation
+
+**Background for all scenarios in this requirement**
+
+It MUST explicitly state that the step's terminal turn was produced WITHOUT observing these completions, and recommend that any subsequent invocation on this session inspect the `output_file` paths before re-spawning equivalent work.
 
 This message is `Synthetic: true` so the bridge filter (`if ev.Payload.Synthetic { return }`) skips it for outbound chat indicators. Non-bridge consumers (transcript export, ACP SSE replay, the model on re-invocation) observe it as a normal assistant text turn.
 
-#### Scenario: Timeout produces an observable note for the next invocation
+**Example**
 
 - **GIVEN** a non-interactive `agent.RunWith` is waiting for a long-running bash task
 - **AND** the surrounding ctx cancels after the step's timeout elapses
@@ -356,11 +377,17 @@ This message is `Synthetic: true` so the bridge filter (`if ev.Payload.Synthetic
 
 ### Requirement: No-poll guidance is delivered independent of the agent's system prompt
 
-The runtime guidance that background tasks are event-driven and MUST NOT be polled (i.e. the model must not `sleep` and re-check, and a synthetic completion arrives automatically) SHALL be present in the assembled system prompt for EVERY agent that has tool access (per the agent registry's `HasTools`), including agents that supply a custom system prompt via `info.Prompt`. It MUST NOT live exclusively in a base prompt (such as `CoderPrompt`) that is skipped when a custom prompt is set. Tool-less agents (e.g. summarizer, descriptor) are exempt — they cannot spawn or poll background work, so the guidance would be dead prompt weight on every title/summarize call.
+The runtime guidance that background tasks are event-driven and MUST NOT be polled (i.e. the model must not `sleep` and re-check, and a synthetic completion arrives automatically) SHALL be present in the assembled system prompt for EVERY agent that has tool access (per the agent registry's `HasTools`), including agents that supply a custom system prompt via `info.Prompt`. It MUST NOT live exclusively in a base prompt (such as `CoderPrompt`) that is skipped when a custom prompt is set.
+
+#### Scenario: Custom-prompt agent still receives the no-poll contract
+
+**Background for all scenarios in this requirement**
+
+Tool-less agents (e.g. summarizer, descriptor) are exempt — they cannot spawn or poll background work, so the guidance would be dead prompt weight on every title/summarize call.
 
 This is defense-in-depth: the anti-spin enforcement (see the hold-the-turn requirement and `bash-background-mode`) makes polling harmless, but correct guidance reduces wasted cycles and duplicate task dispatch.
 
-#### Scenario: Custom-prompt agent still receives the no-poll contract
+**Example**
 
 - **GIVEN** an agent registered with a non-empty custom `info.Prompt` (e.g. `composer-developer`)
 - **WHEN** the system prompt is assembled for a run
@@ -382,7 +409,13 @@ exact-session lookup.
 
 The scope is deliberately NOT the flow `root_session_id`. A flow assigns one root to every
 step and steps run concurrently, so root scope would let a `sleep` in one parallel branch
-block on an unrelated branch's background work. One level of descent covers the
+block on an unrelated branch's background work.
+
+#### Scenario: Lookup spans parent and its direct child sessions
+
+**Background for all scenarios in this requirement**
+
+One level of descent covers the
 parent-agent → subagent case without that blast radius; deeper nesting degrades to
 exact-session behavior, which is the pre-existing behavior and therefore not a regression.
 
@@ -406,7 +439,7 @@ exact scope silently; a test MUST cover the plumbing, not only the registry meth
 
 Introducing this lookup MUST NOT widen the exact-session report wait or final pending check.
 
-#### Scenario: Lookup spans parent and its direct child sessions
+**Example**
 
 - **WHEN** a subagent session whose parent is `S` has one running bash task
 - **AND** the lookup is called with `S`
@@ -431,9 +464,15 @@ Introducing this lookup MUST NOT widen the exact-session report wait or final pe
 
 ### Requirement: Subagents inherit the caller's non-interactive marker
 
-A subagent launched by the `task` tool — synchronously or with `async: true` — SHALL run with `RunOptions{NonInteractive: m}` where `m` is the non-interactive marker on the tool-execution context of the turn that invoked the tool. The async path SHALL read `m` from that caller context, not from the detached run context it derives for the subagent (which carries no values). No other run option is inherited. Under a non-interactive run the subagent therefore holds its own turn open until its background tasks reach a terminal state (the end-of-turn drain of this spec, exact-session scope, stall detection included) and has its foreground wall-clock waits redirected (`bash-background-mode`); under an interactive run its behaviour is unchanged.
+A subagent launched by the `task` tool — synchronously or with `async: true` — SHALL run with `RunOptions{NonInteractive: m}` where `m` is the non-interactive marker on the tool-execution context of the turn that invoked the tool. The async path SHALL read `m` from that caller context, not from the detached run context it derives for the subagent (which carries no values). No other run option is inherited.
 
 #### Scenario: Flow-step subagent drains before answering
+
+**Background for all scenarios in this requirement**
+
+Under a non-interactive run the subagent therefore holds its own turn open until its background tasks reach a terminal state (the end-of-turn drain of this spec, exact-session scope, stall detection included) and has its foreground wall-clock waits redirected (`bash-background-mode`); under an interactive run its behaviour is unchanged.
+
+**Example**
 
 - **GIVEN** a flow step (non-interactive) whose agent calls the `task` tool
 - **AND** the subagent starts a `bash run_in_background` task that takes 3 minutes and emits its terminal turn after 3 seconds
@@ -453,7 +492,13 @@ A subagent launched by the `task` tool — synchronously or with `async: true` �
 
 ### Requirement: Session abort stops its async subagents
 
-`POST /session/{id}/abort` SHALL, in addition to cancelling the session's own active agent run, cancel the active agent run of every descendant session in the conversation subtree rooted at the aborted session, and kill every running `task async` subagent anywhere in that same subtree — including subagents of subagents, to arbitrary depth. This is a distinct scope from `task.ScopeSessionAndChildren` (one level only, used by `tasklist`/`taskstop`/the foreground-wait redirect because parallel flow steps share one root): there is no sibling to protect here, so the whole subtree is in scope. An ordinary nested synchronous subagent needs no separate cancel of its own: it shares its spawning turn's context, so cancellation already cascades to it from its ancestor's cancel. But a descendant session's run can also have been started independently of any ancestor's context — auto-resumed (`task.ResumeSession`) on a fresh `context.Background()`-derived ctx after one of its own async subagents finished — so every descendant session SHALL still get its own cancel call, not just the aborted session named in the request.
+`POST /session/{id}/abort` SHALL, in addition to cancelling the session's own active agent run, cancel the active agent run of every descendant session in the conversation subtree rooted at the aborted session, and kill every running `task async` subagent anywhere in that same subtree — including subagents of subagents, to arbitrary depth.
+
+#### Scenario: Abort cancels a descendant session resumed on its own context
+
+**Background for all scenarios in this requirement**
+
+This is a distinct scope from `task.ScopeSessionAndChildren` (one level only, used by `tasklist`/`taskstop`/the foreground-wait redirect because parallel flow steps share one root): there is no sibling to protect here, so the whole subtree is in scope. An ordinary nested synchronous subagent needs no separate cancel of its own: it shares its spawning turn's context, so cancellation already cascades to it from its ancestor's cancel. But a descendant session's run can also have been started independently of any ancestor's context — auto-resumed (`task.ResumeSession`) on a fresh `context.Background()`-derived ctx after one of its own async subagents finished — so every descendant session SHALL still get its own cancel call, not just the aborted session named in the request.
 
 Killing the subtree's async subagents (and marking each one's suppress-resume flag) SHALL happen BEFORE cancelling any session's own run in the subtree, INCLUDING the named session's. Cancelling a session's run can itself reach an in-flight async subagent that session owns (its run registers in the same cancellation ledger any other run does), racing that subagent's own completion against the suppress-resume flag being set; a lead session that launched async subagents itself owns tasks keyed by its own session ID, exactly like a descendant does, so cancelling it first is not safe either. Doing the kill-and-suppress pass first closes that window for every task that already exists; it SHALL be run again after the named session's own run is cancelled, before any OTHER descendant session's run is cancelled, which NARROWS (does not close) the window for a task spawned in the brief gap between the first pass and the cancellation actually taking effect: a spawn whose subagent run started before the second pass but whose registry registration lands after it is still missed.
 
@@ -465,7 +510,7 @@ A `task async` subagent spawned under a flow step (`FlowOwned`) SHALL NOT be kil
 
 The bridge's `/stop` (and `/reset` when it owns the session) SHALL apply the same subtree abort, cancelling only the runs of sessions that are busy. The TUI's Esc deliberately still only interrupts the turn: async subagents survive it, like queued messages.
 
-#### Scenario: Abort cancels a descendant session resumed on its own context
+**Example**
 
 - **GIVEN** a root session whose subagent session was auto-resumed independently (its own async subagent finished and woke it on a fresh context not descended from the root's)
 - **WHEN** the root session is aborted

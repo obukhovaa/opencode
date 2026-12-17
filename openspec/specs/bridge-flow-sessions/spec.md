@@ -22,9 +22,16 @@ An authorized primary agent in a free-form direct or external bridge session SHA
 - **THEN** it is rejected without starting work, while a retry of the original invocation returns its existing run identity
 
 ### Requirement: Shared generated planning admission
-The primary-agent flow tool SHALL accept a goal through its plan operation and provide the shared builder with bundled authoring guidance, authorized agents and effective complexity policy after the submitting turn yields. Configured complexity SHALL take precedence over requested or automatically selected complexity. Existing create/update submissions SHALL remain compatible. Plan and create SHALL produce generated-source runs; named run SHALL bypass the builder. All start operations SHALL enforce the same top-level-only admission.
+
+The primary-agent flow tool SHALL accept a goal through its plan operation and provide the shared builder with bundled authoring guidance, authorized agents and effective complexity policy after the submitting turn yields. Configured complexity SHALL take precedence over requested or automatically selected complexity. Existing create/update submissions SHALL remain compatible. Plan and create SHALL produce generated-source runs; named run SHALL bypass the builder.
 
 #### Scenario: Plan a user goal
+
+**Background for all scenarios in this requirement**
+
+All start operations SHALL enforce the same top-level-only admission.
+
+**Example**
 - **WHEN** an authorized ordinary primary invokes plan with a goal
 - **THEN** the generated planning invocation is durably identified before the builder starts, and its accepted definition is stored before any execution step runs
 
@@ -33,9 +40,16 @@ The primary-agent flow tool SHALL accept a goal through its plan operation and p
 - **THEN** the configured value governs planning and runtime validation
 
 ### Requirement: Bound questions and steering
-Child-step questions SHALL reach only authorized peers of the owning conversation while preserving the requesting session and question identity. Explicit question replies SHALL answer that question; other messages SHALL queue as ordered steering for the next step or iteration boundary. When a question is pending, queued steering SHALL instead close it as unanswered and be delivered to that same step at the interaction boundary, without inventing an answer. External message IDs SHALL be acknowledged as delivered only after their delivery is committed.
+
+Child-step questions SHALL reach only authorized peers of the owning conversation while preserving the requesting session and question identity. Explicit question replies SHALL answer that question; other messages SHALL queue as ordered steering for the next step or iteration boundary. When a question is pending, queued steering SHALL instead close it as unanswered and be delivered to that same step at the interaction boundary, without inventing an answer.
 
 #### Scenario: Real-time question from a child step
+
+**Background for all scenarios in this requirement**
+
+External message IDs SHALL be acknowledged as delivered only after their delivery is committed.
+
+**Example**
 - **WHEN** an unbound child step asks a question
 - **THEN** its root conversation receives an answerable widget and the answer reaches that exact pending request
 

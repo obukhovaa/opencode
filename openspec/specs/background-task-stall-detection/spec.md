@@ -13,7 +13,13 @@ SHALL NOT evaluate, and MUST NOT terminate on progress grounds, tasks of kind `b
 
 The distinction is the task's lifecycle handle. `bash` and `monitor` tasks carry a real
 `*os.Process`, so their liveness is definitional — the process is running or it has
-exited, and the registry is already notified on exit. A `task` carries only a
+exited, and the registry is already notified on exit.
+
+#### Scenario: Silent monitor is never killed on progress grounds
+
+**Background for all scenarios in this requirement**
+
+A `task` carries only a
 `context.CancelFunc` around an LLM loop, which nothing observes; for that kind alone
 liveness must be inferred.
 
@@ -23,7 +29,7 @@ emits nothing until its pattern matches. Its bounds are `max_events` (chosen by 
 model), `taskstop`, natural subprocess exit, and the surrounding flow deadline; this
 capability SHALL NOT add a time bound to monitors.
 
-#### Scenario: Silent monitor is never killed on progress grounds
+**Example**
 
 - **GIVEN** a `monitor` task polling an external source whose pattern has not matched
 - **AND** it has produced no events and written no output for longer than the stall
@@ -55,6 +61,10 @@ subagent it spawned, distinct from the task's `SessionID` (which identifies the
 the set a task carries at registration (see the `background-tasks` registration
 requirement).
 
+#### Scenario: New message resets the progress clock
+
+**Background for all scenarios in this requirement**
+
 A subagent task's progress timestamp SHALL be the creation/update time of the most
 recent message persisted on that subagent session, falling back to the task's
 `StartedAt` when the subagent has persisted no message yet. Any new message — a
@@ -71,7 +81,7 @@ treated as unknown and MUST NOT be substituted with a timestamp. Substituting ei
 threshold, which would terminate healthy long-running work on a single transient
 read failure.
 
-#### Scenario: New message resets the progress clock
+**Example**
 
 - **GIVEN** a subagent task approaching the stall threshold
 - **WHEN** the subagent persists a new message on its own session
@@ -106,13 +116,17 @@ The field SHALL appear in the generated configuration JSON schema, and its descr
 SHALL state that the value must exceed the largest single tool-call budget reachable in
 the deployment.
 
+#### Scenario: Default threshold exceeds the shipped tool-call ceilings
+
+**Background for all scenarios in this requirement**
+
 The default MUST exceed the maximum time a healthy subagent can be legitimately silent
 under the shipped defaults — bounded by the `bash` foreground hard cap and the default
 MCP per-call budget — so that no default deployment kills working tasks. Because the
 per-server MCP call timeout has no upper bound, a deployment that raises it above the
 stall threshold MUST raise the threshold correspondingly.
 
-#### Scenario: Default threshold exceeds the shipped tool-call ceilings
+**Example**
 
 - **WHEN** no stall threshold is configured
 - **THEN** the effective threshold is 30 minutes
@@ -139,10 +153,14 @@ killed mid-call. The system SHALL report every such server once per process at w
 level, naming the server, its call budget and the threshold. No report SHALL be emitted
 when detection is disabled.
 
+#### Scenario: An over-budget server is named
+
+**Background for all scenarios in this requirement**
+
 This makes the operator-facing constraint checkable rather than documentation-only,
 since the per-server call budget has no upper bound.
 
-#### Scenario: An over-budget server is named
+**Example**
 
 - **GIVEN** stall detection enabled with a 30-minute threshold
 - **AND** an MCP server configured with a 45-minute per-call budget
@@ -178,6 +196,10 @@ completion channel, and invoke its cancel function. The termination SHALL be log
 warning level naming the task id, the subagent session, and the age of the last
 observed progress.
 
+#### Scenario: Stalled task unblocks the drain and the step completes
+
+**Background for all scenarios in this requirement**
+
 Downstream behaviour MUST be indistinguishable from any other task kill: the pending
 wait observes a terminal task and returns for its ordinary reason, the synthetic
 completion pair is written into the parent session, and the parent re-enters its
@@ -190,7 +212,7 @@ This is the pre-existing ordering of the kill path, which stall detection makes
 routine rather than introduces; the step still completes, because the structured
 output is retained independently of the reload.
 
-#### Scenario: Stalled task unblocks the drain and the step completes
+**Example**
 
 - **GIVEN** a non-interactive step whose agent has already emitted an accepted
   `struct_output`
@@ -222,10 +244,14 @@ surrounding `ctx` as the sole deadline source, remains in force unchanged: the w
 still blocks until every pending task is terminal. Stall detection acts on task
 lifecycle, not on the wait, and a stalled task simply reaches a terminal state sooner.
 
+#### Scenario: A task making progress is never capped by total runtime
+
+**Background for all scenarios in this requirement**
+
 No task that is making progress SHALL be terminated by this capability, regardless of
 how long it has been running in total.
 
-#### Scenario: A task making progress is never capped by total runtime
+**Example**
 
 - **GIVEN** a subagent task that has been running far longer than the stall threshold
 - **AND** which persists a new message on its session more often than the threshold

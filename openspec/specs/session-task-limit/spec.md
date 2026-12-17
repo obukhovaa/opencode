@@ -23,13 +23,19 @@ The system SHALL accept `agents.<name>.maxParallelTasks` in `.opencode.json` and
 
 ### Requirement: The cap applies across the session's whole life, not one turn
 
-A session whose root run's agent configures `maxParallelTasks > 0` SHALL have a task-subagent limiter attached to every turn's tool-execution context, keyed by the session's root session ID and created on first use. The SAME limiter instance SHALL be reused by every subsequent turn of that session (each of which runs with a freshly-constructed context) and by every subagent nested under it, so that a slot acquired by an async subagent in one turn is still counted as held when a later, independent turn checks the limit.
+A session whose root run's agent configures `maxParallelTasks > 0` SHALL have a task-subagent limiter attached to every turn's tool-execution context, keyed by the session's root session ID and created on first use.
+
+#### Scenario: A slot held by an earlier turn is still counted
+
+**Background for all scenarios in this requirement**
+
+The SAME limiter instance SHALL be reused by every subsequent turn of that session (each of which runs with a freshly-constructed context) and by every subagent nested under it, so that a slot acquired by an async subagent in one turn is still counted as held when a later, independent turn checks the limit.
 
 A limiter SHALL only ever be originated by the session's ROOT run (the run whose session has no parent session). A subagent's own run SHALL NEVER originate a limiter for its root, even when its own agent configures `maxParallelTasks` — it SHALL instead reuse whatever limiter (if any) is already registered for its root, so nesting cannot multiply the configured cap. A context that already carries a limiter — a flow's own, or one an earlier call in the same dispatch chain already attached — SHALL always be left as is. A context that is a flow step (`tools.StepScopedContext` non-nil) and does not already carry a flow's own limiter SHALL also be left as is — it SHALL NOT originate, nor reuse, a session-rooted limiter for its flow's root.
 
 The limiter's size SHALL be fixed when the root session first creates it. A later change to `maxParallelTasks` (a configuration reload, or switching the session to another agent) SHALL NOT resize it for that session; it only applies to sessions that create their limiter afterwards.
 
-#### Scenario: A slot held by an earlier turn is still counted
+**Example**
 
 - **GIVEN** a session whose agent configures `maxParallelTasks: 1`
 - **AND** turn 1 spawns an async subagent that has not yet completed

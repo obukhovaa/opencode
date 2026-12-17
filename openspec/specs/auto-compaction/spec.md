@@ -5,9 +5,15 @@ Defines when a session's history is compacted automatically, how the context siz
 ## Requirements
 ### Requirement: A turn is checked before its first model call
 
-The system SHALL, when `autoCompact` is enabled, count a session's history plus the incoming user message before the user message is persisted and before the turn's first model call, and SHALL compact the session synchronously when the count reaches the effective threshold. When it compacts, the system SHALL persist the user message after the summary message. The check SHALL apply to every agent run, regardless of entry point (chat bridge, daemon, ACP, CLI, TUI, flow step). A compaction failure SHALL be logged as a warning and the turn SHALL continue. On an auto-resume turn the system SHALL keep the trailing synthetic completion messages after the summary in the turn's history. When an asynchronous summarization of the session is in flight on the same agent, the system SHALL wait for it (bounded) and count the history it leaves before deciding. The system SHALL also check the first model call after a non-interactive run re-enters its loop for drained background tasks.
+The system SHALL, when `autoCompact` is enabled, count a session's history plus the incoming user message before the user message is persisted and before the turn's first model call, and SHALL compact the session synchronously when the count reaches the effective threshold. When it compacts, the system SHALL persist the user message after the summary message. The check SHALL apply to every agent run, regardless of entry point (chat bridge, daemon, ACP, CLI, TUI, flow step).
 
 #### Scenario: Session over the threshold compacts before the first call
+
+**Background for all scenarios in this requirement**
+
+A compaction failure SHALL be logged as a warning and the turn SHALL continue. On an auto-resume turn the system SHALL keep the trailing synthetic completion messages after the summary in the turn's history. When an asynchronous summarization of the session is in flight on the same agent, the system SHALL wait for it (bounded) and count the history it leaves before deciding. The system SHALL also check the first model call after a non-interactive run re-enters its loop for drained background tasks.
+
+**Example**
 
 - **WHEN** a session whose history is over the effective threshold receives a new user message
 - **THEN** the summarizer runs before the agent's first model call of that turn
@@ -68,9 +74,15 @@ The system SHALL accept `agents.<name>.compactionThreshold` in `.opencode.json` 
 
 ### Requirement: Summarizer input is bounded
 
-The system SHALL build the summarizer's input from the history starting at the session's current summary message (the prior summary kept as the head), not from the full message log, rendered as a text transcript: each message becomes one text entry with its role kept, tool calls render as `[tool_call <name> id=<id>] <input>`, tool results as `[tool_result <name> id=<id>] <content>`, a server tool search as one line with its query and the tools it found (or its error), a tool result without a name takes its call's, reasoning is dropped, and each tool input or result over 2,000 estimated tokens keeps its head and tail around a marker naming the omitted size. The summarizer request SHALL be one user message holding the transcript followed by the compaction prompt, with no tool, tool-search or reasoning blocks. The budget SHALL be 90% of the summarizer model's context window, lowered to the effective `summarizerMaxInputTokens` when that is set and smaller. When the transcript plus the compaction prompt and the summarizer's system prompt reaches the budget, the system SHALL drop the oldest entries until it fits, SHALL NOT leave a tool result without its tool call at the head of the input, and SHALL log a warning with the number of dropped messages. The size SHALL be the local estimate, with the budget scaled by the session's reported usage when that usage exceeds the local estimate of the same raw history. When the dropped entries would include the turn's prompt (the latest user message that is not synthetic and has text), the system SHALL keep that entry, after the prior summary and before the note that reports the dropped messages, and SHALL count it in the budget, unless it alone exceeds half of the budget left after the prior summary and the fixed parts, or keeping it would leave the input over budget or no entry after the cut. A summarizer context window of 0 and no `summarizerMaxInputTokens` SHALL disable trimming.
+Summarizer input SHALL be bounded.
 
 #### Scenario: Already-overflowed session recovers
+
+**Background for all scenarios in this requirement**
+
+The system SHALL build the summarizer's input from the history starting at the session's current summary message (the prior summary kept as the head), not from the full message log, rendered as a text transcript: each message becomes one text entry with its role kept, tool calls render as `[tool_call <name> id=<id>] <input>`, tool results as `[tool_result <name> id=<id>] <content>`, a server tool search as one line with its query and the tools it found (or its error), a tool result without a name takes its call's, reasoning is dropped, and each tool input or result over 2,000 estimated tokens keeps its head and tail around a marker naming the omitted size. The summarizer request SHALL be one user message holding the transcript followed by the compaction prompt, with no tool, tool-search or reasoning blocks. The budget SHALL be 90% of the summarizer model's context window, lowered to the effective `summarizerMaxInputTokens` when that is set and smaller. When the transcript plus the compaction prompt and the summarizer's system prompt reaches the budget, the system SHALL drop the oldest entries until it fits, SHALL NOT leave a tool result without its tool call at the head of the input, and SHALL log a warning with the number of dropped messages. The size SHALL be the local estimate, with the budget scaled by the session's reported usage when that usage exceeds the local estimate of the same raw history. When the dropped entries would include the turn's prompt (the latest user message that is not synthetic and has text), the system SHALL keep that entry, after the prior summary and before the note that reports the dropped messages, and SHALL count it in the budget, unless it alone exceeds half of the budget left after the prior summary and the fixed parts, or keeping it would leave the input over budget or no entry after the cut. A summarizer context window of 0 and no `summarizerMaxInputTokens` SHALL disable trimming.
+
+**Example**
 
 - **WHEN** a session's post-summary history exceeds the summarizer's window
 - **THEN** the oldest messages are dropped, the summary is produced, and the next model call starts from the new summary
@@ -97,9 +109,15 @@ The system SHALL build the summarizer's input from the history starting at the s
 
 ### Requirement: Compaction leaves turn state intact
 
-The system SHALL NOT send a forced tool choice to the summarizer, even when the turn that compacts forces one. A compaction before a turn's first model call SHALL NOT reduce the turn's task budget. After a compaction, the system SHALL announce the session's deferred external tools again, once, in the first model request that runs from the new summary (inside the compacting turn when a turn compacted, before its first model call or between two of them; in the next turn after a compaction outside a turn), and SHALL NOT count an announcement made before the summary as already made.
+The system SHALL NOT send a forced tool choice to the summarizer, even when the turn that compacts forces one. A compaction before a turn's first model call SHALL NOT reduce the turn's task budget.
 
 #### Scenario: Forced struct_output turn compacts
+
+**Background for all scenarios in this requirement**
+
+After a compaction, the system SHALL announce the session's deferred external tools again, once, in the first model request that runs from the new summary (inside the compacting turn when a turn compacted, before its first model call or between two of them; in the next turn after a compaction outside a turn), and SHALL NOT count an announcement made before the summary as already made.
+
+**Example**
 
 - **WHEN** a turn that forces the struct_output tool compacts the session
 - **THEN** the summarizer request carries no forced tool choice
@@ -209,9 +227,15 @@ The system SHALL log a warning naming a likely context overflow when a summarize
 
 ### Requirement: The context count is the last reported usage
 
-The system SHALL count the context size for every auto-compaction decision on a history a report covers as the usage reported for the session's last model call (`PromptTokens + CompletionTokens`) plus a local estimate of only the messages after the last message that report covers. It SHALL NOT send a token-count request or estimate the history before that message. The estimate SHALL price text, tool calls and tool results at 4 bytes per token, and an attachment as the Anthropic and OpenAI converters send it: an image at 1,500 tokens, a PDF at 100 bytes per token with 1,500 as the floor, a text attachment as its text, anything else (audio, video, archives) as the short note that replaces it. An image tool result SHALL count 1,500 tokens where the provider sends it as an image, and its text elsewhere. A context window of 0 SHALL never trigger compaction.
+The system SHALL count the context size for every auto-compaction decision on a history a report covers as the usage reported for the session's last model call (`PromptTokens + CompletionTokens`) plus a local estimate of only the messages after the last message that report covers. It SHALL NOT send a token-count request or estimate the history before that message.
 
 #### Scenario: Reported size over the threshold compacts
+
+**Background for all scenarios in this requirement**
+
+The estimate SHALL price text, tool calls and tool results at 4 bytes per token, and an attachment as the Anthropic and OpenAI converters send it: an image at 1,500 tokens, a PDF at 100 bytes per token with 1,500 as the floor, a text attachment as its text, anything else (audio, video, archives) as the short note that replaces it. An image tool result SHALL count 1,500 tokens where the provider sends it as an image, and its text elsewhere. A context window of 0 SHALL never trigger compaction.
+
+**Example**
 
 - **WHEN** the session's last call reported 756,968 tokens, the local estimate of the same history is 214,983, and the effective threshold is 0.4 of a 1,000,000-token window
 - **THEN** the count is 756,968 plus the estimate of the messages after the last assistant message, and compaction triggers
@@ -238,9 +262,15 @@ The system SHALL count the context size for every auto-compaction decision on a 
 
 ### Requirement: The report's last message is its anchor
 
-The system SHALL mark the finished message of a model call whose usage it records as the session's report, and keep the mark when a later finish replaces the reason (a call cancelled during its tools). It SHALL take as the last message a report covers the last non-synthetic assistant message carrying the mark; for a message written before the mark existed, one finished with a reason other than error or canceled; or, when the report is a compaction's (`PromptTokens` 0, `CompletionTokens` above 0), the summary message. A call that failed, was cancelled while streaming, or never finished reports no usage, so the messages before it stay in the delta.
+The system SHALL mark the finished message of a model call whose usage it records as the session's report, and keep the mark when a later finish replaces the reason (a call cancelled during its tools).
 
 #### Scenario: Anchored on the last assistant message
+
+**Background for all scenarios in this requirement**
+
+It SHALL take as the last message a report covers the last non-synthetic assistant message carrying the mark; for a message written before the mark existed, one finished with a reason other than error or canceled; or, when the report is a compaction's (`PromptTokens` 0, `CompletionTokens` above 0), the summary message. A call that failed, was cancelled while streaming, or never finished reports no usage, so the messages before it stay in the delta.
+
+**Example**
 
 - **WHEN** the history ends with an assistant message and the tool results of its calls
 - **THEN** the tool results are the delta and nothing before them is estimated
@@ -291,9 +321,15 @@ The system SHALL, when no report covers the history (no usage recorded, no messa
 
 ### Requirement: A response's summed sampling passes are recorded as its last pass
 
-The system SHALL, when a response sampled more than once (a server-side tool such as tool search runs inside one response, and its usage sums every pass), record the usage of its last pass as the session's last-call usage: from the response's per-pass `usage.iterations` when the upstream sends them, otherwise the input, cache-creation and cache-read counts divided by the number of passes, with the output whole. The passes SHALL be counted as one plus each run of server tool results the model sampled after. A streamed response's counts SHALL be divided only when its `message_delta` reported the cumulative input counts; before that they are one pass's. The cost and the session totals SHALL keep the billed, summed counts. A call's cache read SHALL NOT be bounded by the previous call's report.
+The system SHALL, when a response sampled more than once (a server-side tool such as tool search runs inside one response, and its usage sums every pass), record the usage of its last pass as the session's last-call usage: from the response's per-pass `usage.iterations` when the upstream sends them, otherwise the input, cache-creation and cache-read counts divided by the number of passes, with the output whole.
 
 #### Scenario: Tool search on a cold cache
+
+**Background for all scenarios in this requirement**
+
+The passes SHALL be counted as one plus each run of server tool results the model sampled after. A streamed response's counts SHALL be divided only when its `message_delta` reported the cumulative input counts; before that they are one pass's. The cost and the session totals SHALL keep the billed, summed counts. A call's cache read SHALL NOT be bounded by the previous call's report.
+
+**Example**
 
 - **WHEN** a response ran one tool search over a 9,612-token cached prefix and reports cache creation 9,612 and cache read 9,612
 - **THEN** the recorded last-call usage counts the prefix once
@@ -347,9 +383,15 @@ The system SHALL size each request's `max_tokens` from the context count, halvin
 
 ### Requirement: A call rejected as too long recovers once
 
-When the main model call of a turn fails in the provider's response stream (not after the turn's tools ran), the error is not a cancellation, the run is neither cancelled nor past its deadline, `autoCompact` is on, and the failure is classified as a context overflow — the error carries a known provider overflow message (`prompt is too long`, `input is too long`, `exceed context limit`, `context_length_exceeded`, `maximum context length`, `exceeds the context window`, `exceeds the maximum number of tokens`, `exceeded model token limit`, LiteLLM's `ContextWindowExceededError`), or the last context count was at least 90% of the window and the error is neither one the provider already retried as transient (a rate limit or an overload after retries, a 503/529, Bedrock's throttling or unavailable exceptions) nor a timeout (the HTTP client's, a deadline on the request, a stalled stream) — the system SHALL, if the compaction backoff allows it, run one auto-compaction with trigger `overflow_retry` and send the same call again on the compacted history. The failed call's message SHALL be finished as an error, with error results for any tool calls it streamed, before compacting. The retry SHALL NOT count as a turn. At most one such recovery SHALL run per agent run. When the compaction fails, or the retry fails for a reason other than cancellation, the run SHALL fail with the original error and the retry's error SHALL be logged. The recovery SHALL log its cause.
+When `autoCompact` is enabled and a turn's main model call fails in the provider stream with a classified context overflow, the runtime SHALL compact history and retry the call at most once per agent run. Recovery requires an active run within its deadline and compaction backoff that allows a retry. Cancellation SHALL NOT trigger recovery.
 
 #### Scenario: Recovered turn
+
+**Background for all scenarios in this requirement**
+
+When the main model call of a turn fails in the provider's response stream (not after the turn's tools ran), the error is not a cancellation, the run is neither cancelled nor past its deadline, `autoCompact` is on, and the failure is classified as a context overflow — the error carries a known provider overflow message (`prompt is too long`, `input is too long`, `exceed context limit`, `context_length_exceeded`, `maximum context length`, `exceeds the context window`, `exceeds the maximum number of tokens`, `exceeded model token limit`, LiteLLM's `ContextWindowExceededError`), or the last context count was at least 90% of the window and the error is neither one the provider already retried as transient (a rate limit or an overload after retries, a 503/529, Bedrock's throttling or unavailable exceptions) nor a timeout (the HTTP client's, a deadline on the request, a stalled stream) — the system SHALL, if the compaction backoff allows it, run one auto-compaction with trigger `overflow_retry` and send the same call again on the compacted history. The failed call's message SHALL be finished as an error, with error results for any tool calls it streamed, before compacting. The retry SHALL NOT count as a turn. At most one such recovery SHALL run per agent run. When the compaction fails, or the retry fails for a reason other than cancellation, the run SHALL fail with the original error and the retry's error SHALL be logged. The recovery SHALL log its cause.
+
+**Example**
 
 - **WHEN** a call fails with `prompt is too long` and the compaction succeeds
 - **THEN** the summarizer is called once and the same call is retried on a history headed by the summary, ending with the turn's user message (or the previous tool call and result)

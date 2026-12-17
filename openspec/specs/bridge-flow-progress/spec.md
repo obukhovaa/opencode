@@ -41,16 +41,23 @@ when no individual step carries a failure.
 - **THEN** its stored pending steps remain available to the resumed execution
 
 ### Requirement: Outcomes follow conversation interaction
+
 Slack's native editable flow card SHALL place its concise outcome below the plan.
 Completion, failure, termination and suspension SHALL additionally post a bounded
 result as a new message to the run's original peer or thread after its question
 and step messages. Result posting SHALL be separately receipted so a result-post
 failure remains retryable after a successful card edit and ordinary replay does
-not duplicate a posted result. A stale outcome from an older resumed attempt
+not duplicate a posted result.
+
+#### Scenario: Long interactive flow
+
+**Background for all scenarios in this requirement**
+
+A stale outcome from an older resumed attempt
 SHALL NOT be appended after a newer attempt. The existing crash window between
 remote send and local receipt persistence SHALL remain documented.
 
-#### Scenario: Long interactive flow
+**Example**
 - **WHEN** a flow finishes after several questions and step messages
 - **THEN** its earlier plan settles in place
 - **AND** its result is posted as a new message at the end of that conversation
@@ -75,9 +82,16 @@ Conversation flow presentation SHALL honor the existing live verbosity setting. 
 - **THEN** the failure remains visible without emitting routine successful step messages
 
 ### Requirement: Platform-native bounded formatting
-Slack SHALL render plan/task cards where supported and degrade to an editable readable fallback on unsupported blocks. Mattermost SHALL supply collapsible blocks and a useful text fallback. Telegram SHALL use escaped HTML with expandable quotations for long details. Valid structured output SHALL be pretty-printed; ordinary prose SHALL use supported platform text formatting. Rendering SHALL respect total platform limits, preserve valid Unicode and markup, explicitly indicate truncation and keep failure state visible. Outputs MUST NOT create unintended mentions or executable UI actions.
+
+Slack SHALL render plan/task cards where supported and degrade to an editable readable fallback on unsupported blocks. Mattermost SHALL supply collapsible blocks and a useful text fallback. Telegram SHALL use escaped HTML with expandable quotations for long details. Valid structured output SHALL be pretty-printed; ordinary prose SHALL use supported platform text formatting.
 
 #### Scenario: Structured step output
+
+**Background for all scenarios in this requirement**
+
+Rendering SHALL respect total platform limits, preserve valid Unicode and markup, explicitly indicate truncation and keep failure state visible. Outputs MUST NOT create unintended mentions or executable UI actions.
+
+**Example**
 - **WHEN** a step returns long JSON in full mode
 - **THEN** the output is formatted and folded instead of appearing as an unbroken JSON paragraph
 
