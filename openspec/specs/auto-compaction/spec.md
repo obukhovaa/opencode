@@ -383,7 +383,7 @@ The system SHALL size each request's `max_tokens` from the context count, halvin
 
 ### Requirement: A call rejected as too long recovers once
 
-The runtime SHALL attempt one recovery when a call exceeds its length limit.
+When `autoCompact` is enabled and a turn's main model call fails in the provider stream with a classified context overflow, the runtime SHALL compact history and retry the call at most once per agent run. Recovery requires an active run within its deadline and compaction backoff that allows a retry. Cancellation SHALL NOT trigger recovery.
 
 #### Scenario: Recovered turn
 

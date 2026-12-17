@@ -471,7 +471,7 @@ When `opencode serve` restarts, any in-flight agent runs MUST be considered lost
 
 ### Requirement: Platform-native question UI
 
-The router SHALL present questions using the destination platform's native controls.
+The bridge SHALL attempt native controls only in interactive mode for a single prompt with at least one option on a supported adapter. Otherwise, or if sending the controls fails for a peer, the bridge SHALL use numbered text options for that peer. Mattermost always uses numbered text options.
 
 #### Scenario: Slack peer + QuestionMode=interactive + single-option prompt
 
