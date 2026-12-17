@@ -15,20 +15,29 @@ import (
 // ConfigFileUsed (needed by writeback), unlike Set-based overrides.
 type configDecoderRegistry struct {
 	viper.DecoderRegistry
-	fields map[string]bool
+	fields             map[string]bool
+	collectSecretNames bool
 }
 
 func configDecoderOption() viper.Option {
 	return scopedConfigDecoderOption(nil)
 }
 
+// loadConfigDecoderOption is the decoder Load reads its config files with.
+// Only it records run-secret names used outside MCP headers
+// (run_secret_names.go), which Load then logs; every other reader of a
+// config file (writeback, LoadTools) uses a decoder that does not.
+func loadConfigDecoderOption() viper.Option {
+	return viper.WithDecoderRegistry(configDecoderRegistry{DecoderRegistry: viper.NewCodecRegistry(), collectSecretNames: true})
+}
+
 func scopedConfigDecoderOption(fields map[string]bool) viper.Option {
-	return viper.WithDecoderRegistry(configDecoderRegistry{viper.NewCodecRegistry(), fields})
+	return viper.WithDecoderRegistry(configDecoderRegistry{DecoderRegistry: viper.NewCodecRegistry(), fields: fields})
 }
 
 func (r configDecoderRegistry) Decoder(format string) (viper.Decoder, error) {
 	if strings.EqualFold(format, "json") {
-		return envJSONDecoder{fields: r.fields}, nil
+		return envJSONDecoder{fields: r.fields, collectSecretNames: r.collectSecretNames}, nil
 	}
 	return r.DecoderRegistry.Decoder(format)
 }
@@ -37,6 +46,8 @@ type envJSONDecoder struct {
 	// nil loads the full config. A scope discards unrelated sections before
 	// expansion, so their credentials never become startup dependencies.
 	fields map[string]bool
+	// collectSecretNames is set only on Load's decoder.
+	collectSecretNames bool
 }
 
 func (d envJSONDecoder) Decode(data []byte, out map[string]any) error {
@@ -47,7 +58,7 @@ func (d envJSONDecoder) Decode(data []byte, out map[string]any) error {
 	if values == nil {
 		return fmt.Errorf("configuration must be a JSON object")
 	}
-	if d.fields == nil {
+	if d.collectSecretNames {
 		// Before ${VAR} expansion, so no environment value is inspected.
 		collectSecretNameRefs(values)
 	}

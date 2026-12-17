@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/opencode-ai/opencode/internal/logging"
 )
 
 // Not parallel: it swaps the default slog logger and sets the environment.
@@ -101,7 +103,7 @@ func TestRunSecretNameWarnings(t *testing.T) {
 			}
 			resetSecretNameWarnings()
 			out := map[string]any{}
-			if err := (envJSONDecoder{}).Decode([]byte(tt.json), out); err != nil {
+			if err := (envJSONDecoder{collectSecretNames: true}).Decode([]byte(tt.json), out); err != nil {
 				t.Fatalf("decode: %v", err)
 			}
 			flushSecretNameWarnings()
@@ -146,5 +148,72 @@ func TestRunSecretNameWarnings_ScopedDecoderSkips(t *testing.T) {
 	secretNameWarningsMu.Unlock()
 	if n != 0 {
 		t.Fatalf("scoped decode queued %d warnings, want 0", n)
+	}
+}
+
+// Load end to end: with AGENT_MCP_HEADER_ENV set, a listed name outside MCP
+// headers is logged with its key path only; the header use is not. Not
+// parallel: it sets the environment and resets the global config.
+func TestRunSecretNameWarnings_Load(t *testing.T) {
+	t.Setenv("OPENCODE_DEV_DEBUG", "")
+	t.Setenv(mcpHeaderEnvVar, "C3_API_KEY")
+	dir := writeConfig(t, `{
+		"mcpServers": {
+			"c3": {
+				"type": "http",
+				"url": "https://c3.example/mcp?k=$C3_API_KEY",
+				"headers": {"Authorization": "Bearer $C3_API_KEY"}
+			}
+		}
+	}`)
+
+	const msg = "a name listed in AGENT_MCP_HEADER_ENV is used outside MCP server headers, where it is never resolved and stays a literal string"
+	before := len(logging.List())
+	if _, err := loadIsolated(t, dir); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	var got []logging.LogMessage
+	for _, m := range logging.List()[before:] {
+		if m.Message == msg {
+			got = append(got, m)
+		}
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d secret-name warnings, want 1: %+v", len(got), got)
+	}
+	if got[0].Level != "warn" {
+		t.Errorf("level = %q, want warn", got[0].Level)
+	}
+	var path string
+	for _, a := range got[0].Attributes {
+		if a.Key == "path" {
+			path = a.Value
+		}
+		for _, leak := range []string{"C3_API_KEY", "https://", "Bearer"} {
+			if strings.Contains(a.Value, leak) {
+				t.Errorf("attribute %s leaks %q: %q", a.Key, leak, a.Value)
+			}
+		}
+	}
+	if path != "mcpServers.c3.url" {
+		t.Errorf("path = %q, want mcpServers.c3.url", path)
+	}
+}
+
+// Writeback (UpdateCfgFile -> editConfigFile) decodes the config file too and
+// must never record secret-name references.
+func TestRunSecretNameWarnings_WritebackSkips(t *testing.T) {
+	t.Setenv(mcpHeaderEnvVar, "C3_API_KEY")
+	resetSecretNameWarnings()
+	data := []byte(`{"agents":{"build":{"prompt":"use $C3_API_KEY"}}}`)
+	if _, _, err := editConfigFile(data, func(*Config) {}); err != nil {
+		t.Fatalf("editConfigFile: %v", err)
+	}
+	secretNameWarningsMu.Lock()
+	n := len(secretNameWarnings)
+	secretNameWarningsMu.Unlock()
+	if n != 0 {
+		t.Fatalf("writeback queued %d warnings, want 0", n)
 	}
 }
