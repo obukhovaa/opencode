@@ -923,6 +923,7 @@ func Load(workingDir string, debug bool) (*Config, error) {
 		LSP:        make(map[string]LSPConfig),
 	}
 
+	resetSecretNameWarnings()
 	configureViper()
 	setDefaults(debug)
 
@@ -1004,6 +1005,7 @@ func Load(workingDir string, debug bool) (*Config, error) {
 		}))
 		slog.SetDefault(logger)
 	}
+	flushSecretNameWarnings()
 
 	// Config-defined models join the catalog before anything resolves a
 	// model id against it, agent validation first.

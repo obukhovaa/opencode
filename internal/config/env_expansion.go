@@ -47,6 +47,10 @@ func (d envJSONDecoder) Decode(data []byte, out map[string]any) error {
 	if values == nil {
 		return fmt.Errorf("configuration must be a JSON object")
 	}
+	if d.fields == nil {
+		// Before ${VAR} expansion, so no environment value is inspected.
+		collectSecretNameRefs(values)
+	}
 	for key, value := range values {
 		if d.fields != nil && !d.fields[strings.ToLower(key)] {
 			continue
