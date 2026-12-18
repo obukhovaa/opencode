@@ -32,26 +32,49 @@ Typed text sent with attachments while a question is pending is the one exceptio
 
 ### Requirement: Typed text with attachments SHALL answer a pending flow question
 
-When an inbound with text and attachments reaches a conversation whose session flow has a pending question, with or without `questionRequestId`, the text SHALL answer the one pending question that can take it, as a selected option label or number or as a custom answer when that question accepts free text, and the attachments SHALL follow the answer. When no single question can take the text, the input SHALL be steering that carries its attachments.
+When an inbound with text and attachments reaches a conversation with an active session flow while its target question is pending, the text SHALL answer that question and the attachments SHALL follow the answer. Text that selects an option by its label or number SHALL record that option. Any other text SHALL be recorded as typed, even when the question accepts no free text. It SHALL NOT be refused, mapped to an option, closed as unanswered or queued as steering.
 
 #### Scenario: Option number sent with a file
-- **WHEN** a client sends text "2" and a CSV, without `questionRequestId`, while a session-flow question with two options is pending
+- **WHEN** a client sends text "2" and a CSV, without `questionRequestId`, while a session-flow question with two options is pending and the conversation shows it
 - **THEN** option 2 is the question's answer
 - **AND** the same step's next model request ends with the question's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the CSV and the CSV
 
 #### Scenario: Prose sent with a file
-- **WHEN** a client sends text "Use our new logo" and a PNG, without `questionRequestId`, while a session-flow question that accepts free text is pending
+- **WHEN** a client sends text "Use our new logo" and a PNG, without `questionRequestId`, while a session-flow question that accepts free text is pending and the conversation shows it
 - **THEN** "Use our new logo" is the question's answer
 - **AND** the same step's next model request ends with the question's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
 
 #### Scenario: Prose sent with a file to a question that takes no free text
-- **WHEN** a client sends text "Use our new logo" and a PNG while the only pending session-flow question lists two options and accepts no free text
-- **THEN** the text is not an answer, as it is not without the file, and the question is closed as unanswered
-- **AND** the same step receives one user message holding the text, the line naming the PNG and the PNG
+- **GIVEN** one session-flow question is pending, the conversation shows it, and it lists two options and accepts no free text
+- **WHEN** a client sends text "Use our new logo" and a PNG, without `questionRequestId`
+- **THEN** "Use our new logo" is the question's answer, recorded as typed and not as either option, and the question is not closed as unanswered
+- **AND** the same step's next model request ends with the question's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
+- **AND** no steering is queued for the input
+
+#### Scenario: Prose sent with a file to a durable question that takes no free text
+- **GIVEN** the same question is durable
+- **WHEN** the same inbound arrives
+- **THEN** the reply is not refused as an invalid answer, and the answer "Use our new logo" and the follow-up with the PNG are committed in one transaction
 
 #### Scenario: Files without text on a pending flow question
 - **WHEN** a client sends one PDF and no text while a session-flow question is pending
 - **THEN** the question is closed as unanswered and the same step receives a user message holding the line naming the PDF and the PDF
+
+### Requirement: Typed text with attachments SHALL target one explicit question
+
+The target question of an inbound with text and attachments SHALL be the request its `questionRequestId` names. Without one, it SHALL be the session-flow question that conversation shows as pending, the question its steering would close. Such input SHALL NOT answer or close any other pending question. When it names no request and the conversation shows no pending question, it SHALL be steering that carries its attachments, and SHALL close no question.
+
+#### Scenario: Two pending questions
+- **GIVEN** questions Q1 and Q2 of the conversation's session flow are pending and the conversation shows Q2
+- **WHEN** a client sends text "Use our new logo" and a PNG, without `questionRequestId`
+- **THEN** "Use our new logo" is Q2's answer and the PNG follows it
+- **AND** Q1 stays pending, neither answered nor closed
+
+#### Scenario: Request id names a question the conversation does not show
+- **GIVEN** questions Q1 and Q2 are pending, the conversation shows Q2, and Q1 has request id R1
+- **WHEN** an inbound names `questionRequestId` R1 and carries text "Here it is" and a PDF
+- **THEN** "Here it is" is Q1's answer and the PDF follows it
+- **AND** Q2 stays pending, neither answered nor closed
 
 ### Requirement: Steering SHALL carry attachments
 

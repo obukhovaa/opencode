@@ -20,6 +20,23 @@ An inbound without message ids (a typed message, a button click or a suggestion 
 
 ## ADDED Requirements
 
+### Requirement: Typed text sent with files SHALL be recorded as typed
+
+When text with attachments answers a question, text that selects an option by its label or number SHALL record that option, and any other text SHALL be recorded as typed, as a custom answer is, even when the question accepts no free text. Such text SHALL NOT be refused as an invalid answer, mapped to an option or dropped. Input without attachments SHALL keep today's answer checks.
+
+#### Scenario: Typed text with a file on a question that takes no free text
+- **WHEN** an inbound carries text "Use our new logo" and one PNG attachment while question Q, which lists two options and accepts no free text, is pending
+- **THEN** "Use our new logo" is Q's answer, recorded as typed and not as either option
+- **AND** the next model request ends with Q's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
+
+#### Scenario: Request-bound typed text with a file on a question that takes no free text
+- **WHEN** an inbound names `questionRequestId` R of the same question Q and carries text "Use our new logo" and one PNG
+- **THEN** the reply is not refused as `invalid_answer`, "Use our new logo" is Q's answer and the PNG follows it
+
+#### Scenario: Prose without a file on a question that takes no free text
+- **WHEN** a request-bound reply for the same question Q carries text "Use our new logo" and no attachment
+- **THEN** it is refused with `invalid_answer`, as today
+
 ### Requirement: Input with files and no answer SHALL reach the agent as queued input
 
 An inbound with attachments that reaches an interactive session SHALL be queued input when it carries no text, or when no question is pending. When it carries no text and a question is pending, or the agent asks a question while it waits, the question SHALL be closed as unanswered with the tool result that input with a message id produces, and the input SHALL follow that result. It SHALL count as one inbox item under the existing capacity and audible drop-oldest overflow.
@@ -81,7 +98,7 @@ When text with attachments answers a question, the question's tool result SHALL 
 
 ### Requirement: A request-bound reply with files SHALL bring its files
 
-An inbound that names `questionRequestId` and carries attachments SHALL reach the step's agent with every attachment in the same turn. With text, the text SHALL answer the addressed question as without attachments, and the files SHALL follow the answer. Without text, the addressed question SHALL be closed as unanswered with the queued-input tool result, and a user message holding every attachment SHALL follow that result. A retried request-bound reply SHALL NOT deliver its files twice.
+An inbound that names `questionRequestId` and carries attachments SHALL reach the step's agent with every attachment in the same turn. With text, the text SHALL answer the addressed question and the files SHALL follow the answer. Without text, the addressed question SHALL be closed as unanswered with the queued-input tool result, and a user message holding every attachment SHALL follow that result. A retried request-bound reply SHALL NOT deliver its files twice.
 
 #### Scenario: Request-bound files without text
 - **WHEN** an inbound names `questionRequestId` R of pending question Q and carries one PNG and no text

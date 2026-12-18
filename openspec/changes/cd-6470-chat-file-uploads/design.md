@@ -182,13 +182,30 @@ queued input.
   `TryHandleQuestionReply` skips the `wasRecentlyAnswered` stale-click check for an inbound with
   attachments, so a file is never consumed as a repeated click.
 - **Session flows:** without files, `tryFlowQuestionReply` answers only for an option label or
-  number that matches one pending question, and ordinary prose is steering. With files, the typed
-  text is the answer, as in an interactive step: `tryFlowQuestionReply` takes the one pending
-  question the text can answer, either as an option label or number or, when that question accepts
-  free text (`IsCustomEnabled`), as a custom answer, and the files follow as the follow-up. When
-  the question accepts no free text and the text matches no option, or more than one question
-  could take it, the text is not an answer, with or without files, and the inbound is steering
-  that carries its files (D6). Files and no text are steering as well.
+  number that matches one pending question, and ordinary prose is steering, as today. With text
+  and files, the typed text is the answer, as in an interactive step, with no exception. The
+  target is explicit: the request `questionRequestId` names, or without one the question the
+  conversation shows (`flowVisible[conversation]`), which is exactly the question the same input
+  as steering would close (`WithSteeringQuestion`). No other pending question is answered or
+  closed. Option matching never decides whether text with files answers: it only decides how the
+  answer is recorded (below). When the inbound names no request and the conversation shows no
+  pending question, there is nothing to answer, and the inbound is steering that carries its files
+  (D6) and closes no question. Files and no text are steering, which closes the shown question
+  unanswered.
+- **How the typed answer is recorded** (every path above, interactive and session flow,
+  request-bound or not, non-durable or durable): text that selects an option by label or number,
+  exactly as `parseQuestionAnswers` matches it today, records that option. Any other text is
+  recorded as typed, trimmed, as the first prompt's single answer value, the way a custom answer is
+  recorded today, also when the question accepts no free text. Input with attachments skips the
+  `IsCustomEnabled` checks that would drop the text (`parseQuestionAnswers`), refuse it
+  (`invalid_answer` in `routeRequestQuestionReply`, `normalizeQuestionReply` and
+  `durableFlowReply`) or reroute it to steering. The text is never mapped to the nearest option
+  and no option is marked as selected, so nothing is fabricated; the tool result shows the typed
+  text as it shows a custom answer today, with no new engine string (the four strings stay
+  agreed with CD-6471). On a `Multiple` question, text whose every comma-separated token selects an
+  option records those options; otherwise the whole text is one typed value. A question with more
+  than one prompt takes the text as its first prompt's answer, as text without files does. Input
+  without attachments keeps every check exactly as today.
 - Daemon and non-interactive sessions keep today's behaviour: files ride on the prompt
   (`agent.Run`).
 
@@ -210,7 +227,7 @@ without a recorded answer:
   acknowledged.
 
 **Durable session-flow questions.** When the answered question is durable (`durableFlowReply`,
-request-bound or matched by option), the answer and its files are committed together, in one
+request-bound or the question the conversation shows), the answer and its files are committed together, in one
 transaction, so no failed write can leave an accepted answer without its files, and nothing goes
 through `QueueFlowMessages` (which would clear the target, or interrupt the question if it ran
 first):
@@ -239,6 +256,12 @@ first):
 
 Alternatives considered:
 
+- Treat text with files that selects no option of a question without free text as steering that
+  closes the question unanswered, as the text alone would be. Rejected by Arne's decision: typed
+  text with files is the answer with no exception, and the user's reply would reach the agent as
+  an unanswered closure.
+- Map such text to an option, or refuse it as `invalid_answer`. Rejected: mapping fabricates a
+  selection the user did not make, and a refusal drops the files or sends error text to the chat.
 - Attach the files to the `question` tool result. Rejected: tool-result media support differs by
   provider (no images or documents in OpenAI-style tool results), and a tool result is not where the
   instructions track expects client content.
@@ -537,7 +560,9 @@ stored `FollowUp` row as ordinary steering text.
   answers the question and the files arrive right after it; a message with files and no text closes
   the question unanswered and the agent reads the files. D4, the MODIFIED requirements "Bound
   questions and steering" (`bridge-flow-sessions`) and "Plain-text input SHALL answer a pending
-  question as before" (`interactive-step-inbox`) and the ADDED requirements on files apply it.
+  question as before" (`interactive-step-inbox`) and the ADDED requirements on files apply it,
+  with no exception for a question that takes no free text: its typed text is recorded as typed
+  (D4, "How the typed answer is recorded").
   Arne's decision is in the cross-track contract bullet "Typed text plus files on a pending
   question", which CD-6463 and CD-6471 carry word for word.
 - **Resolved** — the raw text-steering failure reply (`Could not queue flow input: <err>`). Arne's

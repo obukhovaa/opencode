@@ -33,7 +33,9 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - A request-bound inbound reply (`questionRequestId`) may carry attachments.
 - Typed text with files counts as the answer (Arne's decision, shared with CD-6463 and CD-6471):
   on a pending question the text answers, with or without `questionRequestId` or `messageId`, and
-  in a session flow too (an option, or free text where the question takes it), and the files reach
+  in a session flow too, on the request it names or the question the chat shows; text that selects
+  no option is recorded as typed, even where the question takes no free text, never as an option
+  and never as an unanswered closure; and the files reach
   the agent as a user message right after the answer. The
   answer and its files are handed over together, so the agent never wakes on the answer without
   them. On a durable session-flow question they are committed in one transaction. A message with

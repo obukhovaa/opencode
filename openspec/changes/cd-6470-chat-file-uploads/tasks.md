@@ -65,10 +65,12 @@
   while the agent is working".
 - [ ] 3.2 In `TryHandleQuestionReply`, the buffered-answer path and the
   question-asked-while-input-waits path (D4): an inbound with text and attachments answers from its
-  text as without attachments and hands its files over with the answer (3.3); an inbound with
+  text and hands its files over with the answer (3.3); text that selects no option is recorded as
+  typed even when the question accepts no free text (D4, "How the typed answer is recorded":
+  `parseQuestionAnswers` keeps unmatched text for input with attachments); an inbound with
   attachments and no text closes the question with `unansweredQuestionNote` and follows it as a
   queued item; skip `wasRecentlyAnswered` for an inbound with attachments when no question is
-  pending; a single inbound's `messageId` never makes it an id-bearing item. Tests: "Typed text with a file is the answer", "Typed text with a file and a message id is the answer", "Files without text while a question is pending, with a message id", "Question asked while text and a file
+  pending; a single inbound's `messageId` never makes it an id-bearing item. Tests: "Typed text with a file is the answer", "Typed text with a file on a question that takes no free text", "Typed text with a file and a message id is the answer", "Files without text while a question is pending, with a message id", "Question asked while text and a file
   wait", and the scenarios of "Input with files and no answer SHALL reach the agent as queued input"
   and "Queued input with files SHALL keep every file and SHALL NOT be taken for a repeated click"
   (including "Yes, then Yes plus a PNG within 30 s").
@@ -78,19 +80,23 @@
   ("The user sent these files with their answer." plus the D5 parts), then drains the inbox, before
   the next model call. When `Reply` refuses, an inbound without `questionRequestId` becomes one
   queued item and a request-bound reply is refused as without files, with its reservation released.
-  Use it from `TryHandleQuestionReply` and `routeRequestQuestionReply`; a request-bound reply with
-  files and no text closes the request as unanswered. Tests: "Answer text and a brand book",
+  Use it from `TryHandleQuestionReply` and `routeRequestQuestionReply`; for input with attachments
+  `routeRequestQuestionReply` skips the `IsCustomEnabled` `invalid_answer` check and records
+  unmatched text as typed (D4); a request-bound reply with files and no text closes the request as
+  unanswered. Tests: "Request-bound typed text with a file on a question that takes no free text",
+  "Prose without a file on a question that takes no free text" (still `invalid_answer`), "Answer text and a brand book",
   "Request-bound files without text", "Agent wakes on the answer" (the next model request holds the
   files even when the agent is released at once), "Answer lost to queued input" (no follow-up text
   is delivered, and the text and file arrive as queued input).
-- [ ] 3.4 Text and files on a durable session-flow question (D4), request-bound or matched by
-  option: extend `FlowRuns.AnswerQuestion` (SQLite and MySQL) to write the targeted `FollowUp`
+- [ ] 3.4 Text and files on a durable session-flow question (D4), request-bound or the question
+  the conversation shows: `durableFlowReply` and `normalizeQuestionReply` record unmatched text as
+  typed for input with attachments instead of refusing it as `invalid_answer`; extend `FlowRuns.AnswerQuestion` (SQLite and MySQL) to write the targeted `FollowUp`
   steering row in the same transaction as the answer; skip `FollowUp` rows in the `ErrInputPending`
   check, in `pendingFlowQuestion` retargeting and in the `before` hook; refuse with
   `question_store_unavailable` and roll back when either write fails. Add `AttachmentDigest` to
   `questionReplyInput` and to `DurableAnswer` (`omitempty`), so the durable `answerID` covers the
-  files (D11). Tests: "Text and a file on a durable flow question", "Follow-up write fails on a
-  durable flow question", "Retried request-bound reply" (CSV stored once), "Same durable reply,
+  files (D11). Tests: "Text and a file on a durable flow question", "Prose sent with a file to a durable question that
+  takes no free text", "Follow-up write fails on a durable flow question", "Retried request-bound reply" (CSV stored once), "Same durable reply,
   different file" (`reply_conflict` after the 5-minute receipt has expired), and the `answerID` of an answer without files is unchanged.
 - [ ] 3.5 Files and no text in a request-bound reply to a durable question (D4): `durableFlowReply`
   skips answer normalization and queues the files through `QueueFlowMessages` as steering targeted
@@ -118,13 +124,17 @@
   delivered again; "Resent after the window" (the same text and file, no id, resent after the
   receipt expired, with the first row already delivered, is stored and delivered again).
 - [ ] 4.3 Make `tryFlowQuestionReply` answer from the typed text of an inbound with attachments
-  (D4): the one pending question the text can answer, as an option label or number or, where the
-  question accepts free text, as a custom answer, gets the answer and the files as the follow-up
-  (3.3, or 3.4 on a durable question). Files without text, text that no single question can take
-  and prose sent to a question that accepts no free text stay steering with their files; prose
-  without files stays steering as today. Tests: "Option number sent with a file", "Prose sent with a
-  file", "Prose sent with a file to a question that takes no free text", "Files without text on a
-  pending flow question".
+  (D4): the target is the request `questionRequestId` names or, without one, the question the
+  conversation shows (`flowVisible[conversation]`, the question its steering would close); the
+  option-matching candidate filter does not apply to input with attachments. The target gets the
+  text as its answer, recorded as D4 "How the typed answer is recorded" defines, and the files as
+  the follow-up (3.3, or 3.4 on a durable question). No other pending question is answered or
+  closed. With no request named and no question shown, the input is steering with its files that
+  closes no question. Files without text stay steering with their files; prose without files stays
+  steering as today. Tests: "Option number sent with a file", "Prose sent with a file", "Prose sent
+  with a file to a question that takes no free text" (the regression: answered as typed, the PNG
+  follows at once, no steering queued), "Two pending questions", "Request id names a question the
+  conversation does not show", "Files without text on a pending flow question".
 - [ ] 4.4 Untargeted steering with files (D6): the `before` hook collects the attachments of
   untargeted items as step attachments, the step runner passes them to `agent.Run`, the root copy
   holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Test:
@@ -169,7 +179,8 @@
 ## 7. Docs and checks
 
 - [ ] 7.1 Update `docs/bridge.md`: per-route limits and 413, the attachment budget, files on
-  interactive steps (typed text answers and the files follow, in session flows too; files without
+  interactive steps (typed text answers and the files follow, in session flows too, also on a
+  question without free text, where the text is recorded as typed; files without
   text close the question unanswered; request-bound replies), steering with files, the optional
   `messageId` and the retry identity, the `undelivered` relay frame and its `messageIds`, the line naming each file and the part-order conversion.
 - [ ] 7.2 Update `docs/telemetry.md`: `telemetry.media`, its gate, the fallback, and that redaction
