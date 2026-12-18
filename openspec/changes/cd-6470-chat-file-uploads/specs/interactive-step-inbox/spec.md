@@ -2,7 +2,7 @@
 
 ### Requirement: Plain-text input SHALL answer a pending question as before
 
-An inbound without message ids (a typed message, a button click or a suggestion chip sent as plain text) that arrives while a question is pending SHALL answer it exactly as today, whether or not it carries attachments. Its attachments SHALL follow the answer as the requirement "Files sent with an answer SHALL follow the answer" defines. An inbound with attachments and no text SHALL NOT answer a question.
+An inbound without message ids (a typed message, a button click or a suggestion chip sent as plain text) that arrives while a question is pending SHALL answer it exactly as today, whether or not it carries attachments or a `messageId`. Its attachments SHALL follow the answer as "Files sent with an answer SHALL follow the answer" defines. An inbound with attachments and no text SHALL NOT answer a question.
 
 #### Scenario: Typed answer
 - **WHEN** a plain-text inbound "Approve" arrives while question Q is pending
@@ -13,6 +13,11 @@ An inbound without message ids (a typed message, a button click or a suggestion 
 - **THEN** "Approve" is Q's answer
 - **AND** the next model request ends with Q's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
 
+#### Scenario: Typed text with a file and a message id is the answer
+- **WHEN** an inbound with `messageId` "m-1" carries text "Approve" and one PNG attachment while question Q is pending
+- **THEN** "Approve" is Q's answer and Q is not closed as unanswered
+- **AND** the next model request ends with Q's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
+
 ## ADDED Requirements
 
 ### Requirement: Input with files and no answer SHALL reach the agent as queued input
@@ -21,6 +26,11 @@ An inbound with attachments that reaches an interactive session SHALL be queued 
 
 #### Scenario: Files without text while a question is pending
 - **WHEN** an inbound with one PDF attachment and no text arrives while question Q is pending
+- **THEN** Q's tool result states that the user has not answered and sent messages
+- **AND** one user message holding the line naming the PDF and the PDF follows that result
+
+#### Scenario: Files without text while a question is pending, with a message id
+- **WHEN** an inbound with `messageId` "m-2" carries one PDF attachment and no text while question Q is pending
 - **THEN** Q's tool result states that the user has not answered and sent messages
 - **AND** one user message holding the line naming the PDF and the PDF follows that result
 
@@ -80,6 +90,10 @@ An inbound that names `questionRequestId` and carries attachments SHALL reach th
 #### Scenario: Retried request-bound reply
 - **WHEN** the orchestrator posts the same request-bound reply with a CSV attachment twice
 - **THEN** the CSV reaches the session once
+
+#### Scenario: Retried request-bound files without text on a durable flow question
+- **WHEN** the same request-bound reply for durable question Q with one CSV and no text is posted twice, the second time while Q is still pending and a third time after Q has closed
+- **THEN** the CSV is stored once, because the steering id derives from the request id and the attachments
 
 #### Scenario: Request-bound files without text on a durable flow question
 - **WHEN** an inbound names `questionRequestId` R of a pending durable session-flow question Q and carries one PDF and no text

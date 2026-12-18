@@ -17,17 +17,23 @@
   inbox still count; the budget is released after the user message or inbox row is stored, after an
   eviction and after `ClearSession`; text-only inbound is never refused by it; no leak after a
   client cancel, a 409 or a panic in the owner.
-- [ ] 1.4 Change `validateInboundBody` for `questionRequestId` (D3). Tests: text, attachments and
-  both are accepted; `messages` or neither gets 400.
-- [ ] 1.5 Add the retry identity (D11): `attachmentDigest`, the per-peer binding generation
-  (advanced by `/reset` and every other deletion of the binding), `inboundKey`, and the 5-minute
-  receipt set (256 entries, digests and ids only) in `handleInbound`, for inbounds without
-  `questionRequestId` only. A receipt records the question its inbound answered; a match is routed
-  when a question asked after the receipt is pending; a receipt whose inbound fails to route is
-  removed. Tests: "Forward retry after a lost 202" (both 202, delivered once); a different file with
-  the same text is delivered; the same text and file as request-bound replies to two question ids
-  answer both; "Resend after a reset"; "Same answer and file for two questions"; a resend after an `undelivered` failure is
-  delivered; the receipt never holds text or bytes; no `clientMsgId` is read.
+- [ ] 1.4 Change `validateInboundBody` for `questionRequestId` (D3) and add `MessageID` to
+  `bridge.Inbound` (`messageId`, optional). Tests: text, attachments and both are accepted;
+  `messages` or neither gets 400; `messageId` together with `messages` gets 400; a body without
+  `messageId` is handled exactly as before.
+- [ ] 1.5 Add the retry identity (D11): `attachmentDigest` and the 5-minute receipt set (256
+  entries, digests and ids only) in `handleInbound`, for inbounds with attachments and without
+  `questionRequestId` only. With a `messageId` the key is the peer and the id: the same id and
+  content is a retry, a new id with identical text and files is delivered, the same id with other
+  content is routed on. Without one the key is derived from the peer, the binding generation (advanced
+  by `/reset` and every other deletion of the binding), the text and `attachmentDigest`; that receipt
+  records the question its inbound answered, and a match is routed when a question asked after the
+  receipt is pending. A receipt whose inbound fails to route is removed. Tests: "Forward retry after
+  a lost 202" with and without an id (both 202, delivered once); "Deliberate resend"; "Same id,
+  different file"; a different file with the same text and no id is delivered; the same text and
+  file as request-bound replies to two question ids answer both; "Resend after a reset"; "Same
+  answer and file for two questions"; a resend after an `undelivered` failure is delivered; the
+  receipt never holds text or bytes; no `clientMsgId` is read.
 
 ## 2. Message parts and the inbox item
 
@@ -62,7 +68,7 @@
   text as without attachments and hands its files over with the answer (3.3); an inbound with
   attachments and no text closes the question with `unansweredQuestionNote` and follows it as a
   queued item; skip `wasRecentlyAnswered` for an inbound with attachments when no question is
-  pending. Tests: "Typed text with a file is the answer", "Question asked while text and a file
+  pending; a single inbound's `messageId` never makes it an id-bearing item. Tests: "Typed text with a file is the answer", "Typed text with a file and a message id is the answer", "Files without text while a question is pending, with a message id", "Question asked while text and a file
   wait", and the scenarios of "Input with files and no answer SHALL reach the agent as queued input"
   and "Queued input with files SHALL keep every file and SHALL NOT be taken for a repeated click"
   (including "Yes, then Yes plus a PNG within 30 s").
@@ -88,9 +94,11 @@
   different file" (`reply_conflict` after the 5-minute receipt has expired), and the `answerID` of an answer without files is unchanged.
 - [ ] 3.5 Files and no text in a request-bound reply to a durable question (D4): `durableFlowReply`
   skips answer normalization and queues the files through `QueueFlowMessages` as steering targeted
-  at the pending question's step. Test: "Request-bound files without text on a durable flow
-  question" (no `invalid_answer`, the step's tool result states that the user has not answered, and
-  the PDF follows it).
+  at the pending question's step, with the id `rb-<hex SHA-256 of the request id and the attachment
+  digest>`. Tests: "Request-bound files without text on a durable flow question" (no
+  `invalid_answer`, the step's tool result states that the user has not answered, and the PDF
+  follows it); "Retried request-bound files without text on a durable flow question" (a retry while
+  the question is pending and one after it closed store the files once).
 
 ## 4. Session-flow steering
 
@@ -103,23 +111,30 @@
   `flowrun.ErrConflict`; "Files-only steering replayed" (the replay of an acknowledged files-only
   delivery is idempotent on the root copy).
 - [ ] 4.2 Remove the fixed refusal in `routeSessionFlowInput`, map `in.Attachments` and set the D11
-  id `att-<receipt id>`. Tests: no reply is sent to the peer and the step receives text plus file
-  ("Screenshot sent while a flow runs"); "Retried file steering" stores the CSV once; "Resent after
-  the window" (the same text and file resent after the receipt expired, with the first row already
-  delivered, is stored and delivered again).
-- [ ] 4.3 Make `tryFlowQuestionReply` read the text of an inbound with attachments as without them:
-  an option label or number that matches one pending question answers it and hands the files over
-  (3.3, or 3.4 on a durable question); prose and files without text stay steering. Tests: "Option
-  number sent with a file", "Prose sent with a file".
+  id: `att-<hex SHA-256 of the messageId>` when the inbound has one, else `att-<receipt id>`.
+  Tests: no reply is sent to the peer and the step receives text plus file ("Screenshot sent while a
+  flow runs"); "Retried file steering" stores the CSV once; "Retried file steering after a restart"
+  (the same `messageId`, receipt set empty, stored once); without an id a retry after a restart is
+  delivered again; "Resent after the window" (the same text and file, no id, resent after the
+  receipt expired, with the first row already delivered, is stored and delivered again).
+- [ ] 4.3 Make `tryFlowQuestionReply` answer from the typed text of an inbound with attachments
+  (D4): the one pending question the text can answer, as an option label or number or, where the
+  question accepts free text, as a custom answer, gets the answer and the files as the follow-up
+  (3.3, or 3.4 on a durable question). Files without text, text that no single question can take
+  and prose sent to a question that accepts no free text stay steering with their files; prose
+  without files stays steering as today. Tests: "Option number sent with a file", "Prose sent with a
+  file", "Prose sent with a file to a question that takes no free text", "Files without text on a
+  pending flow question".
 - [ ] 4.4 Untargeted steering with files (D6): the `before` hook collects the attachments of
   untargeted items as step attachments, the step runner passes them to `agent.Run`, the root copy
   holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Test:
   "Files-only steering reaches the next step" (no pending question, files only, acknowledged after
   the message is stored; a failure before storing leaves the item queued).
 - [ ] 4.5 Report a failed `QueueFlowMessages` as D10 defines: log the full error, remove the
-  `"Could not queue flow input: "` reply, send the `undelivered` relay frame to external peers and
-  the generic copy to in-pod adapters. Tests: "Steering store refuses the write", "Slack peer"; no
-  error text in any frame or message.
+  `"Could not queue flow input: "` reply, send the `undelivered` relay frame, with the single
+  inbound's `messageId` or the batch's item ids in `messageIds`, to external peers and the generic
+  copy to in-pod adapters. Tests: "Steering store refuses the write", "Slack peer", "Single inbound
+  without an id", "Batch"; no error text in any frame or message.
 
 ## 5. Config and schema
 
@@ -142,19 +157,21 @@
   for the run's agent. Tests: the four scenarios of "Media upload SHALL be opt-in per agent",
   including "Another agent replays an uploaded file".
 - [ ] 6.4 Add the (MIME type, SHA-256) -> media id LRU and the ensure step after `startRunTrace` and after an
-  inbox drain, bounded by `uploadTimeoutSeconds`; set the trace input again with media lines
-  (replacing `[attachments only: N part(s)]` for uploaded files). Tests: "Brand book in the first
-  turn", "Replay on a later turn", "Same file sent twice", "Same bytes with a different type",
-  "Slow upload", and a failed upload retried on the next turn.
+  inbox drain, bounded by `uploadTimeoutSeconds` and single-flight per (MIME type, SHA-256) so
+  concurrent runs share one registration; set the trace input again with media lines (replacing
+  `[attachments only: N part(s)]` for uploaded files). Tests: "Brand book in the first turn",
+  "Replay on a later turn", "Same file sent twice", "Same bytes with a different type", "Slow
+  upload", "Two runs hold the same file at once", "The leading registration fails", and a failed
+  upload retried on the next turn.
 - [ ] 6.5 Write `<name>: <token>` in `langfuse_io.go` on a cache hit and keep the placeholder on a
   miss. Test: "Model request unchanged" (provider request equal with the policy on and off).
 
 ## 7. Docs and checks
 
 - [ ] 7.1 Update `docs/bridge.md`: per-route limits and 413, the attachment budget, files on
-  interactive steps (typed text answers and the files follow; files without text close the question
-  unanswered; request-bound replies), steering with files, the retry identity, the `undelivered`
-  relay frame, the line naming each file and the part-order conversion.
+  interactive steps (typed text answers and the files follow, in session flows too; files without
+  text close the question unanswered; request-bound replies), steering with files, the optional
+  `messageId` and the retry identity, the `undelivered` relay frame and its `messageIds`, the line naming each file and the part-order conversion.
 - [ ] 7.2 Update `docs/telemetry.md`: `telemetry.media`, its gate, the fallback, and that redaction
   does not cover media bytes.
 - [ ] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
@@ -168,7 +185,7 @@
 - [ ] 8.1 Confirm with AI Platform that media upload is enabled on the self-hosted Langfuse
   (`langfuse.ai.pianocore.net`): `LANGFUSE_S3_MEDIA_UPLOAD_*` set, the bucket host publicly
   resolvable, which bucket and region (EU), and `LANGFUSE_S3_MEDIA_MAX_CONTENT_LENGTH` of at least
-  25 MiB. The implementer does not contact AI Platform; the C3 Chief of Staff routes the question.
+  20 MiB, the per-message maximum. The implementer does not contact AI Platform; the C3 Chief of Staff routes the question.
 - [ ] 8.2 After 8.1, enable `telemetry.media` for `piano-ai` and `scenario-runner-acp` in their
   deployment config (outside this repo).
 
@@ -178,16 +195,21 @@
   cross-track contract and the line `Attached file: <name> (<type>, <size>)` before release.
 - [ ] 9.2 Confirm how the orchestrator reports 413 and 429 from `POST /router/inbound` on external
   inbound, and that its forward retry span fits in the 5-minute window of D11; no orchestrator change
-  is expected.
+  is expected beyond the `messageId` forwarding of CD-6518.
 - [ ] 9.3 No engine work for the per-chat file budget: Evolution owns and enforces it (CD-6463 D3).
   Arne set it at 20 MiB in total for all files of one chat, kept as a setting; the engine's
   per-message and memory limits do not refer to it and stay as they are.
-- [ ] 9.4 Confirm the `undelivered` relay frame fields (D10) with the chat backend track (CD-6463),
-  which renders "Something went wrong. Piano has been alerted.".
+- [ ] 9.4 Confirm the `undelivered` relay frame fields (D10), including that `messageIds` carries
+  the `messageId` of a single inbound, with the chat backend track (CD-6463), which renders
+  "Something went wrong. Piano has been alerted.".
 - [ ] 9.5 Before release, check that the cross-track contract's "Typed text plus files on a pending
   question" bullet reads word for word the same in CD-6463, CD-6470 and CD-6471 (Arne's decision:
   typed text with files is the answer, files follow it; files without text close the question
   unanswered).
+
+- [ ] 9.6 Rollout prerequisite: c2-agent forwarding `messageId` (CD-6518, c2-agent MR !365) belongs
+  to the Chief of Staff's track, which this change neither drives nor implements. Before any chat
+  upload setting is switched on, confirm that CD-6518 has landed; until then the settings stay off.
 
 ## 10. Test plan (dev and internal apps only; read-only on client production apps)
 
@@ -206,3 +228,5 @@
 - [ ] 10.5 In the Langfuse session view, each file renders from its media token in the trace input
   and the generation input; later turns show the same media id; with media storage not enabled the
   placeholder shows and every turn still completes.
+- [ ] 10.6 After CD-6518 has landed, on a dev app: send the same file twice as two chat messages
+  (both reach the agent), and retry one send with the same chat entry id (the agent gets it once).

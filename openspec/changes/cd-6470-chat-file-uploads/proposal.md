@@ -23,20 +23,26 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - The inbound route bounds how many large bodies it reads and decodes at once, and the attachment
   bytes it holds in memory until they are stored, delivered or dropped. Past either bound it answers
   429 with `Retry-After`, as it already does when the queue is full.
-- A single inbound with attachments gets a stable retry identity from its peer, text and the
-  (type, SHA-256) of its files, so an orchestrator retry never delivers the files twice and a
-  different file under the same id is a conflict, not a replay.
+- A single inbound may carry an optional `messageId` (C3's chat entry id), which c2-agent forwards
+  unchanged (CD-6518, a separate track this change only consumes). The engine keys a single inbound's
+  retry receipt on it: the same id is a transport retry and delivers the files once, a new id with
+  identical text and files is a deliberate resend and is delivered again, and a different file under
+  the same id is a conflict, not a replay. Without an id the retry identity is derived from the peer,
+  the text and the (type, SHA-256) of the files, as before. Chat upload settings stay off until
+  CD-6518 has landed.
 - A request-bound inbound reply (`questionRequestId`) may carry attachments.
 - Typed text with files counts as the answer (Arne's decision, shared with CD-6463 and CD-6471):
-  on a pending question the text answers exactly as it would without files, with or without
-  `questionRequestId`, and the files reach the agent as a user message right after the answer. The
+  on a pending question the text answers, with or without `questionRequestId` or `messageId`, and
+  in a session flow too (an option, or free text where the question takes it), and the files reach
+  the agent as a user message right after the answer. The
   answer and its files are handed over together, so the agent never wakes on the answer without
   them. On a durable session-flow question they are committed in one transaction. A message with
   files and no text does not answer the question: the question closes as unanswered and the agent
   reads the files, as queued input does today. Input buffered between questions keeps its files.
 - Session-flow steering carries files on every delivery path, including steering that waits for
   the next step. The fixed refusal sentence is removed. A failure to queue chat input is logged and
-  reported as an `undelivered` relay frame; no engine error text reaches the chat.
+  reported as an `undelivered` relay frame that lists the failed input's `messageId`; no engine
+  error text reaches the chat.
 - New per-agent policy `telemetry.media`. When it allows the agent, every file in a user message is
   uploaded to Langfuse media once, de-duplicated by (content type, SHA-256). The trace input and the generation input
   show a Langfuse media token with the file name in place of the `[binary attachment: ...]`
@@ -56,13 +62,14 @@ gaps stop the files on the other paths or hide them from the people who debug th
 ### Modified Capabilities
 
 - `bridge-http-api`: per-route body limits with 413, the bound on concurrent body reads, the
-  inbound attachment byte budget, the retry identity of an inbound with files, and attachments on
-  request-bound inbound replies.
+  inbound attachment byte budget, the optional `messageId` and the retry identity of an inbound
+  with files, and attachments on request-bound inbound replies.
 - `interactive-step-inbox`: typed text with files answers and the files follow the answer; files
   without text close the question unanswered; attachments on buffered input; the line naming each
   file for the model.
-- `bridge-flow-sessions`: steering carries attachments on every delivery path; the text of input
-  with files decides whether it answers a flow question, as without files; a queue failure reaches the chat as a signal, never as error text.
+- `bridge-flow-sessions`: steering carries attachments on every delivery path; typed text with
+  files answers a pending flow question and the files follow; a queue failure reaches the chat as a
+  signal that lists the message ids, never as error text.
 
 ## Impact
 

@@ -26,23 +26,27 @@ The route SHALL NOT parse a truncated body.
   `POST /router/inbound`
 - **THEN** the inbound limit applies to it exactly as to an external chat message
 
-### Requirement: The inbound route SHALL bound the bodies it reads and the attachment bytes it holds
+### Requirement: The inbound route SHALL bound the bodies it reads at once
 
-`POST /router/inbound` SHALL read and decode at most 4 bodies at a time whose `Content-Length` is
-absent or above 1 MiB, and SHALL refuse a further one with 429, `Retry-After: 1` and the existing
-saturation body before reading it. It SHALL keep a process-wide count of the decoded attachment
-bytes of accepted inbounds that are still held in memory, wherever they wait: the inbound queue, a
-session's dispatcher overflow, an interactive inbox or the steering path. An inbound's bytes SHALL
-count until they are persisted to the session or the steering store, delivered to the agent, or
-dropped, and SHALL be released exactly once. An inbound whose attachments would take that count past
-128 MiB SHALL be refused with 429, `Retry-After: 1` and the existing saturation body, and SHALL NOT
-be enqueued. An inbound without attachments and with a body of at most 1 MiB SHALL NOT be refused by
-either bound.
+`POST /router/inbound` SHALL read and decode at most 4 bodies at a time whose `Content-Length` is absent or above 1 MiB, and SHALL refuse a further one with 429, `Retry-After: 1` and the existing saturation body before reading it. An inbound with a body of at most 1 MiB SHALL NOT take a slot or be refused by this bound.
 
 #### Scenario: Too many large bodies at once
 - **GIVEN** 4 inbounds with 30 MiB bodies are being read
 - **WHEN** a fifth inbound with a 30 MiB body is posted
 - **THEN** the response is 429 with `Retry-After: 1` and `dispatcherSaturated: true`, and its body is not read
+
+#### Scenario: Small inbound during large reads
+- **GIVEN** 4 inbounds with 30 MiB bodies are being read
+- **WHEN** a text-only inbound with a 2 KiB body is posted
+- **THEN** it is not refused by this bound
+
+### Requirement: The inbound route SHALL bound the attachment bytes it holds
+
+The route SHALL keep a process-wide count of the decoded attachment bytes of accepted inbounds still held in memory, wherever they wait, and SHALL refuse an inbound whose attachments would take the count past 128 MiB with 429, `Retry-After: 1` and the existing saturation body, without enqueueing it. An inbound without attachments SHALL NOT be refused by this bound.
+
+#### Scenario: Bytes count until they are stored, delivered or dropped
+- **WHEN** an inbound's attachments wait in the inbound queue, a session's dispatcher overflow, an interactive inbox or the steering path
+- **THEN** their decoded bytes count against the budget until they are persisted to the session or the steering store, delivered to the agent, or dropped, and are released exactly once
 
 #### Scenario: Budget exhausted
 - **GIVEN** accepted inbounds holding 120 MiB of attachments are waiting to be routed
@@ -58,12 +62,40 @@ either bound.
 - **WHEN** the waiting attachments have been stored in their sessions' messages, or their inbox items were evicted
 - **THEN** the same inbound posted again is accepted with 202
 
-### Requirement: A single inbound with attachments SHALL have a stable retry identity
+### Requirement: A single inbound MAY carry a `messageId`
 
-The engine SHALL derive the identity of an inbound with attachments, without message ids and without `questionRequestId`, from its peer, the peer's binding, its text and the ordered (MIME type, SHA-256) of its attachments, and SHALL NOT use a client message id. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless a question asked since the first is pending. A resend after that window SHALL be delivered.
+A single inbound MAY carry an optional top-level `messageId`, which the orchestrator forwards unchanged. An inbound without one, or with an empty one, SHALL be handled as before. An inbound that carries `messageId` and `messages` SHALL be refused with 400. The `messageId` SHALL identify the message for retries and failure reports only and SHALL NOT change how the inbound is routed.
+
+#### Scenario: Inbound without an id
+- **WHEN** an inbound with text and one CSV carries no `messageId`
+- **THEN** the response is 202 and the inbound is handled as before this change
+
+#### Scenario: Id beside a batch
+- **WHEN** an inbound carries `messageId` "m-1" and `messages`
+- **THEN** the response is 400 and nothing is enqueued
+
+### Requirement: A single inbound with attachments SHALL be delivered once per message id
+
+For an inbound with attachments, a `messageId` and no `questionRequestId`, a second inbound from the same peer with the same id and the same content within 5 minutes SHALL be answered with 202 and not delivered again. The same text and files under a new id SHALL be delivered. The same id with other text or files SHALL NOT be taken for a retry.
 
 #### Scenario: Forward retry after a lost 202
-- **WHEN** the orchestrator posts the same inbound with text "Prices" and a CSV twice within a minute
+- **WHEN** the orchestrator posts the same inbound with `messageId` "m-7", text "Prices" and a CSV twice within a minute
+- **THEN** both responses are 202 and the CSV reaches the session once
+
+#### Scenario: Deliberate resend
+- **WHEN** a person sends text "Prices" and a CSV with `messageId` "m-7" and, a minute later, the same text and CSV with `messageId` "m-8"
+- **THEN** the session receives the CSV twice
+
+#### Scenario: Same id, different file
+- **WHEN** an inbound with `messageId` "m-7", text "Prices" and a CSV is followed within a minute by one with the same id and text and a different CSV
+- **THEN** the second is not suppressed as a retry
+
+### Requirement: An inbound with attachments and no message id SHALL keep a content-derived retry identity
+
+The engine SHALL derive the identity of an inbound with attachments, without `messageId` and without `questionRequestId`, from its peer, the peer's binding, its text and the ordered (MIME type, SHA-256) of its attachments, and SHALL NOT use `clientMsgId`. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless a question asked since the first is pending. A resend after that window SHALL be delivered.
+
+#### Scenario: Forward retry after a lost 202
+- **WHEN** the orchestrator posts the same inbound without an id, with text "Prices" and a CSV twice within a minute
 - **THEN** both responses are 202 and the CSV reaches the session once
 
 #### Scenario: Same answer and file for two questions
@@ -75,9 +107,14 @@ The engine SHALL derive the identity of an inbound with attachments, without mes
 - **THEN** the fresh session receives the CSV
 
 #### Scenario: Resent after the window
-- **GIVEN** steering with text "Prices" and a CSV was delivered to a session flow's step more than 5 minutes ago and the run still holds its row
+- **GIVEN** steering with text "Prices" and a CSV, without an id, was delivered to a session flow's step more than 5 minutes ago and the run still holds its row
 - **WHEN** the person sends the same text and CSV again
 - **THEN** the step receives the CSV again
+
+#### Scenario: Retry after a restart without an id
+- **GIVEN** an inbound without an id was committed as steering and the pod then restarted before the orchestrator saw the 202
+- **WHEN** the orchestrator forwards it again
+- **THEN** it is delivered again, because this identity lasts only as long as the process
 
 ### Requirement: Attachments SHALL be part of every duplicate and conflict check
 

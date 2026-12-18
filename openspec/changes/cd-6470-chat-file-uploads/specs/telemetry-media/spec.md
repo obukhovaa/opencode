@@ -6,7 +6,7 @@ Defines how files that arrive in a user message are stored in Langfuse media and
 
 ### Requirement: Media upload SHALL be opt-in per agent
 
-The engine SHALL upload attachments to Langfuse media only when all of these hold: Langfuse tracing is enabled with credentials, `telemetry.media.enabled` is true, the run's telemetry agent ID matches one of the `telemetry.media.agents` patterns (the same pattern matcher as `telemetry.generations`), and generation input capture is allowed for that agent. In every other case the engine SHALL make no media request and SHALL show the existing placeholder. The engine SHALL check the policy for the current run's agent on every lookup of an already known media id and on every render, not only before an upload: an agent the policy does not allow SHALL always get the placeholder, even for bytes another agent uploaded.
+The engine SHALL upload attachments to Langfuse media only when all of these hold: Langfuse tracing is enabled with credentials, `telemetry.media.enabled` is true, the run's telemetry agent ID matches one of the `telemetry.media.agents` patterns (the same pattern matcher as `telemetry.generations`), and generation input capture is allowed for that agent. In every other case the engine SHALL make no media request and SHALL show the existing placeholder.
 
 #### Scenario: Policy off
 - **WHEN** `telemetry.media` is absent and a user message carries a PDF
@@ -20,20 +20,19 @@ The engine SHALL upload attachments to Langfuse media only when all of these hol
 - **WHEN** the agent matches `telemetry.media.agents` but `telemetry.generations.logInput` does not match it
 - **THEN** no media request is made, because no input that could hold the token is exported
 
+### Requirement: The media policy SHALL be checked for the current agent on every lookup and render
+
+The engine SHALL check the policy for the current run's agent on every lookup of an already known media id and on every render, not only before an upload. An agent the policy does not allow SHALL always get the placeholder, even for bytes another agent uploaded.
+
 #### Scenario: Another agent replays an uploaded file
 - **GIVEN** `telemetry.media` allows `scenario-runner` only, and `scenario-runner` has uploaded `brand-book.pdf` in this process
 - **WHEN** an agent with ID `coder`, whose generation input is captured, sends a model call that holds the same PDF bytes
 - **THEN** the generation input of `coder`'s call shows `[binary attachment: application/pdf, <N> bytes]` and no media token
 - **AND** no media request is made for that run
 
-### Requirement: Each attachment SHALL be uploaded once and referenced by a media token
+### Requirement: Each attachment SHALL be registered and uploaded at most once per process
 
-When the policy allows it, the engine SHALL register each attachment of a new user message with the Langfuse media API for the run's trace, with the attachment's MIME type, byte length and SHA-256 hash, and SHALL upload the bytes to the returned upload URL. When the API reports the content as already stored, the engine SHALL NOT upload the bytes again. The engine SHALL then reference the attachment as `<file name>: @@@langfuseMedia:type=<mime>|id=<mediaId>|source=bytes@@@` in place of the placeholder, in the trace input of the turn that brought it and in the generation input of every model call that replays it. An attachment without a file name SHALL be named `attachment`. The engine SHALL register the same content at most once per process, keyed by the pair (MIME type, SHA-256), the uniqueness Langfuse uses, and SHALL reuse the media id on later turns that replay the attachment. The same bytes with a different MIME type SHALL be registered separately and referenced with their own media id and type.
-
-#### Scenario: Brand book in the first turn
-- **WHEN** a user message carries text "Our brand book" and a PDF named `brand-book.pdf`
-- **THEN** the trace input holds "Our brand book" followed by `brand-book.pdf: @@@langfuseMedia:type=application/pdf|id=<mediaId>|source=bytes@@@`
-- **AND** the generation input of that turn's model call holds the same token where the placeholder was
+When the policy allows it, the engine SHALL register each attachment of a new user message with the Langfuse media API (MIME type, byte length, SHA-256) and upload the bytes to the returned URL, unless the API reports the content as stored. It SHALL register the same content at most once per process, keyed by (MIME type, SHA-256), reuse the media id on later turns, and register the same bytes with another MIME type separately.
 
 #### Scenario: Replay on a later turn
 - **WHEN** the next turn's model call replays the session history with that PDF in it
@@ -47,6 +46,33 @@ When the policy allows it, the engine SHALL register each attachment of a new us
 - **WHEN** a session sends a file as `text/csv` and later sends the same bytes as `text/plain`
 - **THEN** the engine registers the second attachment with the media API under `text/plain`
 - **AND** the second reference is `@@@langfuseMedia:type=text/plain|id=<second mediaId>|source=bytes@@@`, not the first media id
+
+### Requirement: Concurrent runs SHALL share one registration of the same content
+
+When several runs of one process need the same (MIME type, SHA-256) at the same time, the engine SHALL issue one registration and let the others wait for its result within the same upload timeout. When that registration fails or times out, every waiter SHALL show the placeholder, nothing SHALL be cached as a success, and a later turn that replays the file SHALL try again.
+
+#### Scenario: Two runs hold the same file at once
+- **GIVEN** two allowed runs in different sessions hold the same PDF and both miss the media cache
+- **WHEN** both reach the ensure step before either finishes
+- **THEN** one registration is made and both generation inputs hold the same media token
+
+#### Scenario: The leading registration fails
+- **GIVEN** two allowed runs wait on one registration of the same PDF
+- **WHEN** that registration fails
+- **THEN** both generation inputs show the placeholder, and the next turn that replays the PDF registers it again
+
+### Requirement: A media token SHALL replace the placeholder in the trace and generation input
+
+When an attachment has a media id, the engine SHALL reference it as `<file name>: @@@langfuseMedia:type=<mime>|id=<mediaId>|source=bytes@@@` in place of the placeholder, in the trace input of the turn that brought it and in the generation input of every model call that replays it. An attachment without a file name SHALL be named `attachment`.
+
+#### Scenario: Brand book in the first turn
+- **WHEN** a user message carries text "Our brand book" and a PDF named `brand-book.pdf`
+- **THEN** the trace input holds "Our brand book" followed by `brand-book.pdf: @@@langfuseMedia:type=application/pdf|id=<mediaId>|source=bytes@@@`
+- **AND** the generation input of that turn's model call holds the same token where the placeholder was
+
+#### Scenario: Unnamed attachment
+- **WHEN** an attachment without a file name is uploaded
+- **THEN** its reference starts with `attachment: @@@langfuseMedia:`
 
 ### Requirement: An upload failure SHALL fall back to the placeholder and never fail the turn
 
