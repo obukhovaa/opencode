@@ -95,7 +95,7 @@ The target of an inbound with attachments SHALL be the request its `questionRequ
 
 ### Requirement: Steering SHALL carry attachments
 
-Input with attachments that reaches a conversation with an active session flow and does not answer a pending question SHALL be queued as steering with its attachments, under the same ordering, targeting and acknowledgement rules as text steering. Input with attachments and no text SHALL be accepted. The bridge SHALL NOT reply to the client with an engine-written sentence about attachments, and SHALL NOT drop the attachments while delivering the text.
+Input with attachments that reaches a conversation with an active session flow and answers no question SHALL be queued as steering with its attachments, under the ordering and acknowledgement rules of text steering and the targeting of "Input with attachments SHALL target one explicit question". Input with attachments and no text SHALL be accepted. The bridge SHALL NOT reply to the client with an engine-written sentence about attachments, nor drop them.
 
 #### Scenario: Screenshot sent while a flow runs
 - **WHEN** a client sends text "Use this layout" with one PNG attachment while a session flow's step is running
