@@ -37,9 +37,11 @@ func (seamStubMCPRegistry) CallTool(context.Context, string, string, string) too
 
 func (seamStubMCPRegistry) Shutdown(context.Context) {}
 
-func (seamStubMCPRegistry) SetDiscoveryAuth(map[string]string) {}
-func (seamStubMCPRegistry) LoadedServers() map[string]bool     { return nil }
-func (seamStubMCPRegistry) ServerTools(string) []string        { return nil }
+func (seamStubMCPRegistry) SetDiscoveryAuth(map[string]string)            {}
+func (seamStubMCPRegistry) SetDiscoverySecrets(string, map[string]string) {}
+func (seamStubMCPRegistry) ClearDiscoverySecrets(string)                  {}
+func (seamStubMCPRegistry) LoadedServers() map[string]bool                { return nil }
+func (seamStubMCPRegistry) ServerTools(string) []string                   { return nil }
 
 // TestFactoryNewAgent_StepContextReachesProviderSystemPrompt is the seam
 // test for the flow-step context delivery chain. The two existing tests

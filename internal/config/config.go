@@ -923,6 +923,7 @@ func Load(workingDir string, debug bool) (*Config, error) {
 		LSP:        make(map[string]LSPConfig),
 	}
 
+	resetSecretNameWarnings()
 	configureViper()
 	setDefaults(debug)
 
@@ -1004,6 +1005,7 @@ func Load(workingDir string, debug bool) (*Config, error) {
 		}))
 		slog.SetDefault(logger)
 	}
+	flushSecretNameWarnings()
 
 	// Config-defined models join the catalog before anything resolves a
 	// model id against it, agent validation first.
@@ -1085,7 +1087,7 @@ func flattenPatternMap(patterns map[string]any) map[string]any {
 
 // configureViper sets up viper's configuration paths and environment variables.
 func configureViper() {
-	viper.SetOptions(configDecoderOption())
+	viper.SetOptions(loadConfigDecoderOption())
 	configureViperInstance(viper.GetViper())
 }
 
@@ -1362,7 +1364,7 @@ func readConfig(err error) error {
 
 // mergeLocalConfig loads and merges configuration from the local directory.
 func mergeLocalConfig(workingDir string) error {
-	return mergeLocalConfigInto(viper.GetViper(), workingDir, configDecoderOption())
+	return mergeLocalConfigInto(viper.GetViper(), workingDir, loadConfigDecoderOption())
 }
 
 func mergeLocalConfigInto(v *viper.Viper, workingDir string, decoder viper.Option) error {

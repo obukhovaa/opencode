@@ -47,23 +47,30 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 // readJSON decodes a JSON request body into the target.
 func readJSON(r *http.Request, target any) error {
+	_, err := readJSONRaw(r, target)
+	return err
+}
+
+// readJSONRaw is readJSON that also returns the bytes it read, so a caller
+// can decide how much of a decode error to show.
+func readJSONRaw(r *http.Request, target any) ([]byte, error) {
 	if r.Body == nil {
-		return errEmptyBody
+		return nil, errEmptyBody
 	}
 	defer r.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)) // 1MB limit
 	if err != nil {
-		return fmt.Errorf("failed to read request body: %w", err)
+		return body, fmt.Errorf("failed to read request body: %w", err)
 	}
 
 	if len(body) == 0 {
-		return errEmptyBody
+		return body, errEmptyBody
 	}
 
 	if err := json.Unmarshal(body, target); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
+		return body, fmt.Errorf("invalid JSON: %w", err)
 	}
 
-	return nil
+	return body, nil
 }

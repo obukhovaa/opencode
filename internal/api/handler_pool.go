@@ -47,7 +47,12 @@ type poolHealth struct {
 	// and keeps ref-pinned workspaces off such a pod rather than letting
 	// them clone the default branch. A boolean rather than a version
 	// string so the check survives dev builds that report no version.
-	RefBinding     bool    `json:"refBinding"`
+	RefBinding bool `json:"refBinding"`
+	// RunSecrets is always true on a pod whose POST /flow accepts
+	// `runSecrets`. A capability flag,
+	// not state: the orchestrator sends a flow Secret only to a pod that
+	// reports it, and keeps opted-in flows off older images.
+	RunSecrets     bool    `json:"runSecrets"`
 	RunCount       int64   `json:"runCount"`
 	LastTerminalAt *int64  `json:"lastTerminalAt"`
 	CurrentRunID   *string `json:"currentRunID"`
@@ -70,6 +75,7 @@ func (s *Server) buildPoolHealth() poolHealth {
 		Mode:       "available",
 		Draining:   s.poolDraining.Load(),
 		RefBinding: true,
+		RunSecrets: true,
 	}
 	if a := s.sessionFlowAdmission.Load(); a != nil {
 		ph.Mode = "busy"
@@ -389,6 +395,9 @@ func (s *Server) handleFlowRecycle(w http.ResponseWriter, r *http.Request) {
 	// comes back bound to its previous workspace, which the orchestrator
 	// resolves with a 409 on the next bind.
 	s.clearBindSentinel("recycle")
+	if s.flowRunner != nil {
+		s.flowRunner.clearRunSecretsForRecycle()
+	}
 
 	logging.Info("pool recycle accepted — draining",
 		"reason", body.Reason, "drainGrace", s.poolDrainGrace)

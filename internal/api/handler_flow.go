@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/flow"
 	agentpkg "github.com/opencode-ai/opencode/internal/llm/agent"
 	"github.com/opencode-ai/opencode/internal/llm/agent/mcpauthctx"
+	"github.com/opencode-ai/opencode/internal/llm/agent/runsecrets"
 	"github.com/opencode-ai/opencode/internal/llm/runidentity"
 	"github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/logging"
@@ -322,6 +324,10 @@ type flowRunState struct {
 	// job args (tools.SetProcessJobArgs), so finish() clears exactly them.
 	setJobArgs bool
 	jobArgs    map[string]any
+	// setRunSecrets records that THIS run published non-empty runSecrets
+	// to the MCP registry (SetDiscoverySecrets), so its terminal clear
+	// calls ClearDiscoverySecrets with its runID.
+	setRunSecrets bool
 }
 
 // flowRunnerSingleton is the process-wide tracker installed on
@@ -430,9 +436,20 @@ func (s *Server) handleFlowStart(w http.ResponseWriter, r *http.Request) {
 		StartAt      string                        `json:"startAt"`
 		DoneSteps    map[string]any                `json:"doneSteps"`
 		PresentSteps map[string]flow.PresentedStep `json:"presentSteps"`
+		// RunSecrets are this run's keys for `$NAME` references in MCP
+		// server headers. Kept raw here
+		// and validated by runsecrets.Parse, so a refusal is a 422
+		// invalid_run_secrets naming the field or the key, never a value.
+		RunSecrets json.RawMessage `json:"runSecrets"`
 	}
-	if err := readJSON(r, &body); err != nil && !isEmptyBodyError(err) {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if raw, err := readJSONRaw(r, &body); err != nil && !isEmptyBodyError(err) {
+		msg := err.Error()
+		if bytes.Contains(raw, []byte(`"runSecrets"`)) {
+			// A decode error may quote a piece of the body. With
+			// runSecrets in it, name only the failure.
+			msg = "invalid JSON: the request body could not be decoded (details withheld because it carries runSecrets)"
+		}
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	if body.FlowID == "" {
@@ -441,6 +458,11 @@ func (s *Server) handleFlowStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.MCPAuth != "" && body.MCPAuthServer == "" {
 		writePoolError(w, http.StatusBadRequest, "mcpAuthServer required when mcpAuth is set", nil)
+		return
+	}
+	runSecrets, err := runsecrets.Parse(body.RunSecrets)
+	if err != nil {
+		writeRunSecretsError(w, err)
 		return
 	}
 	if s.poolMode {
@@ -474,6 +496,7 @@ func (s *Server) handleFlowStart(w http.ResponseWriter, r *http.Request) {
 		startAt:         body.StartAt,
 		doneSteps:       body.DoneSteps,
 		presentSteps:    body.PresentSteps,
+		runSecrets:      runSecrets,
 	})
 	switch {
 	case errors.Is(err, errFlowAlreadyRunning):
@@ -627,6 +650,10 @@ type flowStartOptions struct {
 	startAt      string
 	doneSteps    map[string]any
 	presentSteps map[string]flow.PresentedStep
+	// runSecrets are the run's keys for `$NAME` in MCP headers, already
+	// validated. They ride on the run context for tool calls and go to the
+	// MCP registry for discovery; nil means none.
+	runSecrets map[string]string
 }
 
 // bridgeJobScoper is the narrow slice of the bridge service the flow
@@ -659,6 +686,22 @@ func (fr *flowRunner) processJobID(state *flowRunState, opts flowStartOptions) s
 // run context; discovery is context-free by design and cannot.
 type mcpDiscoveryAuthSetter interface {
 	SetDiscoveryAuth(overrides map[string]string)
+}
+
+// mcpDiscoverySecretsSetter is the slice of the MCP registry that holds the
+// run secrets registry-owned discovery resolves `$NAME` headers from.
+type mcpDiscoverySecretsSetter interface {
+	SetDiscoverySecrets(runID string, secrets map[string]string)
+	ClearDiscoverySecrets(runID string)
+}
+
+// discoverySecrets returns the registry as a secrets setter, or nil.
+func (fr *flowRunner) discoverySecrets() mcpDiscoverySecretsSetter {
+	if fr.mcpDiscovery == nil {
+		return nil
+	}
+	s, _ := fr.mcpDiscovery.(mcpDiscoverySecretsSetter)
+	return s
 }
 
 // stepAgentCacheResetter is the narrow slice of the agent factory the
@@ -802,6 +845,10 @@ func (fr *flowRunner) StartWithOptions(parent context.Context, flowID string, ar
 	// flowArgHeaders from what the orchestrator supplied, never from
 	// persisted flow state.
 	base = tools.WithJobArgs(base, args)
+	// The run's secrets ride on the run context the same way: tool calls
+	// under runCtx resolve `$NAME` in MCP headers from them, nothing else
+	// sees them, and they go when the context does.
+	base = runsecrets.WithSecrets(base, opts.runSecrets)
 	runCtx, cancelCause := context.WithCancelCause(base)
 	state := &flowRunState{
 		RunID:       runID,
@@ -843,6 +890,7 @@ func (fr *flowRunner) StartWithOptions(parent context.Context, flowID string, ar
 	state.setRunIdentity = opts.llmAPIKey != "" || opts.telemetryUserID != "" || opts.telemetryTeam != "" || len(flowTags(opts.telemetryFlow)) > 0
 	state.setJobArgs = len(args) > 0
 	state.jobArgs = args
+	state.setRunSecrets = len(opts.runSecrets) > 0 && fr.discoverySecrets() != nil
 	fr.currentRun = state
 	// Publish the run-scoped process identity while STILL holding fr.mu,
 	// and revert under it too (clearRunScopedIdentity takes the lock), so
@@ -888,6 +936,14 @@ func (fr *flowRunner) StartWithOptions(parent context.Context, flowID string, ar
 func (fr *flowRunner) applyRunScopedIdentity(state *flowRunState, opts flowStartOptions) {
 	if state.setBridgeJobID {
 		fr.bridgeJobs.SetRemoteJobID(opts.bridgeJobID)
+	}
+	// Every accepted run replaces the discovery secrets, nil included: a
+	// run never inherits the previous run's, whether or not that run's
+	// terminal clear has run yet (it runs after fr.mu is released, and the
+	// orchestrator may start this run as soon as it sees the terminal
+	// event).
+	if ds := fr.discoverySecrets(); ds != nil {
+		ds.SetDiscoverySecrets(state.RunID, opts.runSecrets)
 	}
 	if state.setDiscoveryAuth {
 		fr.mcpDiscovery.SetDiscoveryAuth(map[string]string{
@@ -940,7 +996,7 @@ func (fr *flowRunner) applyRunScopedIdentity(state *flowRunState, opts flowStart
 // defer) so the bridge's and registry's own locks are never taken while
 // holding the runner's.
 func (fr *flowRunner) clearRunScopedIdentity(state *flowRunState) {
-	if state == nil || (!state.setBridgeJobID && !state.setDiscoveryAuth && !state.setRunIdentity && !state.setJobArgs) {
+	if state == nil || (!state.setBridgeJobID && !state.setDiscoveryAuth && !state.setRunIdentity && !state.setJobArgs && !state.setRunSecrets) {
 		return
 	}
 	// Only the run that is STILL current may clear. Both the publish (in
@@ -973,6 +1029,23 @@ func (fr *flowRunner) clearRunScopedIdentity(state *flowRunState) {
 	if state.setJobArgs {
 		tools.SetProcessJobArgs("", nil)
 	}
+	if state.setRunSecrets {
+		// The registry checks the owner too: a no-op unless this run
+		// still owns the map.
+		fr.discoverySecrets().ClearDiscoverySecrets(state.RunID)
+	}
+}
+
+// clearRunSecretsForRecycle drops the last run's secrets when the pod starts
+// draining. The terminal clear normally did it already; this covers a clear
+// that has not run yet. Only the owning run's ID clears the registry map.
+func (fr *flowRunner) clearRunSecretsForRecycle() {
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if fr.currentRun == nil || !fr.currentRun.setRunSecrets {
+		return
+	}
+	fr.discoverySecrets().ClearDiscoverySecrets(fr.currentRun.RunID)
 }
 
 // run drives the flow.Service.Run lifecycle, fanning AgentEvent + FlowState
@@ -1837,3 +1910,19 @@ var _ = func(<-chan agentpkg.AgentEvent) {}
 // fmtNoUnused keeps the fmt import referenced even when no formatting
 // is done in this file (helps avoid the linter false-flagging it).
 var _ = fmt.Sprintf
+
+// runSecretsRefusedCode is the error code POST /flow answers a refused
+// `runSecrets` with. The orchestrator matches a 422 whose body holds it and
+// releases the pod unpoisoned.
+const runSecretsRefusedCode = "invalid_run_secrets"
+
+// writeRunSecretsError writes the 422 invalid_run_secrets reply. It names the
+// field and, when one key is at fault, the key; never a value.
+func writeRunSecretsError(w http.ResponseWriter, err error) {
+	extra := map[string]any{"field": "runSecrets", "message": err.Error()}
+	var verr *runsecrets.ValidationError
+	if errors.As(err, &verr) && verr.Key != "" {
+		extra["key"] = verr.Key
+	}
+	writePoolError(w, http.StatusUnprocessableEntity, runSecretsRefusedCode, extra)
+}

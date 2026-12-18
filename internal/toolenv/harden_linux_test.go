@@ -14,11 +14,18 @@ import (
 // re-executed copy of the test binary rather than in the test process.
 const helperEnv = "TOOLENV_HARDEN_HELPER"
 
+// helperAlwaysEnv makes the helper call HardenProcessAlways (pool mode).
+const helperAlwaysEnv = "TOOLENV_HARDEN_HELPER_ALWAYS"
+
 func TestHardenHelperProcess(t *testing.T) {
 	if os.Getenv(helperEnv) == "" {
 		t.Skip("helper process only")
 	}
-	names, hardened, err := HardenProcess()
+	harden := HardenProcess
+	if os.Getenv(helperAlwaysEnv) != "" {
+		harden = HardenProcessAlways
+	}
+	names, hardened, err := harden()
 	if err != nil {
 		fmt.Printf("ERR %v\n", err)
 		os.Exit(0)
@@ -62,5 +69,17 @@ func TestHardenProcess_LeavesProcessAloneWithoutSecrets(t *testing.T) {
 	}
 	if !strings.Contains(out, "READ_OK true") {
 		t.Fatalf("environ unreadable although nothing was hidden:\n%s", out)
+	}
+}
+
+// A pool pod holds per-run secrets in memory, so it is
+// non-dumpable even when its boot environment holds nothing denied.
+func TestHardenProcessAlways_HardensWithoutSecrets(t *testing.T) {
+	out := runHardenHelper(t, helperAlwaysEnv+"=1")
+	if !strings.Contains(out, "HARDENED true NAMES \n") {
+		t.Fatalf("pool-mode process not hardened:\n%s", out)
+	}
+	if !strings.Contains(out, "READ_OK false") {
+		t.Fatalf("a same-user child read a pool-mode process's environ:\n%s", out)
 	}
 }
