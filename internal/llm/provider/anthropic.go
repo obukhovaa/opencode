@@ -18,6 +18,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"github.com/opencode-ai/opencode/internal/config"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/llm/models"
 	toolsPkg "github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/logging"
@@ -215,6 +216,12 @@ func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 	}
 
 	conns := newConnResetter(opts.baseTransport)
+	if daemonmode.Enabled() && models.DaemonProvider() == models.ProviderKimi {
+		// Never forward the gateway credential through a redirect. The SDK
+		// also reads ANTHROPIC_API_KEY independently of the selected provider.
+		conns.noRedirect = true
+		anthropicClientOptions = append(anthropicClientOptions, option.WithHeaderDel("X-Api-Key"))
+	}
 	anthropicClientOptions = append(anthropicClientOptions, option.WithHTTPClient(conns.Client()))
 
 	client := anthropic.NewClient(anthropicClientOptions...)

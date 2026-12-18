@@ -1,6 +1,10 @@
 package models
 
-import "github.com/opencode-ai/opencode/internal/daemonmode"
+import (
+	"os"
+
+	"github.com/opencode-ai/opencode/internal/daemonmode"
+)
 
 type (
 	ModelID       string
@@ -10,9 +14,31 @@ type (
 	Wire string
 )
 
+// DaemonProvider is an operator setting. A workspace cannot select the
+// runtime provider. Unknown settings are rejected during configuration.
+func DaemonProvider() ModelProvider {
+	switch os.Getenv("OPENCODE_DAEMON_PROVIDER") {
+	case "", "bedrock":
+		return ProviderBedrock
+	case "kimi":
+		return ProviderKimi
+	default:
+		return ""
+	}
+}
+
+func DaemonModel() ModelID {
+	if DaemonProvider() == ProviderKimi {
+		return KimiK31ProHighspeed
+	}
+	return BedrockEUSonnet46
+}
+
 // AllowedInRuntime applies the daemon's provider restriction before selecting
 // or advertising a model. Each provider still needs its enabled configuration.
-func (p ModelProvider) AllowedInRuntime() bool { return !daemonmode.Enabled() || p == ProviderBedrock }
+func (p ModelProvider) AllowedInRuntime() bool {
+	return !daemonmode.Enabled() || (p != "" && p == DaemonProvider())
+}
 
 const (
 	// WireAnthropicMessages is Anthropic Messages bodies, the default for

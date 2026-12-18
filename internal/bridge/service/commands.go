@@ -219,6 +219,9 @@ func (s *Service) cmdModel(_ context.Context, in bridge.Inbound) *bridge.Command
 	if m, ok := models.SupportedModels[id]; !ok {
 		return replyText(fmt.Sprintf("Unknown model %q", args))
 	} else if !m.Provider.AllowedInRuntime() {
+		if models.DaemonProvider() == models.ProviderKimi {
+			return replyText("Daemon inference requires a Kimi model.")
+		}
 		return replyText("Daemon inference requires a Bedrock model.")
 	}
 	active := s.app.ActiveAgentName()

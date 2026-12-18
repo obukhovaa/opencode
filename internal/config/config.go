@@ -946,8 +946,18 @@ func Load(workingDir string, debug bool) (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: check configuration field types")
 	}
 	if daemonmode.Enabled() {
+		selected := models.DaemonProvider()
+		if selected == "" {
+			return nil, fmt.Errorf("invalid OPENCODE_DAEMON_PROVIDER")
+		}
+		if selected == models.ProviderKimi {
+			p, ok := cfg.Providers[selected]
+			if !ok || p.Disabled || !daemonmode.ValidGateway(p.BaseURL, p.APIKey, p.Headers) {
+				return nil, fmt.Errorf("daemon Kimi requires the configured gateway and virtual key")
+			}
+		}
 		for name, p := range cfg.Providers {
-			if name != models.ProviderBedrock {
+			if name != selected {
 				p.Disabled = true
 				p.APIKey = ""
 				cfg.Providers[name] = p
@@ -1169,7 +1179,7 @@ func setDefaults(debug bool) {
 func setProviderDefaults() {
 	if daemonmode.Enabled() {
 		for _, name := range []AgentName{AgentCoder, AgentSummarizer, AgentExplorer, AgentDescriptor} {
-			viper.SetDefault("agents."+string(name)+".model", models.BedrockEUSonnet46)
+			viper.SetDefault("agents."+string(name)+".model", models.DaemonModel())
 		}
 		return
 	}
@@ -1476,7 +1486,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 	providerCfg, providerExists := cfg.Providers[provider]
 
 	if !provider.AllowedInRuntime() {
-		return fmt.Errorf("daemon agent %s selects disabled provider %s; select a Bedrock model", name, provider)
+		return fmt.Errorf("daemon agent %s selects disabled provider %s; required provider: %s", name, provider, models.DaemonProvider())
 	}
 	if !providerExists {
 		// Provider not configured, check if we have environment variables
@@ -1982,7 +1992,7 @@ func setAgentModelDefaults(agent AgentName, model models.ModelID, maxTokens int6
 
 func setDefaultModelForAgent(agent AgentName) bool {
 	if daemonmode.Enabled() {
-		p, ok := cfg.Providers[models.ProviderBedrock]
+		p, ok := cfg.Providers[models.DaemonProvider()]
 		if !ok || p.Disabled || p.APIKey == "" {
 			return false
 		}
@@ -1990,7 +2000,7 @@ func setDefaultModelForAgent(agent AgentName) bool {
 		if agent == AgentDescriptor {
 			maxTokens = 80
 		}
-		setAgentModelDefaults(agent, models.BedrockEUSonnet46, maxTokens, "medium")
+		setAgentModelDefaults(agent, models.DaemonModel(), maxTokens, "medium")
 		return true
 	}
 	if hasVertexAICredentials() {
@@ -2048,7 +2058,7 @@ func setDefaultModelForAgent(agent AgentName) bool {
 			maxTokens = 80
 		}
 
-		setAgentModelDefaults(agent, models.BedrockEUSonnet46, maxTokens, "medium")
+		setAgentModelDefaults(agent, models.DaemonModel(), maxTokens, "medium")
 		return true
 	}
 

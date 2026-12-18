@@ -140,6 +140,10 @@ func (s *Server) handleAgentModelSelect(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !model.Provider.AllowedInRuntime() {
+		if models.DaemonProvider() == models.ProviderKimi {
+			writeError(w, http.StatusBadRequest, "daemon inference requires a Kimi model")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "daemon inference requires a Bedrock model")
 		return
 	}
