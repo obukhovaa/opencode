@@ -172,15 +172,33 @@ Provider credentials (`ANTHROPIC_API_KEY`, `VERTEXAI_PROJECT`, `AWS_REGION`, …
 | `OPENCODE_DISABLE_LSP_DOWNLOAD` | `false` | Disable automatic LSP binary downloads |
 | `OPENCODE_DISABLE_CLAUDE_SKILLS` | `false` | Disable `.claude/skills/` discovery |
 | `OPENCODE_DISABLE_CRON` | | Disable cron scheduling entirely ([guide](cron-and-heartbeat.md)) |
-| `RUN_AS_DAEMON` | | `true` enables Bedrock-only inference and authenticated [idle restart leases](server.md#idle-daemon-restart) |
+| `RUN_AS_DAEMON` | | `true` enables daemon provider policy and authenticated [idle restart leases](server.md#idle-daemon-restart) |
+| `OPENCODE_DAEMON_PROVIDER` | `bedrock` | One inference provider for the daemon, either `bedrock` or `kimi` |
 
 ### Daemon inference
 
-When the orchestrator sets `RUN_AS_DAEMON=true`, the runtime enables only
-Bedrock inference. It applies the policy after merging global and workspace
-configuration. Explicit non-Bedrock agent models are refused, including
-saved selections and subagent overrides when their provider is constructed.
-Flow and pool processes without daemon mode use their ordinary providers.
+With `RUN_AS_DAEMON=true`, the daemon permits only Bedrock by default.
+To use Kimi instead, set `OPENCODE_DAEMON_PROVIDER=kimi` in the daemon
+process. Set `LOCAL_ENDPOINT` to an HTTP or HTTPS gateway origin and
+`LOCAL_ENDPOINT_API_KEY` to its virtual key. Configure the workspace
+to reference the same settings after expansion:
+
+```json
+{
+  "providers": {
+    "kimi": {"baseURL": "${LOCAL_ENDPOINT}", "apiKey": "${LOCAL_ENDPOINT_API_KEY}"}
+  },
+  "agents": {"coder": {"model": "kimi.kimi-k3.1-pro-highspeed"}}
+}
+```
+
+All configured agent models must use the selected provider. The Kimi daemon
+defaults to K3.1 Pro Highspeed. A missing or disabled Kimi configuration,
+different endpoint or key, custom provider headers, and unknown provider
+settings fail closed. Requests and token estimates do not follow redirects.
+The same provider policy covers saved sessions, selectors and subagents.
+Idle restart leases remain active. Flow and pool processes without daemon
+mode use their ordinary providers.
 
 ### Agent dynamicFlow
 

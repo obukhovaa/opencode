@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/opencode-ai/opencode/internal/config"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/langfuse"
 	"github.com/opencode-ai/opencode/internal/llm/models"
 	"github.com/opencode-ai/opencode/internal/llm/runidentity"
@@ -378,7 +379,7 @@ type baseProvider[C ProviderClient] struct {
 
 func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption) (Provider, error) {
 	if !providerName.AllowedInRuntime() {
-		return nil, fmt.Errorf("daemon inference requires bedrock, got %s", providerName)
+		return nil, fmt.Errorf("daemon inference requires %s, got %s", models.DaemonProvider(), providerName)
 	}
 	clientOptions := providerClientOptions{}
 	for _, o := range opts {
@@ -411,6 +412,9 @@ func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption
 			client:  newBedrockClient(clientOptions),
 		}, nil
 	case models.ProviderKimi:
+		if daemonmode.Enabled() && !daemonmode.ValidGateway(clientOptions.baseURL, clientOptions.apiKey, clientOptions.headers) {
+			return nil, errors.New("daemon Kimi requires the configured gateway and virtual key")
+		}
 		// Moonshot maintains an Anthropic-compatible endpoint (their
 		// documented Claude Code integration path), so Kimi rides the
 		// anthropic client: adaptive thinking + effort, thinking/tool

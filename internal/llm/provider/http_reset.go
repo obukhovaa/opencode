@@ -21,9 +21,10 @@ import (
 // idle connections are closed; a connection still carrying streams drains and
 // is reaped by IdleConnTimeout once idle.
 type connResetter struct {
-	template *http.Transport
-	cur      atomic.Pointer[connGeneration]
-	mu       sync.Mutex
+	noRedirect bool // Set before use. Applies to requests and token estimation.
+	template   *http.Transport
+	cur        atomic.Pointer[connGeneration]
+	mu         sync.Mutex
 }
 
 type connGeneration struct {
@@ -59,7 +60,11 @@ func (c *connResetter) RoundTrip(req *http.Request) (*http.Response, error) {
 // Client returns an *http.Client without a timeout (streams are long-lived)
 // that sends through the current transport generation.
 func (c *connResetter) Client() *http.Client {
-	return &http.Client{Transport: c}
+	client := &http.Client{Transport: c}
+	if c.noRedirect {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return client
 }
 
 // Generation reports the current connection generation; 0 on a nil resetter
