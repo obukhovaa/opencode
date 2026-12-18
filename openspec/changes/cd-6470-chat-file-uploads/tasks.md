@@ -19,61 +19,98 @@
   client cancel, a 409 or a panic in the owner.
 - [ ] 1.4 Change `validateInboundBody` for `questionRequestId` (D3). Tests: text, attachments and
   both are accepted; `messages` or neither gets 400.
-- [ ] 1.5 Add the retry identity (D11): `attachmentDigest`, `inboundKey`, the 5-minute receipt set
-  (256 entries, digests only) in `handleInbound`. Tests: "Forward retry after a lost 202" (both 202,
-  delivered once); a different file with the same text is delivered; the receipt never holds text
-  or bytes; no `clientMsgId` is read.
+- [ ] 1.5 Add the retry identity (D11): `attachmentDigest`, the per-peer binding generation
+  (advanced by `/reset` and every other deletion of the binding), `inboundKey`, and the 5-minute
+  receipt set (256 entries, digests and ids only) in `handleInbound`, for inbounds without
+  `questionRequestId` only. A receipt records the question its inbound answered; a match is routed
+  when a question asked after the receipt is pending; a receipt whose inbound fails to route is
+  removed. Tests: "Forward retry after a lost 202" (both 202, delivered once); a different file with
+  the same text is delivered; the same text and file as request-bound replies to two question ids
+  answer both; "Resend after a reset"; "Same answer and file for two questions"; a resend after an `undelivered` failure is
+  delivered; the receipt never holds text or bytes; no `clientMsgId` is read.
 
 ## 2. Message parts and the inbox item
 
-- [ ] 2.1 Add `inbox.Attachment`, `Item.Attachments`, `Item.FollowUp` and `Item.Release` (D5); keep
-  the package a leaf. Tests: push, drain and eviction keep attachments; a `FollowUp` item is never
-  popped as an answer; `Release` runs once on drain and on eviction.
+- [ ] 2.1 Add `inbox.Attachment`, `Item.Attachments` and `Item.Release` (D5); keep the package a
+  leaf. Tests: push, drain and eviction keep attachments; a files-only item is never popped as an
+  answer; `Release` runs once on drain and on eviction.
 - [ ] 2.2 Add `BinaryContent.Name` and set it in `agent.Run` from `FileName`, falling back to the base
   of `FilePath`, then to `attachment` (D7). Tests: a stored row from before the change decodes with
   an empty name; no provider reads `Name` (the Anthropic, OpenAI and Gemini request bodies built
   from the same parts are equal with and without a name).
 - [ ] 2.3 Add one helper that builds the parts of a user message from attachments: for each one the
   `Attached file: <name> (<type>, <size>)` text part, then its `BinaryContent` (D7). Use it in
-  `agent.Run`. Tests: "Five files, one unreadable" (the line sits before the image-omitted note),
+  `agent.Run`, and stop `createUserMessage` from adding an empty first text part for a files-only
+  prompt. Tests: "Five files, one unreadable" (the line sits before the image-omitted note),
   "Unnamed attachment", size formatting in B, KB and MB; `convertBinaryContent` output is unchanged.
 - [ ] 2.4 Make `drainInbox` store text (only when non-empty) plus the parts of 2.3. Test: a
   files-only item produces a user message with no empty text part.
+- [ ] 2.5 Make every provider's user-message conversion walk `Parts` in order (D7): the Anthropic
+  converter (also used by Bedrock and Vertex AI), OpenAI, Gemini and Kimi, plus any other converter
+  that reads `Content().String()` and `BinaryContent()` for a user message. A non-blank
+  `TextContent` becomes a text block; a `BinaryContent` goes through `convertBinaryContent` at its
+  position. Request-level tests on every provider: text plus two files and files only produce the
+  name line directly before each file and no empty text block; a message with one text part and
+  binaries produces the same request body as before the change.
 
 ## 3. Interactive-step question replies
 
 - [ ] 3.1 Copy attachments in `inboxItem`; `BufferInbound` keeps them. Test: scenario "File sent
   while the agent is working".
-- [ ] 3.2 Treat an inbound with attachments and no `questionRequestId` as queued input in
-  `TryHandleQuestionReply`, the buffered-answer path and the question-asked-while-input-waits path
-  (D4), and skip `wasRecentlyAnswered` for an inbound with attachments when no question is pending.
-  Tests: the scenarios of "Input with files SHALL reach the agent as queued input" (including "Yes,
-  then Yes plus a PNG within 30 s"), and "Typed text with a file is not an answer".
-- [ ] 3.3 Request-bound reply with files on a non-durable question (`routeRequestQuestionReply`):
-  text answers, files follow as a front-pushed `FollowUp` item with "The user sent these files with
-  their answer."; files without text close the request as unanswered. Tests: "Answer text and a
-  brand book", "Request-bound files without text".
-- [ ] 3.4 Request-bound reply with text and files on a durable session-flow question (D4): extend
-  `FlowRuns.AnswerQuestion` (SQLite and MySQL) to write the targeted `FollowUp` steering row in the
-  same transaction as the answer; skip `FollowUp` rows in the `ErrInputPending` check, in
-  `pendingFlowQuestion` retargeting and in the `before` hook; refuse with
+- [ ] 3.2 In `TryHandleQuestionReply`, the buffered-answer path and the
+  question-asked-while-input-waits path (D4): an inbound with text and attachments answers from its
+  text as without attachments and hands its files over with the answer (3.3); an inbound with
+  attachments and no text closes the question with `unansweredQuestionNote` and follows it as a
+  queued item; skip `wasRecentlyAnswered` for an inbound with attachments when no question is
+  pending. Tests: "Typed text with a file is the answer", "Question asked while text and a file
+  wait", and the scenarios of "Input with files and no answer SHALL reach the agent as queued input"
+  and "Queued input with files SHALL keep every file and SHALL NOT be taken for a repeated click"
+  (including "Yes, then Yes plus a PNG within 30 s").
+- [ ] 3.3 Hand-off on a non-durable question (D4): `Questions.Reply` takes an optional
+  `question.FollowUp`, records it with the answer under the same lock, and the waiting `question`
+  tool call returns both; the agent loop stores the tool result, then the follow-up user message
+  ("The user sent these files with their answer." plus the D5 parts), then drains the inbox, before
+  the next model call. When `Reply` refuses, an inbound without `questionRequestId` becomes one
+  queued item and a request-bound reply is refused as without files, with its reservation released.
+  Use it from `TryHandleQuestionReply` and `routeRequestQuestionReply`; a request-bound reply with
+  files and no text closes the request as unanswered. Tests: "Answer text and a brand book",
+  "Request-bound files without text", "Agent wakes on the answer" (the next model request holds the
+  files even when the agent is released at once), "Answer lost to queued input" (no follow-up text
+  is delivered, and the text and file arrive as queued input).
+- [ ] 3.4 Text and files on a durable session-flow question (D4), request-bound or matched by
+  option: extend `FlowRuns.AnswerQuestion` (SQLite and MySQL) to write the targeted `FollowUp`
+  steering row in the same transaction as the answer; skip `FollowUp` rows in the `ErrInputPending`
+  check, in `pendingFlowQuestion` retargeting and in the `before` hook; refuse with
   `question_store_unavailable` and roll back when either write fails. Add `AttachmentDigest` to
-  `questionReplyInput` (D11). Tests: "Text and a file on a durable flow question", "Follow-up write
-  fails on a durable flow question", "Retried request-bound reply" (CSV stored once), "Same
-  request-bound reply, different file" (`reply_conflict`).
+  `questionReplyInput` and to `DurableAnswer` (`omitempty`), so the durable `answerID` covers the
+  files (D11). Tests: "Text and a file on a durable flow question", "Follow-up write fails on a
+  durable flow question", "Retried request-bound reply" (CSV stored once), "Same durable reply,
+  different file" (`reply_conflict` after the 5-minute receipt has expired), and the `answerID` of an answer without files is unchanged.
+- [ ] 3.5 Files and no text in a request-bound reply to a durable question (D4): `durableFlowReply`
+  skips answer normalization and queues the files through `QueueFlowMessages` as steering targeted
+  at the pending question's step. Test: "Request-bound files without text on a durable flow
+  question" (no `invalid_answer`, the step's tool result states that the user has not answered, and
+  the PDF follows it).
 
 ## 4. Session-flow steering
 
 - [ ] 4.1 Add `FlowSteeringMessage.Attachments` and `FollowUp` (`omitempty`), relax the empty-text
   check in `QueueFlowMessages`, add the attachment digest to the `GetInbox` conflict check, and build
-  the 2.3 parts in `drainStoredInteraction` and `persistRootFlowInputs` (D6). Tests: a payload
-  stored before the change decodes; a files-only message is accepted and delivered; "Same text,
-  different file" is `flowrun.ErrConflict`.
+  the 2.3 parts in `drainStoredInteraction` and `persistRootFlowInputs` (D6). Change the
+  `persistRootFlowInputs` replay guard to compare the complete expected parts, not
+  `Content().String()` with `input.Text`. Tests: a payload stored before the change decodes; a
+  files-only message is accepted and delivered; "Same text, different file" is
+  `flowrun.ErrConflict`; "Files-only steering replayed" (the replay of an acknowledged files-only
+  delivery is idempotent on the root copy).
 - [ ] 4.2 Remove the fixed refusal in `routeSessionFlowInput`, map `in.Attachments` and set the D11
-  id. Tests: no reply is sent to the peer and the step receives text plus file ("Screenshot sent
-  while a flow runs"); "Retried file steering" stores the CSV once.
-- [ ] 4.3 Make `tryFlowQuestionReply` treat an inbound with attachments and no `questionRequestId`
-  as steering even when its text matches an option. Test: "Option number sent with a file".
+  id `att-<receipt id>`. Tests: no reply is sent to the peer and the step receives text plus file
+  ("Screenshot sent while a flow runs"); "Retried file steering" stores the CSV once; "Resent after
+  the window" (the same text and file resent after the receipt expired, with the first row already
+  delivered, is stored and delivered again).
+- [ ] 4.3 Make `tryFlowQuestionReply` read the text of an inbound with attachments as without them:
+  an option label or number that matches one pending question answers it and hands the files over
+  (3.3, or 3.4 on a durable question); prose and files without text stay steering. Tests: "Option
+  number sent with a file", "Prose sent with a file".
 - [ ] 4.4 Untargeted steering with files (D6): the `before` hook collects the attachments of
   untargeted items as step attachments, the step runner passes them to `agent.Run`, the root copy
   holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Test:
@@ -115,9 +152,9 @@
 ## 7. Docs and checks
 
 - [ ] 7.1 Update `docs/bridge.md`: per-route limits and 413, the attachment budget, files on
-  interactive steps (queued-input rule, request-bound replies), steering with files, the retry
-  identity, the `undelivered` relay frame, the line naming each file, and the open question for a
-  reviewer who attaches a file to a typed answer.
+  interactive steps (typed text answers and the files follow; files without text close the question
+  unanswered; request-bound replies), steering with files, the retry identity, the `undelivered`
+  relay frame, the line naming each file and the part-order conversion.
 - [ ] 7.2 Update `docs/telemetry.md`: `telemetry.media`, its gate, the fallback, and that redaction
   does not cover media bytes.
 - [ ] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
@@ -142,22 +179,26 @@
 - [ ] 9.2 Confirm how the orchestrator reports 413 and 429 from `POST /router/inbound` on external
   inbound, and that its forward retry span fits in the 5-minute window of D11; no orchestrator change
   is expected.
-- [ ] 9.3 No engine work for the per-conversation or per-run file budget: Evolution owns and enforces
-  it (CD-6463 D3); its value stays open in CD-6463.
+- [ ] 9.3 No engine work for the per-chat file budget: Evolution owns and enforces it (CD-6463 D3).
+  Arne set it at 20 MiB in total for all files of one chat, kept as a setting; the engine's
+  per-message and memory limits do not refer to it and stay as they are.
 - [ ] 9.4 Confirm the `undelivered` relay frame fields (D10) with the chat backend track (CD-6463),
   which renders "Something went wrong. Piano has been alerted.".
-- [ ] 9.5 After Arne answers the open question "Typed text plus files on a pending question", align
-  the attachments sentence of "Bound questions and steering" and of "Plain-text input SHALL answer a
-  pending question as before" with CD-6463 and CD-6471.
+- [ ] 9.5 Before release, check that the cross-track contract's "Typed text plus files on a pending
+  question" bullet reads word for word the same in CD-6463, CD-6470 and CD-6471 (Arne's decision:
+  typed text with files is the answer, files follow it; files without text close the question
+  unanswered).
 
 ## 10. Test plan (dev and internal apps only; read-only on client production apps)
 
 - [ ] 10.1 Piano AI page chat on a dev app: send a brand book PDF of 10 to 18 MB, two screenshots
   (PNG and JPEG) and a price CSV, one message each and then all in one message. The agent reads each
   file; the client sees no engine-written text.
-- [ ] 10.2 Onboarding step chat on a dev app: while the agent waits on a question, send a file from
-  the chat input (queued-input path) and, where the UI sends `questionRequestId`, through the
-  question reply. The step continues and the session holds the files once.
+- [ ] 10.2 Onboarding step chat on a dev app: while the agent waits on a question, send typed text
+  with a file from the chat input (the text is the answer and the file follows it), then a file with
+  no text (the question closes unanswered and the agent reads the file), and, where the UI sends
+  `questionRequestId`, a file through the question reply. The step continues and the session holds
+  each file once.
 - [ ] 10.3 Send a screenshot while a session flow step runs; the step receives it at its next
   boundary and the client gets no refusal.
 - [ ] 10.4 A file just under the chat backend's limit is delivered; an oversized one is refused by

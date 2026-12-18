@@ -27,12 +27,13 @@ gaps stop the files on the other paths or hide them from the people who debug th
   (type, SHA-256) of its files, so an orchestrator retry never delivers the files twice and a
   different file under the same id is a conflict, not a replay.
 - A request-bound inbound reply (`questionRequestId`) may carry attachments.
-- On an interactive step, a request-bound reply with text and files answers the pending question
-  with its text, and the files reach the agent as a user message right after the answer. On a
-  durable session-flow question the answer and the files are committed in one transaction. Input
-  with files and no `questionRequestId` is queued input and never an answer. A reply with files and
-  no text does not answer the question: the question closes as unanswered and the files follow, as
-  queued input does today. Input buffered between questions keeps its files.
+- Typed text with files counts as the answer (Arne's decision, shared with CD-6463 and CD-6471):
+  on a pending question the text answers exactly as it would without files, with or without
+  `questionRequestId`, and the files reach the agent as a user message right after the answer. The
+  answer and its files are handed over together, so the agent never wakes on the answer without
+  them. On a durable session-flow question they are committed in one transaction. A message with
+  files and no text does not answer the question: the question closes as unanswered and the agent
+  reads the files, as queued input does today. Input buffered between questions keeps its files.
 - Session-flow steering carries files on every delivery path, including steering that waits for
   the next step. The fixed refusal sentence is removed. A failure to queue chat input is logged and
   reported as an `undelivered` relay frame; no engine error text reaches the chat.
@@ -42,7 +43,8 @@ gaps stop the files on the other paths or hide them from the people who debug th
   placeholder. The placeholder stays as the fallback when an upload fails or the policy is off.
 - The file name of an attachment is kept on the stored message part, so telemetry can show it, and
   the model gets one text line `Attached file: <name> (<type>, <size>)` directly before each file.
-  Nothing else about what the model receives changes.
+  Each provider's user-message conversion walks the message's parts in order so the line can sit
+  there. Nothing else about what the model receives changes.
 
 ## Capabilities
 
@@ -56,10 +58,11 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - `bridge-http-api`: per-route body limits with 413, the bound on concurrent body reads, the
   inbound attachment byte budget, the retry identity of an inbound with files, and attachments on
   request-bound inbound replies.
-- `interactive-step-inbox`: attachments on question replies and on buffered input; a reply with
-  files and no text no longer answers a question; the line naming each file for the model.
-- `bridge-flow-sessions`: steering carries attachments on every delivery path; input with files
-  never answers a flow question; a queue failure reaches the chat as a signal, never as error text.
+- `interactive-step-inbox`: typed text with files answers and the files follow the answer; files
+  without text close the question unanswered; attachments on buffered input; the line naming each
+  file for the model.
+- `bridge-flow-sessions`: steering carries attachments on every delivery path; the text of input
+  with files decides whether it answers a flow question, as without files; a queue failure reaches the chat as a signal, never as error text.
 
 ## Impact
 

@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Bound questions and steering
-Child-step questions SHALL reach only authorized peers of the owning conversation while preserving the requesting session and question identity. Explicit question replies SHALL answer that question; other messages SHALL queue as ordered steering for the next step or iteration boundary. When a question is pending, queued steering SHALL instead close it as unanswered and be delivered to that same step at the interaction boundary, without inventing an answer. Explicit buttons, selected option labels or numbers, request-addressed replies and explicit custom-answer submissions SHALL remain answers rather than steering. An inbound with attachments that does not name `questionRequestId` SHALL be steering and never an answer, even when its text is a selected option label or number. External message IDs SHALL be acknowledged as delivered only after their delivery is committed.
+Child-step questions SHALL reach only authorized peers of the owning conversation while preserving the requesting session and question identity. Explicit question replies SHALL answer that question; other messages SHALL queue as ordered steering for the next step or iteration boundary. When a question is pending, queued steering SHALL instead close it as unanswered and be delivered to that same step at the interaction boundary, without inventing an answer. Explicit buttons, selected option labels or numbers, request-addressed replies and explicit custom-answer submissions SHALL remain answers rather than steering. The text of an inbound with attachments SHALL decide, as the same inbound without attachments would, whether it answers: a selected option label or number with files SHALL answer and its files SHALL follow the answer, and ordinary prose with files or files without text SHALL be steering that carries the files. External message IDs SHALL be acknowledged as delivered only after their delivery is committed.
 
 #### Scenario: Real-time question from a child step
 - **WHEN** an unbound child step asks a question
@@ -18,11 +18,17 @@ Child-step questions SHALL reach only authorized peers of the owning conversatio
 #### Scenario: Steering interrupts a pending question
 - **WHEN** ordinary prose or an id-bearing batch arrives while a flow question is waiting
 - **THEN** the question is closed as unanswered, the same step receives the committed input, and delivery is acknowledged only after persistence
-- **AND** explicit buttons, selected option labels/numbers, request-addressed replies and explicit custom-answer submissions without attachments remain answers rather than steering
+- **AND** explicit buttons, selected option labels/numbers, request-addressed replies and explicit custom-answer submissions remain answers rather than steering, with or without attachments
 
 #### Scenario: Option number sent with a file
 - **WHEN** a client sends text "2" and a CSV, without `questionRequestId`, while a session-flow question with two options is pending
-- **THEN** the question is closed as unanswered and the same step receives one user message holding the text and the CSV
+- **THEN** option 2 is the question's answer
+- **AND** the same step's next model request ends with the question's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the CSV and the CSV
+
+#### Scenario: Prose sent with a file
+- **WHEN** a client sends text "Use our new logo" and a PNG, without `questionRequestId`, while a session-flow question with two options is pending
+- **THEN** the question is closed as unanswered, as for the same prose without a file
+- **AND** the same step receives one user message holding the text, the line naming the PNG and the PNG
 
 ## ADDED Requirements
 
@@ -49,6 +55,10 @@ Input with attachments that reaches a conversation with an active session flow S
 #### Scenario: Retried file steering
 - **WHEN** the orchestrator forwards the same single inbound with text "Prices" and a CSV twice, because the first 202 was lost
 - **THEN** the step receives the CSV once
+
+#### Scenario: Files-only steering replayed
+- **WHEN** the delivery of an acknowledged steering message with one PDF and no text is replayed to the root conversation
+- **THEN** the replay is idempotent: the root copy is not stored twice and no conflict is reported
 
 #### Scenario: Same text, different file
 - **WHEN** a stored steering message and a new one have the same id and text but different attachments

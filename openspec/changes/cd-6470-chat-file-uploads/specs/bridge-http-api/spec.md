@@ -60,16 +60,28 @@ either bound.
 
 ### Requirement: A single inbound with attachments SHALL have a stable retry identity
 
-The engine SHALL derive the identity of an inbound with attachments and without message ids from its
-peer, its text and the ordered (MIME type, SHA-256) of its attachments, and SHALL NOT use a client
-message id for it. A second inbound with the same identity within 5 minutes SHALL be answered with
-202 and SHALL NOT be delivered again. Duplicate and conflict checks on stored steering and
-request-bound reply receipts SHALL include a digest of the attachments, so input with the same id
-and text but different attachments is a conflict and never a replay.
+The engine SHALL derive the identity of an inbound with attachments, without message ids and without `questionRequestId`, from its peer, the peer's binding, its text and the ordered (MIME type, SHA-256) of its attachments, and SHALL NOT use a client message id. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless a question asked since the first is pending. A resend after that window SHALL be delivered.
 
 #### Scenario: Forward retry after a lost 202
 - **WHEN** the orchestrator posts the same inbound with text "Prices" and a CSV twice within a minute
 - **THEN** both responses are 202 and the CSV reaches the session once
+
+#### Scenario: Same answer and file for two questions
+- **WHEN** a person answers question Q1 with text "Yes" and a PNG, and within 5 minutes answers the later question Q2 with the same text and PNG
+- **THEN** both are answered and Q2 does not stay pending
+
+#### Scenario: Resend after a reset
+- **WHEN** a person sends text "Prices" and a CSV, resets the conversation, and sends the same text and CSV within 5 minutes
+- **THEN** the fresh session receives the CSV
+
+#### Scenario: Resent after the window
+- **GIVEN** steering with text "Prices" and a CSV was delivered to a session flow's step more than 5 minutes ago and the run still holds its row
+- **WHEN** the person sends the same text and CSV again
+- **THEN** the step receives the CSV again
+
+### Requirement: Attachments SHALL be part of every duplicate and conflict check
+
+Duplicate and conflict checks on stored steering, on request-bound reply receipts and on durable question answers SHALL include a digest of the attachments, so input with the same id and text but different attachments is a conflict and never a replay. A request-bound reply SHALL be deduplicated by its request id, never by its content.
 
 #### Scenario: Same request-bound reply, different file
 - **WHEN** a request-bound reply for request R with text "Here it is" and a PDF was settled, and a reply for R with the same text and a different PDF arrives
