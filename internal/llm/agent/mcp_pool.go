@@ -229,9 +229,19 @@ func (p *mcpClientPool) acquire(ctx context.Context, name string, m config.MCPSe
 	}
 
 	p.mu.Lock()
+	// Terminal cleanup retires clients under this lock. A late call must
+	// not recreate a connection after its run was cancelled and retired.
+	if err := ctx.Err(); err != nil {
+		p.mu.Unlock()
+		return nil, err
+	}
 	if p.closed || p.baseCtx.Err() != nil {
 		p.mu.Unlock()
 		return nil, errMCPPoolClosed
+	}
+	if fence, ok := ctx.Value(discoveryFenceKey{}).(discoveryFence); ok && fence.current.Load() != fence.generation {
+		p.mu.Unlock()
+		return nil, errDiscoveryStale
 	}
 	var e *mcpConn
 	if idle >= 0 {

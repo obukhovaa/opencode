@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -116,12 +117,8 @@ type (
 		// concurrent and future waiter. Normally the app root context.
 		baseCtx context.Context
 
-		// discoveryAuth holds Authorization overrides applied to fetches
-		// performed under baseCtx (see SetDiscoveryAuth). Guarded by
-		// discoveryAuthMu; read on every cache miss, written once per flow
-		// run by the flow runner.
-		discoveryAuthMu sync.RWMutex
-		discoveryAuth   map[string]string
+		// Auth and header values must be published and read together under secretsMu.
+		discoveryAuth map[string]string
 
 		// secrets is the current run's runSecrets (SetDiscoverySecrets),
 		// owned by secretsOwner. secretsGen is the discovery generation: it
@@ -131,7 +128,7 @@ type (
 		secretsMu    sync.RWMutex
 		secrets      map[string]string
 		secretsOwner string
-		secretsGen   uint64
+		secretsGen   atomic.Uint64
 
 		// pool holds the connected clients that tool calls and discovery
 		// fetches share.
@@ -433,20 +430,54 @@ func withoutHeader(static map[string]string, name string) map[string]string {
 // registry-owned discovery fetches. See the interface doc for why
 // discovery cannot take these from a context.
 func (r *mcpRegistry) SetDiscoveryAuth(overrides map[string]string) {
+	r.secretsMu.Lock()
+	defer r.secretsMu.Unlock()
+	r.setDiscoveryAuthLocked(overrides)
+}
+
+func (r *mcpRegistry) setDiscoveryAuthLocked(overrides map[string]string) {
 	next := make(map[string]string, len(overrides))
 	for k, v := range overrides {
-		if k == "" || v == "" {
-			continue
+		if k != "" && v != "" {
+			next[k] = v
 		}
-		next[k] = v
 	}
-	r.discoveryAuthMu.Lock()
-	defer r.discoveryAuthMu.Unlock()
-	if len(next) == 0 {
-		r.discoveryAuth = nil
+	if maps.Equal(next, r.discoveryAuth) {
 		return
 	}
+	r.secretsGen.Add(1)
+	for server, old := range r.discoveryAuth {
+		if old != next[server] {
+			r.mcpTools.Delete(server)
+			r.pool.retireServer(server)
+		}
+	}
+	for server := range next {
+		if _, existed := r.discoveryAuth[server]; !existed {
+			r.mcpTools.Delete(server)
+			r.pool.retireServer(server)
+		}
+	}
 	r.discoveryAuth = next
+}
+
+// SetDiscoveryIdentity publishes the complete run identity in one transition.
+// A discovery must never combine one run's override with another run's headers.
+func (r *mcpRegistry) SetDiscoveryIdentity(runID string, secrets, overrides map[string]string) {
+	r.secretsMu.Lock()
+	defer r.secretsMu.Unlock()
+	r.setDiscoveryAuthLocked(overrides)
+	r.setDiscoverySecretsLocked(runID, secrets)
+}
+
+// ClearDiscoveryIdentity drops the owner's overrides and secrets together.
+func (r *mcpRegistry) ClearDiscoveryIdentity(runID string) {
+	r.secretsMu.Lock()
+	defer r.secretsMu.Unlock()
+	if r.secretsOwner == runID {
+		r.setDiscoveryAuthLocked(nil)
+		r.setDiscoverySecretsLocked("", nil)
+	}
 }
 
 // discoveryCtx returns baseCtx carrying the recorded discovery auth
@@ -459,42 +490,49 @@ func (r *mcpRegistry) discoveryCtx() context.Context {
 	return ctx
 }
 
+// A discovery may reach the pool after the credentials it captured have
+// been retired. Check its generation under the pool lock without acquiring
+// secretsMu there: retirement holds secretsMu before locking the pool.
+type discoveryFenceKey struct{}
+type discoveryFence struct {
+	current    *atomic.Uint64
+	generation uint64
+}
+
 // discoveryState is discoveryCtx plus the discovery generation the context
 // was built under. The current run secrets ride on the context as values
 // (runsecrets.WithSecrets), like the auth overrides.
 func (r *mcpRegistry) discoveryState() (context.Context, uint64) {
-	r.discoveryAuthMu.RLock()
+	r.secretsMu.RLock()
+	defer r.secretsMu.RUnlock()
 	ctx := r.baseCtx
 	for server, header := range r.discoveryAuth {
 		ctx = mcpauthctx.WithAuthOverride(ctx, server, header)
 	}
-	r.discoveryAuthMu.RUnlock()
-	r.secretsMu.RLock()
-	defer r.secretsMu.RUnlock()
-	return runsecrets.WithSecrets(ctx, r.secrets), r.secretsGen
+	generation := r.secretsGen.Load()
+	ctx = context.WithValue(ctx, discoveryFenceKey{}, discoveryFence{&r.secretsGen, generation})
+	return runsecrets.WithSecrets(ctx, r.secrets), generation
 }
 
 // discoveryGen returns the current discovery generation.
 func (r *mcpRegistry) discoveryGen() uint64 {
 	r.secretsMu.RLock()
 	defer r.secretsMu.RUnlock()
-	return r.secretsGen
+	return r.secretsGen.Load()
 }
 
 // SetDiscoverySecrets replaces the run secrets; see MCPRegistry.
 func (r *mcpRegistry) SetDiscoverySecrets(runID string, secrets map[string]string) {
-	var next map[string]string
-	if len(secrets) > 0 {
-		next = make(map[string]string, len(secrets))
-		for k, v := range secrets {
-			next[k] = v
-		}
-	}
 	r.secretsMu.Lock()
 	defer r.secretsMu.Unlock()
+	r.setDiscoverySecretsLocked(runID, secrets)
+}
+
+func (r *mcpRegistry) setDiscoverySecretsLocked(runID string, secrets map[string]string) {
+	next := maps.Clone(secrets)
 	prev := r.secrets
 	if len(prev) > 0 || len(next) > 0 {
-		r.secretsGen++
+		r.secretsGen.Add(1)
 		r.dropServersReferencingLocked(prev, next)
 	}
 	r.secrets = next
@@ -510,13 +548,7 @@ func (r *mcpRegistry) ClearDiscoverySecrets(runID string) {
 	if r.secretsOwner != runID {
 		return
 	}
-	if len(r.secrets) > 0 {
-		r.secretsGen++
-		r.dropServersReferencingLocked(r.secrets, nil)
-	}
-	r.secrets = nil
-	r.secretsOwner = ""
-	runsecrets.SetCurrent(nil)
+	r.setDiscoverySecretsLocked("", nil)
 }
 
 // dropServersReferencingLocked drops the cached toolset of, and retires
@@ -650,6 +682,9 @@ func (r *mcpRegistry) ServerTools(name string) []string {
 }
 
 func (r *mcpRegistry) LoadTools(filter *MCPRegistryFiler) <-chan tools.BaseTool {
+	// All goroutines in one load, including inherited retries, belong to the
+	// same run even when a replacement happens before they are scheduled.
+	gen := r.discoveryGen()
 	toolsCh := make(chan tools.BaseTool, 100)
 
 	go func(filter *MCPRegistryFiler) {
@@ -663,7 +698,7 @@ func (r *mcpRegistry) LoadTools(filter *MCPRegistryFiler) <-chan tools.BaseTool 
 			go func(filter *MCPRegistryFiler) {
 				defer wg.Done()
 
-				serverTools := r.getTools(name, m)
+				serverTools := r.getToolsForGeneration(name, m, true, gen)
 				for _, t := range serverTools {
 					if filter != nil && len(filter.ToolNames) != 0 && !slices.Contains(filter.ToolNames, t.Info().Name) {
 						continue
@@ -761,13 +796,23 @@ func (r *mcpRegistry) getTools(name string, m config.MCPServer) []tools.BaseTool
 // retryOnInheritedErr is true for the caller's first attempt and false
 // for the one retry it is allowed, so the recursion is bounded at two.
 func (r *mcpRegistry) getToolsAttempt(name string, m config.MCPServer, retryOnInheritedErr bool) []tools.BaseTool {
+	return r.getToolsForGeneration(name, m, retryOnInheritedErr, r.discoveryGen())
+}
+
+func (r *mcpRegistry) getToolsForGeneration(name string, m config.MCPServer, retryOnInheritedErr bool, gen uint64) []tools.BaseTool {
 	toolsToAdd := []tools.BaseTool{}
-	discCtx, gen := r.discoveryState()
+	discCtx, current := r.discoveryState()
+	if current != gen {
+		return toolsToAdd
+	}
 	entry := &toolsCacheEntry{done: make(chan bool), gen: gen}
 	value, loaded := r.mcpTools.LoadOrStore(name, entry)
 
 	if loaded {
 		existing := value.(*toolsCacheEntry)
+		if existing.gen > gen {
+			return toolsToAdd
+		}
 		if existing.gen != gen && !isClosedBoolChan(existing.done) {
 			// An in-flight fetch of another generation (started under a
 			// previous run's secrets): never join it. Take its slot; it
@@ -795,7 +840,9 @@ func (r *mcpRegistry) getToolsAttempt(name string, m config.MCPServer, retryOnIn
 		// requests do honour fetchCtx (Stdio.SendRequest selects on ctx.Done),
 		// so the close budget is the only remaining way to overrun — belt and
 		// braces alongside the defer reordering in the fetch branch below.
-		if !awaitCacheEntry(discCtx, name, entry, mcpInitTimeout) {
+		// A waiter on a discarded fetch must not evict the replacement
+		// entry or retry using the new run's credentials.
+		if !awaitCacheEntry(discCtx, name, entry, mcpInitTimeout) || r.discoveryGen() != gen {
 			return toolsToAdd
 		}
 		// entry is a pointer, and close(done) provides
@@ -803,7 +850,7 @@ func (r *mcpRegistry) getToolsAttempt(name string, m config.MCPServer, retryOnIn
 		// visible directly
 		if entry.expired() && entry.del.CompareAndSwap(false, true) {
 			logging.Debug("MCP client cache expired", "server", name, "ts", entry.ts)
-			r.mcpTools.Delete(name)
+			r.mcpTools.CompareAndDelete(name, entry)
 		} else {
 			logging.Debug("MCP client cache is used", "server", name, "ts", entry.ts)
 		}
@@ -898,12 +945,12 @@ func (r *mcpRegistry) getToolsAttempt(name string, m config.MCPServer, retryOnIn
 		// server still costs at most two tries per caller.
 		if loaded && retryOnInheritedErr {
 			logging.Debug("MCP discovery inherited a failed fetch — retrying once under current credentials", "server", name)
-			return r.getToolsAttempt(name, m, false)
+			return r.getToolsForGeneration(name, m, false, gen)
 		}
 		return toolsToAdd
 	}
 
-	if entry.data != nil {
+	if entry.data != nil && r.discoveryGen() == gen {
 		for _, t := range entry.data.Tools {
 			toolsToAdd = append(toolsToAdd, newMCPTool(name, t, r.permissions, r.agentRegistry, r))
 		}

@@ -695,6 +695,12 @@ type mcpDiscoverySecretsSetter interface {
 	ClearDiscoverySecrets(runID string)
 }
 
+// A registry supporting both credentials can replace or clear them atomically.
+type mcpDiscoveryIdentitySetter interface {
+	SetDiscoveryIdentity(runID string, secrets, overrides map[string]string)
+	ClearDiscoveryIdentity(runID string)
+}
+
 // discoverySecrets returns the registry as a secrets setter, or nil.
 func (fr *flowRunner) discoverySecrets() mcpDiscoverySecretsSetter {
 	if fr.mcpDiscovery == nil {
@@ -937,18 +943,19 @@ func (fr *flowRunner) applyRunScopedIdentity(state *flowRunState, opts flowStart
 	if state.setBridgeJobID {
 		fr.bridgeJobs.SetRemoteJobID(opts.bridgeJobID)
 	}
-	// Every accepted run replaces the discovery secrets, nil included: a
-	// run never inherits the previous run's, whether or not that run's
-	// terminal clear has run yet (it runs after fr.mu is released, and the
-	// orchestrator may start this run as soon as it sees the terminal
-	// event).
-	if ds := fr.discoverySecrets(); ds != nil {
-		ds.SetDiscoverySecrets(state.RunID, opts.runSecrets)
-	}
+	var overrides map[string]string
 	if state.setDiscoveryAuth {
-		fr.mcpDiscovery.SetDiscoveryAuth(map[string]string{
-			foldMCPServerName(opts.mcpAuthServer): "Bearer " + opts.mcpAuth,
-		})
+		overrides = map[string]string{foldMCPServerName(opts.mcpAuthServer): "Bearer " + opts.mcpAuth}
+	}
+	// A missing field clears the previous run's value, even when its
+	// terminal cleanup has not run yet.
+	if identity, ok := fr.mcpDiscovery.(mcpDiscoveryIdentitySetter); ok {
+		identity.SetDiscoveryIdentity(state.RunID, opts.runSecrets, overrides)
+	} else if fr.mcpDiscovery != nil {
+		if ds := fr.discoverySecrets(); ds != nil {
+			ds.SetDiscoverySecrets(state.RunID, opts.runSecrets)
+		}
+		fr.mcpDiscovery.SetDiscoveryAuth(overrides)
 	}
 	// Always published (nil for an argless run): a run must never inherit the
 	// previous run's args, and reverting is suppressed once another run is
@@ -965,21 +972,6 @@ func (fr *flowRunner) applyRunScopedIdentity(state *flowRunState, opts flowStart
 	// previous run left rather than inherit it. The terminal revert alone
 	// cannot guarantee that: it is suppressed once another run is current,
 	// which is precisely this case.
-	//
-	// The MCP discovery override is cleared in EVERY mode. It has no
-	// boot-time source — the flow runner is its only writer — so there is
-	// nothing to preserve, and not clearing it leaks one run's job-scoped
-	// bearer token into every later run on the process. That is reachable
-	// outside pool mode too: a non-pool runner lets a new Start replace a
-	// run parked in waiting_for_input, so run B inherits run A's token and
-	// A's suppressed revert never takes it back.
-	if !state.setDiscoveryAuth && fr.mcpDiscovery != nil {
-		fr.mcpDiscovery.SetDiscoveryAuth(nil)
-	}
-	// Cleared in every mode for the same reason, and with more at stake:
-	// inheriting a previous run's identity would bill this run's tokens to
-	// the wrong team's LiteLLM key and file its traces under the wrong
-	// user — silently, and in the direction that looks like normal usage.
 	if !state.setRunIdentity {
 		runidentity.Set(nil)
 	}
@@ -1020,18 +1012,24 @@ func (fr *flowRunner) clearRunScopedIdentity(state *flowRunState) {
 	if state.setBridgeJobID {
 		fr.bridgeJobs.SetRemoteJobID("")
 	}
-	if state.setDiscoveryAuth {
-		fr.mcpDiscovery.SetDiscoveryAuth(nil)
-	}
+	fr.clearDiscoveryIdentityLocked(state)
 	if state.setRunIdentity {
 		runidentity.Set(nil)
 	}
 	if state.setJobArgs {
 		tools.SetProcessJobArgs("", nil)
 	}
+}
+
+func (fr *flowRunner) clearDiscoveryIdentityLocked(state *flowRunState) {
+	if identity, ok := fr.mcpDiscovery.(mcpDiscoveryIdentitySetter); ok {
+		identity.ClearDiscoveryIdentity(state.RunID)
+		return
+	}
+	if state.setDiscoveryAuth {
+		fr.mcpDiscovery.SetDiscoveryAuth(nil)
+	}
 	if state.setRunSecrets {
-		// The registry checks the owner too: a no-op unless this run
-		// still owns the map.
 		fr.discoverySecrets().ClearDiscoverySecrets(state.RunID)
 	}
 }
@@ -1042,10 +1040,10 @@ func (fr *flowRunner) clearRunScopedIdentity(state *flowRunState) {
 func (fr *flowRunner) clearRunSecretsForRecycle() {
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	if fr.currentRun == nil || !fr.currentRun.setRunSecrets {
+	if fr.currentRun == nil {
 		return
 	}
-	fr.discoverySecrets().ClearDiscoverySecrets(fr.currentRun.RunID)
+	fr.clearDiscoveryIdentityLocked(fr.currentRun)
 }
 
 // run drives the flow.Service.Run lifecycle, fanning AgentEvent + FlowState
@@ -1053,8 +1051,13 @@ func (fr *flowRunner) clearRunSecretsForRecycle() {
 func (fr *flowRunner) run(ctx context.Context, state *flowRunState, flowID string, args map[string]any, opts flow.RunOptions) {
 	defer daemonmode.Process.Done()
 	defer func() {
-		if r := recover(); r != nil {
-			logging.Error("flow runner panic", "run", state.RunID, "panic", r)
+		if recover() != nil {
+			logging.Error("flow runner panic", "run", state.RunID)
+			if errors.Is(context.Cause(ctx), flow.ErrProcessShutdown) {
+				fr.settleInterrupted(state)
+			} else {
+				fr.finish(state, flowRunFailed, "flow runner panic")
+			}
 		}
 	}()
 
