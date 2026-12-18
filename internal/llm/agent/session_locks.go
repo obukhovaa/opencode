@@ -24,6 +24,12 @@ import (
 // instance-scoped concerns (Cancel bookkeeping, IsBusy, summarize slots);
 // mutual exclusion lives here.
 var globalSessionSlots sync.Map
+
+// sessionRunCancels maps a session to the function that cancels its live Run
+// with a cause (func(cause error)). Like the global ledger it spans agent
+// instances, so CancelWithCause reaches a run held by another instance. An
+// entry lives exactly as long as its Run owns the session's slot.
+var sessionRunCancels sync.Map
 var toolPolicyMu sync.Mutex
 
 // SessionBusy reports whether any agent instance currently holds the

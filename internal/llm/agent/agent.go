@@ -48,6 +48,12 @@ const ToolExecutionCanceledMessage = "Tool execution canceled by user"
 var (
 	ErrRequestCancelled = errors.New("request cancelled by user")
 	ErrSessionBusy      = errors.New("session is currently processing another request")
+	// ErrTurnStopped is the cancellation cause of a run ended by
+	// CancelWithCause(sessionID, ErrTurnStopped): one turn stopped on a
+	// person's request, the session and its flow step staying usable. A run
+	// cancelled any other way ends with the cause context.Canceled (or the
+	// cause of the context it derives from).
+	ErrTurnStopped = errors.New("turn stopped by the person")
 	// ErrAgentBusy is returned by agent.Update when called while the agent
 	// is mid-request. Callers (notably the API /agent/model/select handler)
 	// match against this sentinel via errors.Is to surface a 409 Conflict.
@@ -56,6 +62,23 @@ var (
 	//go:embed prompts/*.md
 	AgentPrompts embed.FS
 )
+
+// TurnStopped reports whether ev ends a run that CancelWithCause cut short
+// with ErrTurnStopped: an error result or a response finished as cancelled,
+// whose cause is ErrTurnStopped. A run that finished before the stop took
+// effect is not one.
+func (e AgentEvent) TurnStopped() bool {
+	if !errors.Is(e.Cause, ErrTurnStopped) {
+		return false
+	}
+	switch e.Type {
+	case AgentEventTypeError:
+		return errors.Is(e.Error, ErrRequestCancelled) || errors.Is(e.Error, context.Canceled)
+	case AgentEventTypeResponse:
+		return e.Message.FinishReason() == message.FinishReasonCanceled
+	}
+	return false
+}
 
 type AgentEventType string
 
@@ -112,6 +135,12 @@ type AgentEvent struct {
 	// Internal handoff to post-turn compaction: which synthetic messages
 	// and completion calls the model actually observed during this run.
 	compactionSeen compactionObservation
+
+	// Cause is context.Cause of the run's context when the run ended with
+	// that context cancelled, nil otherwise. CancelWithCause sets it to the
+	// cause it was given; a plain Cancel leaves context.Canceled, and a
+	// cancelled caller context its own cause.
+	Cause error
 
 	// When has structured output
 	StructOutput *message.ToolResult
@@ -606,6 +635,30 @@ func (a *agent) Cancel(sessionID string) {
 	}
 }
 
+// CauseCanceller is implemented by the agent returned from the factory, beside
+// Service: Cancel with the run context's cancellation cause (context.Cause) set
+// to cause, which also becomes AgentEvent.Cause of the run's terminal event. A
+// nil cause is context.Canceled. Callers that need a cause look it up with a
+// type assertion and fall back to Cancel, as test doubles of Service do not
+// implement it.
+type CauseCanceller interface {
+	CancelWithCause(sessionID string, cause error)
+}
+
+var _ CauseCanceller = (*agent)(nil)
+
+// CancelWithCause implements CauseCanceller. The cause is set on the run's context
+// before anything else cancels it, so a stop and a later cancel landing in
+// the same window cannot swap causes: the first one wins. A session whose
+// slot is not held by a Run (idle, or the cron sentinel) has no run to give
+// a cause to and is left to Cancel's own rules.
+func (a *agent) CancelWithCause(sessionID string, cause error) {
+	if cancelRun, ok := sessionRunCancels.Load(sessionID); ok {
+		cancelRun.(func(error))(cause)
+	}
+	a.Cancel(sessionID)
+}
+
 func (a *agent) IsBusy() bool {
 	busy := false
 	a.activeRequests.Range(func(key, value any) bool {
@@ -860,16 +913,17 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 	// cleanup was added to prevent in the first place.
 	events := make(chan AgentEvent, 1)
 
-	genCtx, cancelGen := context.WithCancel(ctx)
+	genCtx, cancelGen := context.WithCancelCause(ctx)
 	// agentStop ends only through cancel (the agent's own Cancel, or the
 	// run's end), never through the caller's ctx. The post-turn compaction
 	// runs on it, so a caller that stops listening once it has the terminal
 	// event does not abort the compaction (compaction_self.go).
 	agentStop, stopAgent := context.WithCancel(context.Background())
-	var cancel context.CancelFunc = func() {
+	cancelWith := func(cause error) {
 		stopAgent()
-		cancelGen()
+		cancelGen(cause)
 	}
+	var cancel context.CancelFunc = func() { cancelWith(nil) }
 	// Translate the flow↔agent ForceStructOutput contract into the provider
 	// ctx signal. It rides genCtx through processGeneration →
 	// streamAndHandleEvents → provider.StreamResponse → preparedMessages,
@@ -891,6 +945,7 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 		return nil, ErrSessionBusy
 	}
 	a.activeRequests.Store(sessionID, cancel)
+	sessionRunCancels.Store(sessionID, cancelWith)
 	go func() {
 		logging.Info("Agent started", "sessionID", sessionID, "agent", a.AgentID(), "nonInteractive", opts.NonInteractive)
 		now := time.Now()
@@ -907,6 +962,7 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 		// afterRelease starts it.
 		var afterRelease func()
 		defer func() { releaseSessionSlotThen(sessionID, afterRelease) }()
+		defer sessionRunCancels.Delete(sessionID)
 		defer a.activeRequests.Delete(sessionID)
 		defer cancel()
 		defer logging.RecoverPanic("agent.Run", func() {
@@ -924,6 +980,9 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 		genCtx = context.WithValue(genCtx, tools.NonInteractiveContextKey, opts.NonInteractive)
 		result := a.processGeneration(genCtx, sessionID, content, maxTurnsOverride, attachmentParts, opts)
 		gauge := time.Since(now).Milliseconds()
+		if genCtx.Err() != nil {
+			result.Cause = context.Cause(genCtx)
+		}
 		if result.Error != nil {
 			if errors.Is(result.Error, ErrRequestCancelled) || errors.Is(result.Error, context.Canceled) {
 				logging.Warn("Agent processing cancelled", "sessionID", sessionID, "agent", a.AgentID(), "gauge", gauge)

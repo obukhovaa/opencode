@@ -161,6 +161,11 @@ type Inbound struct {
 	// didn't set it; treated as "unknown", which SUPPRESSES the extra ack
 	// so an unstamped button click is never double-acknowledged.
 	Source string `json:"source,omitempty"`
+	// MessageIDs lists the ids of the Messages batch this inbound was
+	// joined from, set in process when a batch is queued as one prompt for
+	// the session's dispatcher so a stop can name what it dropped. Never
+	// decoded from /router/inbound.
+	MessageIDs []string `json:"-"`
 	// Heartbeat marks a scheduled heartbeat turn the bridge queued itself
 	// (openspec capability bridge-heartbeat). It is set only in-process by
 	// the heartbeat scheduler and is never decoded from /router/inbound.
@@ -529,7 +534,8 @@ type MessageEditor interface {
 // text, so a consumer that draws its own UI never parses the card.
 type RunProgress struct {
 	// Status is RunProgressRunning while the run is live, then
-	// RunProgressOK or RunProgressError at most once at its end.
+	// RunProgressOK, RunProgressError or RunProgressStopped at most once at
+	// its end.
 	Status string
 	// ToolsDone counts completed tool calls, failed ones included.
 	ToolsDone int
@@ -562,6 +568,9 @@ const (
 	RunProgressRunning = "running"
 	RunProgressOK      = "ok"
 	RunProgressError   = "error"
+	// RunProgressStopped ends a run whose turn the person stopped. It is
+	// not a failure: nothing in the state names an error.
+	RunProgressStopped = "stopped"
 )
 
 // ProgressRelayer is an optional interface adapters implement to receive
@@ -593,4 +602,32 @@ type ProgressRelayer interface {
 // acknowledges it again.
 type DeliveryAcker interface {
 	SendDelivered(ctx context.Context, peer PeerRef, messageIDs []string) error
+}
+
+// Turn-stop outcomes, as TurnStopNotifier reports and POST /router/control
+// answers them.
+const (
+	// StopOutcomeStopped: a run was cancelled and has ended.
+	StopOutcomeStopped = "stopped"
+	// StopOutcomeNothingRunning: no run was in flight and nothing was dropped.
+	StopOutcomeNothingRunning = "nothing_running"
+	// StopOutcomeStopping: the run was cancelled but had not ended when the
+	// stop answered; the stopped frame follows when it does.
+	StopOutcomeStopping = "stopping"
+)
+
+// TurnStopNotifier is an optional interface adapters implement to tell their
+// peer that a turn stop it asked for has settled, after the last frame of the
+// stopped run. Callers check with the ok-pattern:
+//
+//	if tn, ok := adapter.(bridge.TurnStopNotifier); ok { ... }
+//
+// Chat adapters do not implement it: a stop reaches the service only through
+// POST /router/control, which the relay's orchestrator sends. Delivery is
+// best-effort; the stop's HTTP answer carries the same outcome.
+type TurnStopNotifier interface {
+	// SendStopped reports the outcome of the stop requestID asked for, with
+	// the ids of the inbound messages (Inbound.Messages) it dropped unread.
+	// droppedMessageIDs may be empty.
+	SendStopped(ctx context.Context, peer PeerRef, requestID, outcome string, droppedMessageIDs []string) error
 }
