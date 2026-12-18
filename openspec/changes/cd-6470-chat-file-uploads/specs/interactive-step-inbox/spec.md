@@ -190,7 +190,7 @@ When text with attachments answers a durable session-flow question, by request, 
 #### Scenario: Shown durable question, follow-up write fails
 - **WHEN** the same input arrives and the store fails to write the follow-up
 - **THEN** the transaction rolls back, Q stays pending with no answer recorded, and no steering is queued for the input
-- **AND** the chat receives the failure signal, never error text, and a resend after the store recovers answers Q and delivers the CSV once
+- **AND** the chat receives the failure signal, never error text, and a new message the person sends after the store recovers answers Q and delivers the CSV once
 
 #### Scenario: Buffered answer with a file on a durable question
 - **GIVEN** an inbound with text "Yes" and one JPEG waits in the inbox

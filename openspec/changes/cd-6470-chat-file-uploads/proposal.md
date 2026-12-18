@@ -25,9 +25,12 @@ gaps stop the files on the other paths or hide them from the people who debug th
   429 with `Retry-After`, as it already does when the queue is full.
 - A single inbound may carry an optional `messageId` (C3's chat entry id), which c2-agent forwards
   unchanged (CD-6518, a separate track this change only consumes). The engine keys a single inbound's
-  retry receipt on it: the same id is a transport retry and delivers the files once, a new id with
+  retry receipt on it: within the receiver's existing retry scopes (the 5-minute receipt, and the
+  stored steering row while the run holds it) the same id is a transport retry and delivers the
+  files once, a new id with
   identical text and files is a deliberate resend and is delivered again, and a different file under
-  the same id is a conflict, not a replay. Without an id the retry identity is derived from the peer,
+  the same id is a conflict, not a replay. This is the engine's receiver dedup only; Evolution never
+  re-forwards a message whose verdict a crash left `unconfirmed`. Without an id the retry identity is derived from the peer,
   the text and the (type, SHA-256) of the files, as before; a files-only retry inside the window
   stays suppressed even when the agent has asked a newer question. Chat upload settings stay off
   until CD-6518 has landed.
@@ -48,9 +51,10 @@ gaps stop the files on the other paths or hide them from the people who debug th
   question shown, input with files closes no question. Input buffered between questions keeps its
   files.
 - Session-flow steering carries files on every delivery path, including steering that waits for
-  the next step. Each delivery has a durable identity, so a crash before the acknowledgement or a
-  retried step attempt never stores the files twice, and flow delivery events carry message
-  metadata, never file bytes. The fixed refusal sentence is removed. A failure to queue chat input is logged and
+  the next step. Each delivery freezes its group of inbox items before it stores anything, so a
+  crash before the acknowledgement, a new item arriving before recovery, or a retried step attempt
+  never stores the files twice, and flow delivery events carry message
+  metadata, never file bytes. The fixed refusal sentence is removed. A failure to queue chat input is logged with allowlisted diagnostics only, never raw error text, and
   reported as an `undelivered` relay frame that lists the failed input's `messageId`; no engine
   error text reaches the chat.
 - New per-agent policy `telemetry.media`. When it allows the agent, every file in a user message is

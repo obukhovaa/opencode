@@ -166,22 +166,39 @@
   shown while one is live", "Files without text while no question is shown".
 - [ ] 4.4 Untargeted steering with files (D6): the `before` hook collects the attachments of
   untargeted items as step attachments, the step runner passes them to `agent.Run`, the root copy
-  holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Give the
-  delivery a durable identity: `agent.Run` takes the delivery message id `steer-<hex SHA-256 of the
-  run id, the step session id and the ordered inbox ids>`, looks it up in the step session before
-  storing and stores nothing again when it exists; `ackStoredInbox` uses an event id derived the
-  same way; a later attempt of the same step sends its prompt without the attachments once the
-  delivery message is stored. Tests: "Files-only steering reaches the next step" (no pending
-  question, files only, acknowledged after the message is stored; a failure before storing leaves
-  the item queued); "Crash between storing and acknowledging" (stop after the store, recover, the
-  step session, the model request and the root copy hold the PDF once); "Step attempt retried"
-  (the CSV once in the session and in the retry's model request); "Targeted steering after a
-  crash".
-- [ ] 4.5 Report a failed `QueueFlowMessages` as D10 defines: log the full error, remove the
-  `"Could not queue flow input: "` reply, send the `undelivered` relay frame, with the single
-  inbound's `messageId` or the batch's item ids in `messageIds`, to external peers and the generic
-  copy to in-pod adapters. Tests: "Steering store refuses the write", "Slack peer", "Single inbound
-  without an id", "Batch"; no error text in any frame or message.
+  holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Freeze
+  the delivery group: the hook writes `_flow_inbox_group` (step session id, iteration, ordered
+  inbox ids, no bytes) into the step args in place of `_flow_inbox_ids`, so `runStep` persists it
+  in the `running` flow-state row before the first attempt; the flow service passes the step
+  session id and iteration to `BeforeStep` on its context; on re-entry with a persisted group for
+  the same step session and iteration the hook keeps that group and its `user_steering`, takes only
+  the group's still-pending rows and adds no new row; any other entry selects anew. Give the
+  delivery a durable identity from the frozen group: `agent.Run` takes the delivery message id
+  `steer-<hex SHA-256 of the run id, the step session id and the frozen group's ordered inbox
+  ids>`, looks it up in the step session before storing and stores nothing again when it exists;
+  `ackStoredInbox` acknowledges the group, stores the root copy and the metadata-only event in one
+  `AckInboxEvent` transaction under an event id derived from the same group; a later attempt of
+  the same step sends its prompt without the attachments once the delivery message is stored.
+  Targeted items keep their one `drainStoredInteraction` transaction. Tests: "Files-only steering
+  reaches the next step" (no pending question, files only, acknowledged after the message is
+  stored; a failure before storing leaves the item queued); "Crash between storing and
+  acknowledging" (stop after the store, recover, the step session, the model request and the root
+  copy hold the PDF once); "New steering arrives before recovery" (the regression: A stored, stop
+  before the acknowledgement, B queued, recover; A once in the step session, the model request and
+  the root copy, acknowledged once; B once at its next selection, after A); "New steering arrives
+  after the group is persisted, before the message is stored"; "New steering arrives before the
+  group is persisted"; "A sender's unconfirmed message brings no new inbound"; "Step attempt
+  retried" (the CSV once in the session and in the retry's model request); "Targeted steering
+  after a crash" (stop before and after the transaction commits, B queued, each file once);
+  "Untargeted delivery event replayed after recovery".
+- [ ] 4.5 Report a failed `QueueFlowMessages` as D10 defines: log one warning with the allowlisted
+  diagnostics only (status, the reason code, conversation, run and message ids, file count, media
+  types, sizes) and never the error text, remove the `"Could not queue flow input: "` reply, send
+  the `undelivered` relay frame, with the single inbound's `messageId` or the batch's item ids in
+  `messageIds`, to external peers and the generic copy to in-pod adapters. Apply the same rule to
+  the accepted-input warnings in `QueueFlowMessages` that log `err` today. Tests: "Steering store
+  refuses the write", "Slack peer", "Single inbound without an id", "Batch", "Sentinels stay out
+  of operational diagnostics" (capture the log output); no error text in any frame or message.
 - [ ] 4.6 Metadata-only delivery events (D6): `ackStoredInbox` and `drainStoredInteraction` build
   `FlowRunEvent.Messages` from a projection of each `FlowSteeringMessage` without `Attachments`,
   with `attachmentDigest` when it had files, before the event is serialized into
@@ -207,7 +224,8 @@
   adjust D8 in this change if they differ.
 - [ ] 6.2 Implement the media client in `internal/langfuse` with the exporter's base URL and
   credentials. `httptest` tests: upload when `uploadUrl` is set; no `PUT` when it is null; 4xx,
-  5xx and timeout return an error; logs never contain bytes or the presigned URL.
+  5xx and timeout return an error; logs hold only the status, the reason code, the media type and
+  the size, never bytes, the file name, a hash, the presigned URL or Langfuse's error text.
 - [ ] 6.3 Add `ShouldUploadMedia(agentID)` (D8 gate) and check it on every cache lookup and render
   for the run's agent. Tests: the four scenarios of "Media upload SHALL be opt-in per agent",
   including "Another agent replays an uploaded file".
@@ -270,6 +288,10 @@
 - [ ] 9.6 Rollout prerequisite: c2-agent forwarding `messageId` (CD-6518, c2-agent MR !365) belongs
   to the Chief of Staff's track, which this change neither drives nor implements. Before any chat
   upload setting is switched on, confirm that CD-6518 has landed; until then the settings stay off.
+- [ ] 9.7 No engine work for Evolution's sender outcome (design "Sender outcome and the receiver's
+  recovery boundary"): the persisted `unconfirmed` outcome, its single budget reservation and the
+  no-forward replay are CD-6463's. The engine's retry identities keep their current scopes, its
+  inbox recovery (4.4) needs no sender retry, and no durable cross-track receipt is built in v1.
 
 ## 10. Test plan (dev and internal apps only; read-only on client production apps)
 

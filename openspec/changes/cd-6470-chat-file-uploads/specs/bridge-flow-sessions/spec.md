@@ -108,7 +108,7 @@ Input with attachments that reaches a conversation with an active session flow a
 
 ### Requirement: Delivered steering SHALL store every attachment once
 
-When steering is delivered, to a pending question's step or to the next step, the step's stored user message and its root-conversation copy SHALL hold the text, if any, then, for each attachment in order, the line naming the file and the attachment, with no empty text part. Each delivery SHALL have a durable identity checked before the step stores its message, so a repeated delivery stores its attachments once. Steering SHALL be acknowledged only after the message is stored.
+When steering is delivered to a step, the step's stored user message and its root-conversation copy SHALL hold the text, if any, then, per attachment in order, the line naming the file and the file, with no empty text part. An untargeted delivery SHALL persist its group of inbox items before storing its message and recover that group without later items; a targeted one SHALL store and acknowledge in one transaction. Steering SHALL be acknowledged only after its message is stored.
 
 #### Scenario: Files-only steering reaches the next step
 - **GIVEN** no question is pending and a session flow's step is running
@@ -123,15 +123,40 @@ When steering is delivered, to a pending question's step or to the next step, th
 - **THEN** the step session holds the PDF once and the model request holds it once
 - **AND** the root conversation's copy holds it once and the steering is then acknowledged
 
+#### Scenario: New steering arrives before recovery
+- **GIVEN** no question is pending, the `before` hook selected untargeted steering A with one PDF, the next step's first user message holding A's PDF was stored, and the pod stopped before A was acknowledged
+- **WHEN** steering B with one CSV is queued before the run recovers, and the run then recovers
+- **THEN** the recovered step's session holds A's PDF once, its model request holds it once, and that user message does not hold B's CSV
+- **AND** A is acknowledged once, with one root copy of A and one delivery event for it
+- **AND** B is delivered once at its next selection, after A, with one root copy of B, and is acknowledged once
+
+#### Scenario: New steering arrives after the group is persisted, before the message is stored
+- **GIVEN** the `before` hook selected untargeted steering A with one PDF, the step's running state holding A's group was persisted, and the pod stopped before the step's user message was stored
+- **WHEN** steering B is queued before the run recovers, and the run then recovers
+- **THEN** the recovered step stores one user message holding A's PDF and not B, and A is acknowledged once
+- **AND** B is delivered once at its next selection
+
+#### Scenario: New steering arrives before the group is persisted
+- **GIVEN** the `before` hook selected untargeted steering A and the pod stopped before the step's running state was persisted
+- **WHEN** steering B is queued and the run recovers
+- **THEN** the recovered step selects A and B, stores each file once and acknowledges both once
+
+#### Scenario: A sender's unconfirmed message brings no new inbound
+- **GIVEN** the engine stored steering A's PDF in a step's user message and stopped before acknowledging it, and the chat backend recorded A's delivery as `unconfirmed` after its own crash
+- **WHEN** the person's replay of A reaches the chat backend, and the person then sends a new message B with a CSV
+- **THEN** the engine receives one new inbound, B's, and no second inbound for A
+- **AND** recovery stores A's PDF once and B's CSV once, each with one root copy, and acknowledges each once
+
 #### Scenario: Step attempt retried
 - **GIVEN** a step received untargeted steering with a CSV in its first user message, and its first attempt failed
 - **WHEN** the step's next attempt runs in the same session
 - **THEN** the attempt's prompt carries no attachment, the session holds the CSV once, and the attempt's model request holds it once
 
 #### Scenario: Targeted steering after a crash
-- **GIVEN** files-only steering targeted at a pending question's step was stored on the step and the pod stopped before it was acknowledged
-- **WHEN** the run recovers and drains the step's stored interaction again
-- **THEN** the step and the root conversation each hold the file once
+- **GIVEN** files-only steering A targeted at a pending question's step was being delivered, and the pod stopped before or after its delivery transaction committed
+- **WHEN** targeted steering B is queued for the same step, and the run recovers and drains the step's stored interaction again
+- **THEN** the step and the root conversation each hold A's file once and B's file once
+- **AND** A and B are each acknowledged once, with one delivery event per committed transaction
 
 #### Scenario: Retried file steering
 - **WHEN** the orchestrator forwards the same single inbound with `messageId` "m-7", text "Prices" and a CSV twice, because the first 202 was lost
@@ -167,18 +192,30 @@ A flow event that reports delivered steering SHALL carry a metadata-only copy of
 - **WHEN** the same targeted delivery is acknowledged again after a crash
 - **THEN** the event replays without a conflict, because its metadata-only payload is the same
 
+#### Scenario: Untargeted delivery event replayed after recovery
+- **GIVEN** an untargeted delivery of steering A with a PNG was acknowledged and the pod stopped before the step finished
+- **WHEN** the recovered step acknowledges A's persisted group again while steering B waits in the inbox
+- **THEN** no second event is stored or published for A, no conflict is reported, and the stored event holds no attachment `content`
+- **AND** B's later delivery event holds B only
+
 ### Requirement: A failure to queue chat input SHALL reach the chat as a signal, never as error text
 
-When the engine cannot queue or commit input that a chat sent to a conversation with an active session flow, with or without attachments, it SHALL log the full error and SHALL NOT send any error text to the peer. An external relay peer SHALL receive an `undelivered` relay frame with a fixed machine-readable `reason`, never error text. A peer whose adapter cannot relay frames SHALL receive only the generic copy "Something went wrong. Piano has been alerted.".
+When the engine cannot queue or commit chat input to a conversation with an active session flow, it SHALL send no error text to the peer and SHALL log only allowlisted diagnostics: status, a safe reason code, opaque correlation ids, file count, media types and sizes. An external relay peer SHALL get an `undelivered` relay frame with a fixed `reason`; a peer whose adapter cannot relay frames SHALL get only the generic copy "Something went wrong. Piano has been alerted.".
 
 #### Scenario: Steering store refuses the write
 - **WHEN** the steering store fails while queuing an external client's single inbound with `messageId` "m-42" and a PDF
-- **THEN** the full error is logged
+- **THEN** one warning is logged with the reason code, the conversation, run and message ids, a file count of 1, `application/pdf` and the PDF's size, and no error text from the store
 - **AND** the client's relay receives `{"kind": "undelivered", "undelivered": {"messageIds": ["m-42"], "reason": "flow_input_rejected"}}` and no message frame
 
 #### Scenario: Slack peer
 - **WHEN** queuing a Slack user's text steering fails
 - **THEN** the Slack thread receives "Something went wrong. Piano has been alerted." and never the error text
+
+#### Scenario: Sentinels stay out of operational diagnostics
+- **GIVEN** an inbound with text "SENTINEL-TEXT" and one PDF named "SENTINEL-NAME.pdf" whose bytes hold "SENTINEL-CONTENT"
+- **WHEN** queuing it fails with a store error whose text holds "SENTINEL-ERROR", and its media upload on a later successful delivery fails too
+- **THEN** no log entry, relay frame or chat message of either failure holds any of the four sentinels
+- **AND** after the later delivery, the step's session history still holds the file's name and bytes unchanged
 
 ### Requirement: The `undelivered` frame SHALL list the message ids of the failed input
 

@@ -87,11 +87,12 @@ When an attachment has a media id, the engine SHALL reference it as `<file name>
 
 ### Requirement: An upload failure SHALL fall back to the placeholder and never fail the turn
 
-When registering or uploading an attachment fails, is refused, or does not finish within the upload timeout, the engine SHALL show the placeholder `[binary attachment: <mime>, <N> bytes]` for that attachment, log a warning without the bytes, and continue the turn. The model call SHALL NOT wait longer than the upload timeout (`telemetry.media.uploadTimeoutSeconds`, default 15) for uploads in total. A failed attachment SHALL be tried again on the next turn that replays it.
+When registering or uploading an attachment fails, is refused, or exceeds the upload timeout, the engine SHALL show the placeholder `[binary attachment: <mime>, <N> bytes]` for it, log a warning with allowlisted diagnostics only, never the bytes, file name or upstream error text, and continue the turn. The model call SHALL NOT wait longer than `telemetry.media.uploadTimeoutSeconds` (default 15) for uploads in total. A failed attachment SHALL be tried again on the next turn that replays it.
 
 #### Scenario: Langfuse media storage not enabled
 - **WHEN** the Langfuse media API answers an error for a PDF
 - **THEN** the trace and generation input show the placeholder for it and the agent's reply is unaffected
+- **AND** the warning holds the status, the reason code, `application/pdf` and the size, and neither the file name nor the API's error text
 
 #### Scenario: Slow upload
 - **WHEN** an upload has not finished after the upload timeout

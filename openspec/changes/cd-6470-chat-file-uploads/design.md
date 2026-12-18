@@ -71,9 +71,11 @@ See proposal.md for the motivation. The current state the approach builds on:
 - **Engine strings the agent instructions key off.** There are four: the unsupported-media-type note, the image-omitted note `[Image omitted (N bytes): …]`, `unansweredQuestionNote`, and the follow-up line "The user sent these files with their answer." Any wording change is agreed with CD-6471 first. None of them ever reaches a client.
 - **Langfuse.** Each file is uploaded once, de-duplicated by **(content type, SHA-256)**. Its media token goes in the trace input and the generation input, and the placeholder is the fallback. Upload is opt-in per agent under `telemetry.media`, and only `piano-ai` and `scenario-runner-acp` opt in. The opt-in lands only after AI Platform confirms that media storage is enabled on the self-hosted instance. The CoS is following that up.
 - **Retention.** C3 stores metadata only (`fileName`, `mimeType`, `size`). The bytes live only in session history and Langfuse, and nothing strips them.
-- **Never a silent drop, never a raw error.** Every path either delivers the file or tells the person plainly why not. An engine failure reaches the chat only as a machine-readable failure signal, never as text. The chat shows its own generic copy, "Something went wrong. Piano has been alerted.", and the full error goes to the logs. This follows Arne's standing rule: never leak raw errors to the UI.
+- **Never a silent drop, never a raw error.** The chat distinguishes confirmed delivery, authoritative refusal and unconfirmed delivery; it never infers delivery from a missing verdict. An engine failure reaches the chat only as a machine-readable failure signal, never as text. Unconfirmed delivery and engine failures use the existing generic copy, "Something went wrong. Piano has been alerted." Operational diagnostics are bounded and allowlisted: status, safe reason codes, opaque correlation ids, file count, media types and sizes; no raw bodies, file names, paths, file content or arbitrary upstream error strings. Full permitted session-history and Langfuse copies are unchanged.
 - **Typed text plus files on a pending question (Arne's decision).** Typed text with a file counts as the answer. When a person types text and attaches files in the same message, the typed text is their answer to the pending question, and the files support it and reach the agent right after it, as one follow-up item ("The user sent these files with their answer."). A message with files and no text closes the question unanswered (`unansweredQuestionNote`), and the agent reads the files. This holds whether or not the inbound carries `questionRequestId`, so it covers every C3 file message, in the Piano AI chat and in the run chat.
 - **Message identity and rollout prerequisite.** The single external inbound accepts an optional `messageId`, which c2-agent forwards unchanged to opencode under CD-6518. An absent id preserves backward-compatible behavior. The same id denotes a transport retry; a new id with identical text and files denotes a deliberate resend. The engine uses the id for retry identity and failure correlation. Chat upload settings stay OFF until CD-6518 has landed. CoS owns and gates that separate track; these three tracks do not drive or implement it.
+- **Evolution sender outcome after a crash.** In both chats, a recorded file message whose delivery verdict is missing after a crash has an explicit, persisted `unconfirmed` outcome. It is never inferred as delivered. A same-`client_msg_id` replay returns the recorded entry and that outcome without a second forward, entry, event or budget charge. The message keeps its single budget reservation until authoritative non-delivery is known. The client sees the existing generic failure copy and an operational failure signal fires. No byte-backed Evolution outbox is permitted.
+- **Receiver ingestion and the v1 recovery boundary.** Recovery of files already accepted into the engine inbox remains local receiver ingestion: a stored item is not stored again after a crash merely because a new inbox item arrived. This does not authorize Evolution to re-forward an unconfirmed message. Durable cross-track receipts or reconciliation across crashes and late retries in both chats are an accepted design follow-up, to be built only if the problem occurs in practice, not a v1 merge gate. Existing receiver retry identities and scopes remain; CD-6518 remains optional message-id passthrough only.
 
 The engine's machine-readable failure signal is the `undelivered` relay frame (D10).
 
@@ -352,7 +354,14 @@ Both stored-steering delivery paths build the same parts as D5 (text when non-em
 line and `BinaryContent` per attachment), on the step's message and on the root-conversation copy:
 
 - Targeted items (a pending question, a durable follow-up): `drainStoredInteraction` and
-  `persistRootFlowInputs`.
+  `persistRootFlowInputs`. Today one `AckInboxEvent` transaction already stores the step's message,
+  the root copy and the acknowledgement with its delivery event, under the event id
+  `interaction-<hex SHA-256 of the run id, the step session id and the selected inbox ids>`. That
+  transaction stays the boundary for the files too: a crash leaves all of it or none. Before the
+  commit nothing is stored, and the recovered drain stores the selected items once, together with
+  any targeted row queued since; none of them was stored, so the wider selection stores nothing
+  twice. After the commit the items are no longer pending, so a later drain selects only rows
+  queued since, under their own event id.
 - The root-copy replay guard in `persistRootFlowInputs` compares the complete expected parts with
   the stored copy: the text, then the name line and the attachment digest of the files. Today it
   compares `previous.Content().String()` with `input.Text`; for files-only steering the first text
@@ -366,18 +375,44 @@ line and `BinaryContent` per attachment), on the step's message and on the root-
   acknowledged on the step's running state, which would acknowledge files that never arrived; the
   acknowledgement now follows the stored message. Moving the acknowledgement alone is not enough:
   a crash between the store and the acknowledgement would leave the items unacknowledged, and the
-  recovered step would store the files a second time. Delivery therefore has a durable identity:
+  recovered step would store the files a second time. A hash over whatever `PeekInbox` returns at
+  recovery is not enough either: the hook re-peeks every pending untargeted row and replaces
+  `_flow_inbox_ids`, while `QueueFlowMessages` can queue a new row at any time, so steering A stored
+  under H(A) would be recovered under H(A, B) once B arrived, and stored again. Delivery therefore
+  freezes its group of inbox items before it stores anything, and derives its identity from that
+  group:
+  - Frozen group. The `before` hook writes the group it selects into the step args as
+    `_flow_inbox_group`: the step session id, the step iteration and the ordered inbox ids, never
+    bytes. It replaces `_flow_inbox_ids`. The flow service already persists the step args in the
+    step's `running` flow-state row (`CreateFlowState` or `UpdateFlowState` in `runStep`) before the
+    first attempt calls `agent.Run`, and a recovered running step re-enters with those persisted
+    args, `user_steering` included. The flow service passes the step session id and iteration to
+    `BeforeStep` on its context, because the hook does not see them today.
+  - Recovery keeps the group before it looks at new rows. When the hook finds a persisted
+    `_flow_inbox_group` whose step session id and iteration match the step it enters, it keeps that
+    group and its persisted `user_steering`. From `PeekInbox` it takes only the group's ids that are
+    still pending, in the group's order, for their attachments, and adds no other row. Any other
+    entry (a new step, a cycle iteration, a fallback) drops a carried group and selects anew from the
+    pending untargeted rows. A row queued after the group was frozen waits for the next selection:
+    the next step's `before` hook, or the drain at an interaction boundary when it is targeted.
   - The delivery message id is `steer-<hex SHA-256 of the run id, the step session id and the
-    ordered inbox ids>`. `agent.Run` takes it as an option and `createUserMessage` stores the
-    step's first user message under it. Before storing, `agent.Run` looks the id up in the step
-    session; when the message exists, it stores and delivers nothing again and the run continues
-    on the history that already holds the files.
-  - `ackStoredInbox` acknowledges the items through `AckInboxEvent` with an event id derived the
-    same way (today `uuid.NewString()`), so a repeated acknowledgement is a replay, not a second
-    event.
-  - Crash after the store, before the acknowledgement: `resolveSession` reuses the step session,
-    the `before` hook peeks the same unacknowledged items, derives the same id, finds the message,
-    and only the acknowledgement runs.
+    frozen group's ordered inbox ids>`. `agent.Run` takes it as an option and `createUserMessage`
+    stores the step's first user message under it. Before storing, `agent.Run` looks the id up in
+    the step session; when the message exists, it stores and delivers nothing again and the run
+    continues on the history that already holds the files.
+  - `ackStoredInbox` acknowledges the frozen group's ids through `AckInboxEvent`, with an event id
+    derived from the same frozen group (today `uuid.NewString()`). Inside that one transaction it
+    also stores the root copy (`persistRootFlowInputs`) and the metadata-only delivery event
+    (below). A repeated acknowledgement of the same group is a replay, not a second event, and one
+    that finds none of the group's ids pending is a no-op.
+  - Transaction boundaries, in order: (1) the `running` flow-state row with the frozen group
+    commits; (2) the step's delivery message commits under its id; (3) the acknowledgement
+    transaction commits the inbox acknowledgement, the root copy and the delivery event together.
+    A crash before (1) has stored nothing, so the recovered step selects anew, new rows included. A
+    crash after (1) or after (2) recovers the frozen group: after (1) the recovered attempt stores
+    the delivery message once, after (2) it finds it; either way (3) then runs once. A crash after
+    (3) finds the message and nothing of the group left to acknowledge. Rows that arrived meanwhile
+    are delivered once, by their own later selection, after the group in queue order.
   - Step-attempt retries: the attempt loop re-sends the prompt in the same session. Only the
     attempt that stores the delivery message carries the attachments; a later attempt that finds
     it stored sends its prompt without them, as a message of its own, so the model request holds
@@ -385,6 +420,8 @@ line and `BinaryContent` per attachment), on the step's message and on the root-
   - Root copy: `persistRootFlowInputs` already stores under the deterministic `rootFlowMessageID`
     inside the acknowledgement transaction, and its replay guard compares the complete parts
     (above), so a repeated acknowledgement does not store the root copy twice.
+  - Scope: this is the engine's own ingestion of rows already in its inbox. It adds no retry of the
+    sender, no byte outbox and no budget.
 - Delivery events carry no file content. `FlowRunEvent.Messages` holds a metadata-only projection
   of each delivered message: the `FlowSteeringMessage` fields as today, `attachments` omitted, and
   `attachmentDigest` (`omitempty`, D11) when the message had files. `ackStoredInbox` and
@@ -481,8 +518,9 @@ allow, it writes the existing placeholder.
 - Redaction does not apply to media bytes. Text redaction stays in place for every text part,
   including the D7 name line. The per-agent opt-in is the control, which is why media is not folded
   into `telemetry.generations`.
-- Logs on failure carry the MIME type, size, hash prefix and HTTP status, never the bytes or the
-  presigned URL.
+- Logs on failure carry only the shared contract's allowlisted diagnostics: the HTTP status, a
+  safe reason code (`register_failed`, `upload_failed`, `timeout`), the media type and the size.
+  They never carry the bytes, the file name, a hash, the presigned URL or Langfuse's error text.
 
 ### D9. Config and schema
 
@@ -516,7 +554,12 @@ When the engine cannot take input it has accepted from a chat (`QueueFlowMessage
 `routeSessionFlowInput`, on the text path and the file path, or the durable answer with files to
 the shown question cannot be committed, D4), it:
 
-- logs the full error at warn with the conversation, run and message ids, never the bytes;
+- logs one warning with bounded, allowlisted diagnostics only, as the shared contract lists them:
+  the status, the fixed `reason` code below, opaque correlation ids (conversation, run and message
+  ids), the file count, the media types and the sizes. It never logs raw error text from the store
+  or any other upstream, the request body, the text, file names, paths or file content; the error
+  is mapped to the reason code and dropped. The permitted full copies (inbox row, session history,
+  Langfuse) are unchanged;
 - sends no error text to the peer. The raw `"Could not queue flow input: "+err` reply is removed;
 - reports the failure as a machine-readable signal:
   - external relay peers (the C3 chat backend) get a new relay frame
@@ -531,6 +574,11 @@ the shown question cannot be committed, D4), it:
 
 The `undelivered` frame is the failure signal named in the cross-track contract. CD-6463 renders it;
 task 9.4 confirms the field names with that track.
+
+The same diagnostics rule covers the other operational warnings on this input path, which log
+`err` today: the warnings in `QueueFlowMessages` after the input was accepted (question-start
+reconciliation, question wakeup) and the media upload warnings of D8. They log a fixed reason code
+and the allowlisted fields, never the error text.
 
 ### D11. Retry identity for a single inbound with attachments
 
@@ -613,6 +661,22 @@ always sends an id. A forward retry without an id of text that answered a questi
 the agent has asked its next question, is routed as an answer to that question; the orchestrator
 retries within seconds (task 9.2), well before a model call usually ends with a new question.
 
+### Sender outcome and the receiver's recovery boundary
+
+The shared contract's sender bullets are Evolution's (CD-6463) and need no engine code here. After
+a crash with a missing verdict, Evolution persists the file message as `unconfirmed`, keeps its one
+counted budget reservation, answers a same-`client_msg_id` replay with that outcome without a second
+forward, shows the generic failure copy and fires an operational signal. The engine therefore
+receives no new inbound for such a message. What the engine has already accepted into its inbox it
+recovers itself, exactly once, by D6 (frozen group, delivery message id, acknowledgement
+transaction), without any retry from Evolution. The engine's retry identities keep their current
+scopes and are not widened to cover the sender: the 5-minute, process-memory inbound receipts
+(D11), the per-request reply receipts and durable `answerID`s, and the stored steering row's id and
+content check for as long as the run holds the row. "Delivered once" for a same-id retry in this
+change means a retry inside those scopes. No durable cross-track receipt or reconciliation is built
+in v1; it is an accepted follow-up, built only if the problem occurs in practice. CD-6518 stays
+`messageId` passthrough only.
+
 ### Agent-facing text this change adds or reuses
 
 The four engine strings of the cross-track contract: the unsupported-media-type note, the
@@ -678,9 +742,10 @@ stored `FollowUp` row as ordinary steering text.
   question", which CD-6463 and CD-6471 carry word for word.
 - **Resolved** — the raw text-steering failure reply (`Could not queue flow input: <err>`). Arne's
   standing rule settles it: never leak raw errors to the UI, show a generic "Piano has been alerted"
-  message, keep the full error in the logs. The engine sends no error text into the chat on the file
-  path or the text path; it logs the full error and reports the failure with the `undelivered` relay
-  frame (D10).
+  message, keep the failure in the logs. The shared contract bounds those logs to allowlisted
+  diagnostics. The engine sends no error text into the chat on the file path or the text path; it
+  logs the reason code and correlation ids, never raw error text, and reports the failure with the
+  `undelivered` relay frame (D10).
 - **Resolved** — the per-conversation attachment total. Evolution owns and enforces the
   per-conversation or per-run budget (CD-6463 D3). The engine does not evict or replace old files
   now, under Arne's rule to iterate and fix proven problems; this is revisited only when a real
