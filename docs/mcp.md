@@ -29,6 +29,15 @@ OpenCode extends its tool set with [Model Context Protocol](https://modelcontext
 
 A stdio server inherits OpenCode's environment minus the [tool environment deny list](tools.md#tool-environment); give it a denied value through its own `env` instead.
 
+### `$NAME` in headers and per-run secrets
+
+For HTTP and SSE servers, OpenCode resolves `$NAME` in header values whenever it builds a client for tool discovery or calls. It checks the current run's secrets first, then the server process environment. An unknown name stays literal. Outside MCP headers, `$NAME` stays literal too. See [environment references](config-env.md) for the separate `${NAME}` syntax that expands when configuration loads.
+
+- **Run secrets.** Clients can pass a `runSecrets` object on `POST /flow` to `opencode serve`. Each key must match `[A-Za-z_][A-Za-z0-9_]*`. Each string value must be 8 bytes to 8 KiB, and the JSON-encoded map can be at most 16 KiB. Invalid input returns HTTP 422 with error `invalid_run_secrets` and field `runSecrets`. The response can name the offending key and never echoes a value. The current run stays unchanged.
+- **Lifetime.** OpenCode uses these secrets only to resolve MCP headers. It keeps them in memory for the run, out of child process environments and session storage. When a run ends, OpenCode drops its secrets and closes its clients. Each accepted run replaces the previous set, including when it supplies no secrets. OpenCode discards discovery results that arrive after the secrets change. Pool workers report `runSecrets: true` in the `pool` block of `GET /global/health` and disable process dumps on Linux.
+- **Environment.** Header lookup can read the server's environment even if the [tool environment deny list](tools.md#tool-environment) hides a variable from child processes. To catch misplaced references, list variable names in `AGENT_MCP_HEADER_ENV`, separated by commas or newlines. At startup, OpenCode warns for each reference to a listed name outside MCP headers. The warning identifies the key path, such as `agents.build.prompt`, and omits the value. Loading continues. An empty or unset list disables this check.
+- **Redaction.** OpenCode replaces run secrets and environment values used in MCP headers with `[redacted]` in tool results, errors, discovered tool definitions, logs and debug output. It matches raw and JSON-escaped values longest first and skips values shorter than 8 bytes.
+
 ## Per-server tuning
 
 - `callToolTimeoutSeconds` — override the per-tool-call timeout (default 5 minutes). Raise it for slow servers.

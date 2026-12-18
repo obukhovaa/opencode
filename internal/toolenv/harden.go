@@ -19,8 +19,21 @@ import "os"
 // It returns the denied names it found and whether the process was hardened;
 // on platforms without the mechanism it never hardens.
 func HardenProcess() (names []string, hardened bool, err error) {
+	return hardenProcess(false)
+}
+
+// HardenProcessAlways is HardenProcess that marks the process non-dumpable
+// even when its environment holds nothing denied. A pool pod needs it: it
+// receives per-run secrets in POST /flow that live only
+// in its memory, so a tool of any run must never be able to read that
+// memory, whatever the boot environment holds.
+func HardenProcessAlways() (names []string, hardened bool, err error) {
+	return hardenProcess(true)
+}
+
+func hardenProcess(always bool) (names []string, hardened bool, err error) {
 	names = Present(os.Environ(), DenyList())
-	if len(names) == 0 {
+	if len(names) == 0 && !always {
 		return nil, false, nil
 	}
 	if err := setNonDumpable(); err != nil {

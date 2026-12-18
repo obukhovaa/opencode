@@ -60,3 +60,6 @@ changelog:
       - "^ignore:"
       - "^example:"
       - "^wip:"
+      # Omit subjects with bracketed issue keys or issue keys in merge branch names.
+      - '\[[A-Z]{2,8}-[0-9]+\]'
+      - 'Merge pull request .*[/_-][A-Z]{2,8}-[0-9]+\b'
