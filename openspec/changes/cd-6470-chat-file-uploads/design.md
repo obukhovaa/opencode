@@ -35,7 +35,20 @@ See proposal.md for the motivation. The current state the approach builds on:
 - Durable session-flow answers: `durableFlowReply` (`session_flow_questions.go`) commits the answer
   through `FlowRuns.AnswerQuestion`, which refuses with `ErrInputPending` (`queued_input_pending`)
   while targeted steering waits. Request-bound reply receipts (`question_reply.go`) digest
-  `questionReplyInput`, which carries no attachments.
+  `questionReplyInput`, which carries no attachments. `replyFlowQuestion` commits the durable
+  answer for the question the conversation shows (`tryFlowQuestionReply` ->
+  `TryHandleQuestionReply`) and for a buffered auto-answer (a question asked while an inbound
+  waits); it computes `answerID` from `DurableAnswer{Answers}` and calls `AnswerQuestion` with no
+  follow-up.
+- `routeRequestQuestionReply` (`native_flow_questions.go`) calls `replyRequest` for a non-durable
+  request only while `Questions.List()` still holds it, so after settlement a second reply on
+  `/router/inbound` never reaches `settledReplies` and is consumed without a check.
+- Steering delivery events: `ackStoredInbox` and `drainStoredInteraction` put the delivered
+  `FlowSteeringMessage`s into `FlowRunEvent.Messages`, which is stored as canonical JSON in
+  `conversation_flow_events` and published on SSE.
+- Untargeted steering reaches a step through its prompt. `agent.Run` stores the step's prompt
+  message outside the `AckInboxEvent` transaction, and the attempt loop re-sends the same prompt in
+  the same step session (`resolveSession` reuses an existing session id).
 - The external relay (`internal/bridge/external/relay.go`) has the frame kinds `message`, `ack`,
   `question`, `progress` and `delivered`. Progress frames carry tool failures, not input failures;
   no frame reports input the engine could not take.
@@ -84,7 +97,8 @@ The engine's machine-readable failure signal is the `undelivered` relay frame (D
   parts in order so the line can sit before its file; every message stored today converts to the
   same request as before. Langfuse media upload changes only the exported telemetry.
 - No removal of attachments from session history and no per-session size cap in the engine. The
-  per-conversation or per-run budget is Evolution's (CD-6463 D3).
+  per-conversation or per-run budget is Evolution's (CD-6463 D3) and covers Evolution-mediated
+  chats only (Risks).
 - No change to the orchestrator. Message batches (`messages`) still carry text only; files always
   arrive on a single text-and-attachments inbound.
 - No change to `POST /router/questions/{requestID}/reply`. It stays text and answers only.
@@ -137,7 +151,8 @@ Two process-wide bounds, both answered with the existing 429 body (`Retry-After:
 
 Worst case: 4 bodies in flight (40 MiB of JSON plus about 30 MiB decoded each, about 280 MiB) plus
 128 MiB held, about 410 MiB, independent of the number of sessions. The interactive inbox keeps its
-16-item cap per session on top. History loaded for a model call is outside both bounds (Risks).
+16-item cap per session on top. History loaded for a model call is outside both bounds; only
+Evolution-mediated chats bound it, through their per-chat budget (Risks).
 
 - Alternative: a waiting semaphore. Rejected: a waiting handler keeps its connection and body open,
   which is the memory this bound protects; 429 lets the orchestrator back off.
@@ -190,8 +205,10 @@ queued input.
   closed. Option matching never decides whether text with files answers: it only decides how the
   answer is recorded (below). When the inbound names no request and the conversation shows no
   pending question, there is nothing to answer, and the inbound is steering that carries its files
-  (D6) and closes no question. Files and no text are steering, which closes the shown question
-  unanswered.
+  (D6) and closes no question, also when a question of the run is live but not yet shown
+  ("Explicit targets through `QueueFlowMessages`" below). Files and no text are steering, which
+  closes the shown question unanswered or, request-bound, the addressed question, and never
+  another one.
 - **How the typed answer is recorded** (every path above, interactive and session flow,
   request-bound or not, non-durable or durable): text that selects an option by label or number,
   exactly as `parseQuestionAnswers` matches it today, records that option. Any other text is
@@ -226,12 +243,19 @@ without a recorded answer:
 - The follow-up never closes a question, is never an answer and has no id, so it is never
   acknowledged.
 
-**Durable session-flow questions.** When the answered question is durable (`durableFlowReply`,
-request-bound or the question the conversation shows), the answer and its files are committed together, in one
-transaction, so no failed write can leave an accepted answer without its files, and nothing goes
-through `QueueFlowMessages` (which would clear the target, or interrupt the question if it ran
-first):
+**Durable session-flow questions.** A durable answer is committed by one of two functions:
+`durableFlowReply` for a request-bound reply, and `replyFlowQuestion` for the question the
+conversation shows (`TryHandleQuestionReply`) and for the buffered answer (`popBufferedLocked`).
+All three callers pass the same optional follow-up, and both functions commit the answer and its
+files together, in one transaction, so no failed write can leave an accepted answer without its
+files, and nothing goes through `QueueFlowMessages` (which would clear the target, or interrupt
+the question if it ran first):
 
+- `replyFlowQuestion` takes the follow-up (`*question.FollowUp`, nil without files). On a durable
+  question it computes `answerID` from `DurableAnswer{Answers, AttachmentDigest}` (D11) and passes
+  the follow-up row to `AnswerQuestion`; on a non-durable question it passes the follow-up to
+  `Questions.Reply` (hand-off above). Without files the call, the payload and the `answerID` are
+  exactly as today.
 - `FlowRuns.AnswerQuestion` takes an optional follow-up `flowrun.Inbox` row and writes it in the
   same transaction as the durable answer. The row holds a `FlowSteeringMessage` with
   `FollowUp: true`, `TargetSessionID` and `TargetStepID` of the answered question's step, the text
@@ -241,18 +265,48 @@ first):
   `ErrInputPending` check, `pendingFlowQuestion` retargeting and the `before` hook skip it.
   `drainStoredInteraction` delivers it to the answering step right after the question's tool
   result, before the next model call.
-- When either write fails, the transaction rolls back: the question stays pending, the reply is
-  refused with `question_store_unavailable` and nothing is acknowledged, so the caller can retry.
-  A retry with the same text and files is a replay (D11); different files under the same request
-  id are a `reply_conflict`.
+- When either write fails, the transaction rolls back: the question stays pending, no answer and
+  no follow-up are stored, and nothing is acknowledged. `durableFlowReply` refuses with
+  `question_store_unavailable`, so the caller can retry. On the shown-question path the input is
+  not turned into steering (that would close the question it failed to answer); it is reported as
+  an input failure (D10), its receipt is removed and its reservation released, so a resend is
+  delivered. On the buffered path the item goes back to the head of the inbox with its files and
+  reservation, and the pending state is restored only while the request is live, as today.
+- Replay and conflict: `AnswerQuestion` compares the `answerID` on a question that is no longer
+  pending. The same answer and files are a replay: nothing is written again, the follow-up row,
+  whose id is derived from the request id and the attachment digest, is not stored twice, and the
+  caller treats the input as answered. The same request with other files is a conflict:
+  `durableFlowReply` refuses with `reply_conflict`; on the shown-question and buffered paths the
+  input is handled as if no question were pending (queued input with its files, D6), never as a
+  second answer.
 - **Files and no text on a durable question** (request-bound): `durableFlowReply` does not run
   answer normalization, which would refuse the empty text as `invalid_answer` and drop the files.
-  It queues the files through `QueueFlowMessages` as steering targeted at the pending question's
-  step, which closes the question with the unanswered tool result and delivers the files to that
-  step (the existing rule for queued steering). The steering id is derived, not minted:
+  It queues the files through `QueueFlowMessages` as steering targeted at the addressed
+  question's step ("Explicit targets through `QueueFlowMessages`" below), which closes that
+  question with the unanswered tool result and delivers the files to that step (the existing rule
+  for queued steering). The steering id is derived, not minted:
   `rb-<hex SHA-256 of the request id and the attachment digest>`, so a retry with the same files is a
   replay in the `GetInbox` check whether the question is still pending or already closed, and
   stores the files once. A failed queue is reported as D10 defines.
+
+**Explicit targets through `QueueFlowMessages`.** `QueueFlowMessages` today clears every `Target*`
+field and `NoQuestionRetarget` and targets the run's `pendingFlowQuestion`. Two callers need a
+target it keeps:
+
+- A request-bound files-only reply to a durable question passes its request id as the addressed
+  target (`FlowSteeringMessage.AddressedRequestID`, `omitempty`). `QueueFlowMessages` resolves
+  that request's durable question and targets its step and question; it never substitutes
+  another pending question, so Q1's reply cannot close Q2. The `GetInbox` replay check runs first,
+  so a retry with the same `rb-` id is a replay; otherwise, when the addressed question is no
+  longer pending, the reply is refused as the same reply without files is (`question_not_pending`)
+  and nothing is queued.
+- An inbound with attachments routed by `routeSessionFlowInput` while the conversation shows no
+  question carries the empty visible hint. `QueueFlowMessages` today treats an empty hint like no
+  hint, so a pending question that is not yet shown would be targeted and interrupted. For input
+  with attachments an empty hint sets `NoQuestionRetarget` explicitly: the message is untargeted,
+  interrupts no question and reaches the next step through the `before` hook (D6). A hidden or
+  newly asked question can never claim it. Text steering without attachments keeps today's
+  targeting; this change does not alter it.
 
 Alternatives considered:
 
@@ -308,9 +362,37 @@ line and `BinaryContent` per attachment), on the step's message and on the root-
   `user_steering` and now also collects their attachments, in queue order, as step attachments on
   the step context. The step runner passes them to `agent.Run(..., attachments...)`, so the step's
   first user message holds the prompt, then the name line and `BinaryContent` of each file.
-  `persistRootFlowInputs` stores the same parts on the root copy. `_flow_inbox_ids` is acknowledged
-  by `ackStoredInbox` only after that user message, with every part, is stored; today it is
-  acknowledged on the step's running state, which would acknowledge files that never arrived.
+  `persistRootFlowInputs` stores the same parts on the root copy. Today `_flow_inbox_ids` is
+  acknowledged on the step's running state, which would acknowledge files that never arrived; the
+  acknowledgement now follows the stored message. Moving the acknowledgement alone is not enough:
+  a crash between the store and the acknowledgement would leave the items unacknowledged, and the
+  recovered step would store the files a second time. Delivery therefore has a durable identity:
+  - The delivery message id is `steer-<hex SHA-256 of the run id, the step session id and the
+    ordered inbox ids>`. `agent.Run` takes it as an option and `createUserMessage` stores the
+    step's first user message under it. Before storing, `agent.Run` looks the id up in the step
+    session; when the message exists, it stores and delivers nothing again and the run continues
+    on the history that already holds the files.
+  - `ackStoredInbox` acknowledges the items through `AckInboxEvent` with an event id derived the
+    same way (today `uuid.NewString()`), so a repeated acknowledgement is a replay, not a second
+    event.
+  - Crash after the store, before the acknowledgement: `resolveSession` reuses the step session,
+    the `before` hook peeks the same unacknowledged items, derives the same id, finds the message,
+    and only the acknowledgement runs.
+  - Step-attempt retries: the attempt loop re-sends the prompt in the same session. Only the
+    attempt that stores the delivery message carries the attachments; a later attempt that finds
+    it stored sends its prompt without them, as a message of its own, so the model request holds
+    each file once.
+  - Root copy: `persistRootFlowInputs` already stores under the deterministic `rootFlowMessageID`
+    inside the acknowledgement transaction, and its replay guard compares the complete parts
+    (above), so a repeated acknowledgement does not store the root copy twice.
+- Delivery events carry no file content. `FlowRunEvent.Messages` holds a metadata-only projection
+  of each delivered message: the `FlowSteeringMessage` fields as today, `attachments` omitted, and
+  `attachmentDigest` (`omitempty`, D11) when the message had files. `ackStoredInbox` and
+  `drainStoredInteraction` build this projection before the event is serialized into
+  `conversation_flow_events` and before it is published on SSE, so neither form holds bytes,
+  `content` or base64. The projection is deterministic, so a replayed event with a derived id
+  matches its stored payload. The inbox row, the step's and the root conversation's stored
+  messages, and the Langfuse copies keep the full files.
 
 - Storage: a message of 20 MiB of files (the default maximum) becomes about 27 MiB of base64 in
   one `LONGTEXT` row. MySQL's
@@ -370,13 +452,18 @@ allow, it writes the existing placeholder.
 
 - Cache: (MIME type, SHA-256) -> media id, bounded LRU (1024 entries), process-wide. This is the
   uniqueness Langfuse uses (project, content type, SHA-256), so the same bytes sent with another
-  type are registered again under their own media id. Failures are not cached, so the next turn
-  retries. After a restart the cache is empty; the next turn re-registers, Langfuse answers with no
-  `uploadUrl`, and nothing is uploaded twice.
+  type are registered again under their own media id. The engine registers a key at most once
+  while it is cached, not once per process lifetime: once other files evict the entry, the next
+  turn that replays the file registers it again. Langfuse then answers with no `uploadUrl`, so the
+  bytes are not uploaded a second time. Failures are not cached, so the next turn retries. After a
+  restart the cache is empty and the same rule applies. No unbounded registry is kept; the bound
+  is the LRU's.
 - In-flight coordination: the ensure step is single-flight per (MIME type, SHA-256). Sessions run
   `processGeneration` concurrently, so two runs that hold the same file and both miss the cache
   share one registration instead of issuing two. The caller that finds no in-flight call leads;
-  the others wait for its result within the same total upload timeout. When the leader fails or
+  the others wait for its result within the same total upload timeout. This holds after an
+  eviction too: concurrent runs that re-register an evicted key share one registration. When the
+  leader fails or
   times out, every waiter writes the placeholder, nothing is cached, and the next turn that
   replays the file tries again.
 - The policy is checked on every lookup and render, not only before an upload. The cache is shared
@@ -425,8 +512,9 @@ Example (the C3 opt-in, after task 8.1):
 
 ### D10. Input failures reach the chat as a signal, never as text
 
-When the engine cannot take input it has accepted from a chat (today: `QueueFlowMessages` fails in
-`routeSessionFlowInput`, on the text path and the file path), it:
+When the engine cannot take input it has accepted from a chat (`QueueFlowMessages` fails in
+`routeSessionFlowInput`, on the text path and the file path, or the durable answer with files to
+the shown question cannot be committed, D4), it:
 
 - logs the full error at warn with the conversation, run and message ids, never the bytes;
 - sends no error text to the peer. The raw `"Could not queue flow input: "+err` reply is removed;
@@ -477,9 +565,13 @@ longer:
   for `inboundReplayWindow = 5 * time.Minute` (the TTL request-bound reply receipts already use).
   A matching inbound within the window answers 202 and is not enqueued, so an orchestrator forward
   retry after a lost 202 delivers the files once. For a key derived without an id, each receipt
-  also records the request id of the question its inbound answered, if any, and when a question
-  asked after the receipt was recorded is pending, the inbound is a new answer to that question and
-  is routed; an id needs no such exception, because the same id is the same message. The receipt
+  also records the request id of the question its inbound answered, if any. A match within the
+  window is routed as a new answer only when all three hold: the inbound has non-empty text, its
+  receipt records an earlier answered question, and a question asked after the receipt was
+  recorded is pending. Every other match is suppressed as a transport retry. That includes every
+  files-only inbound, so a files-only retry after a lost 202 never closes a newer question
+  unanswered, and text whose first delivery answered no question. An id needs no such exception,
+  because the same id is the same message and a new id is a deliberate resend. The receipt
   holds digests and ids only, never text or bytes. Task 9.2 confirms the orchestrator's retry span
   fits in the window.
 - A receipt whose inbound then fails to route (D10) is removed, so a resend after the `undelivered`
@@ -501,13 +593,25 @@ longer:
   a retry (same answer, same files) from a conflict, and the durable follow-up row id (D4) uses the
   same digest. The same request id with the same text and different files is `reply_conflict`,
   never a replay, on both paths and independently of the 5-minute receipt.
+- Request-bound replies on `/router/inbound` after settlement: `routeRequestQuestionReply`
+  consults the request-scoped settled receipt (`settledReplies`) before its live-request guard on
+  `Questions.List()`, so a reply for a request that has already settled reaches the receipt check
+  instead of being consumed silently. The lookup keeps today's scope: the receipt must match the
+  request id and the conversation's session (otherwise `session_mismatch`), and the peer passes
+  the conversation's existing authorization. The same digest is a replay and delivers nothing
+  again; another digest (other text or other files) is `reply_conflict`, reported exactly as a
+  refused request-bound reply without files is today, and its files are not delivered. A
+  files-only reply that closes its addressed request unanswered records a receipt too, with its
+  attachment digest. A settled request id never answers, closes or retargets a newer question;
+  without a receipt and without a live request the reply is refused as today, never routed on.
 
 Trade-offs: without a `messageId`, a person who sends the same file with the same text to the same
-session twice within 5 minutes, with no new question asked in between, gets the second one dropped;
-the agent already holds those bytes, so nothing is lost, and C3 never takes this path because it
-always sends an id. A forward retry without an id that arrives after the agent has asked its next
-question is routed as an answer to that question; the orchestrator retries within seconds (task
-9.2), well before a model call usually ends with a new question.
+session twice within 5 minutes gets the second one dropped, unless the first answered a question
+and a newer question is pending; a files-only resend within the window is always dropped. The
+agent already holds those bytes, so nothing is lost, and C3 never takes this path because it
+always sends an id. A forward retry without an id of text that answered a question, arriving after
+the agent has asked its next question, is routed as an answer to that question; the orchestrator
+retries within seconds (task 9.2), well before a model call usually ends with a new question.
 
 ### Agent-facing text this change adds or reuses
 
@@ -521,13 +625,19 @@ later wording change is agreed with it first. None of them ever reaches the clie
 
 - [Session history grows past the model's request limit] Files replay on every turn and are not
   stripped. Two 15 MB files in one session make a request of about 40 MB of base64, over the
-  provider's limit, and every later turn of that session fails. -> Evolution's per-chat file budget,
-  20 MiB for all files of one conversation or run together (CD-6463 D3), keeps a session below it. The engine does not evict or replace
-  old files; that is revisited only when a real session hits the provider limit.
+  provider's limit, and every later turn of that session fails. -> Evolution-mediated chats (the
+  Piano AI chat and the run chat) get Evolution's configured per-chat file budget, 20 MiB by
+  default for all files of one conversation or run together (CD-6463 D3), which keeps such a
+  session below the limit. Chats through the in-pod Slack and Telegram adapters never pass
+  through Evolution and get no per-chat budget: their history can exceed a provider's request
+  limit as files accumulate. This change keeps the supported adapters, the existing ingress and
+  in-flight limits (D1, D2) and history retention as they are, and the engine still does not evict
+  or replace old files. As already settled, that is revisited only when a real session hits the
+  provider limit.
 - [Pod memory] Bodies up to 40 MiB are read and decoded, and history with files is loaded for each
   model call. -> D2 bounds concurrent reads and decodes and holds a byte reservation until the bytes
-  leave memory, about 410 MiB in the worst case. Loaded history is bounded by Evolution's budget per
-  session, not by the engine.
+  leave memory, about 410 MiB in the worst case. Loaded history is bounded by Evolution's budget
+  only for Evolution-mediated chats, not by the engine; the history risk above covers the rest.
 - [MySQL `max_allowed_packet`] A large steering payload or message row is refused by the database.
   -> Task 7.3 checks the deployed value. A refused write fails the queue call, which D10 reports.
 - [Self-hosted Langfuse without media storage] Uploads fail and the placeholder shows. -> D8
@@ -537,8 +647,9 @@ later wording change is agreed with it first. None of them ever reaches the clie
 - [Orchestrator status for 413] The orchestrator may map 413 to `rejected` like 400. -> The chat
   backend validates limits before sending, so 413 means a limit drift between tracks. Task 9.2 checks
   the mapping.
-- [Same file sent twice within 5 minutes without a `messageId`] D11 drops the second copy unless a
-  new question was asked in between or the session was reset. -> The agent already has the file; the
+- [Same file sent twice within 5 minutes without a `messageId`] D11 drops the second copy unless
+  it has text, the first answered a question and a newer question is pending, or the session was
+  reset. -> The agent already has the file; the
   window only has to cover the orchestrator's retry. With a `messageId`, a new id is a new message.
 - [Rollout order] The retry identity and the failure correlation of C3's chat rely on c2-agent
   forwarding `messageId` (CD-6518). -> Chat upload settings stay off until it has landed.

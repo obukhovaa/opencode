@@ -27,13 +27,26 @@
   content is a retry, a new id with identical text and files is delivered, the same id with other
   content is routed on. Without one the key is derived from the peer, the binding generation (advanced
   by `/reset` and every other deletion of the binding), the text and `attachmentDigest`; that receipt
-  records the question its inbound answered, and a match is routed when a question asked after the
-  receipt is pending. A receipt whose inbound fails to route is removed. Tests: "Forward retry after
+  records the question its inbound answered, and a match is routed only when it has non-empty text,
+  its receipt records an earlier answered question and a question asked after the receipt is
+  pending; every other match, every files-only one included, is suppressed. A receipt whose inbound fails to route is removed. Tests: "Forward retry after
   a lost 202" with and without an id (both 202, delivered once); "Deliberate resend"; "Same id,
   different file"; a different file with the same text and no id is delivered; the same text and
   file as request-bound replies to two question ids answer both; "Resend after a reset"; "Same
-  answer and file for two questions"; a resend after an `undelivered` failure is delivered; the
+  answer and file for two questions"; "Files-only retry after a newer question" (Q2 stays pending
+  and is not closed unanswered); "Text retry whose first delivery answered no question"; a
+  same-id retry is suppressed and a new id with identical content is delivered when Q2 is pending;
+  a resend after an `undelivered` failure is delivered; the
   receipt never holds text or bytes; no `clientMsgId` is read.
+- [ ] 1.6 Request-bound replies on `/router/inbound` after settlement (D11): in
+  `routeRequestQuestionReply` consult `settledReplies` for the request id, within its session
+  scope and the conversation's existing authorization, before the `Questions.List()` live guard;
+  record a receipt with the attachment digest for a files-only reply that closes its request
+  unanswered. Tests: "Identical retry after settlement", "Changed attachment after settlement"
+  (`reply_conflict`, second PDF not delivered), "Identical retry after a files-only closure",
+  "Changed attachment after a files-only closure", "A settled request never reaches a newer
+  question", "Receipt from another session"; a reply without a receipt and without a live request
+  is refused as today.
 
 ## 2. Message parts and the inbox item
 
@@ -70,7 +83,7 @@
   `parseQuestionAnswers` keeps unmatched text for input with attachments); an inbound with
   attachments and no text closes the question with `unansweredQuestionNote` and follows it as a
   queued item; skip `wasRecentlyAnswered` for an inbound with attachments when no question is
-  pending; a single inbound's `messageId` never makes it an id-bearing item. Tests: "Typed text with a file is the answer", "Typed text with a file on a question that takes no free text", "Typed text with a file and a message id is the answer", "Files without text while a question is pending, with a message id", "Question asked while text and a file
+  pending; a single inbound's `messageId` never makes it an id-bearing item. Tests: "Typed text with a file is the answer", "Typed text with a file on a question that takes no free text", "Typed text with a file and a message id is the answer", "A transport message id is not a batch item id", "Transport id and batch item id share a value", "Files without text while a question is pending, with a message id", "Question asked while text and a file
   wait", and the scenarios of "Input with files and no answer SHALL reach the agent as queued input"
   and "Queued input with files SHALL keep every file and SHALL NOT be taken for a repeated click"
   (including "Yes, then Yes plus a PNG within 30 s").
@@ -88,23 +101,36 @@
   "Request-bound files without text", "Agent wakes on the answer" (the next model request holds the
   files even when the agent is released at once), "Answer lost to queued input" (no follow-up text
   is delivered, and the text and file arrive as queued input).
-- [ ] 3.4 Text and files on a durable session-flow question (D4), request-bound or the question
-  the conversation shows: `durableFlowReply` and `normalizeQuestionReply` record unmatched text as
+- [ ] 3.4 Text and files on a durable session-flow question (D4), on all three paths: request-bound
+  (`durableFlowReply`), the question the conversation shows (`TryHandleQuestionReply` ->
+  `replyFlowQuestion`) and the buffered answer (`popBufferedLocked` -> `replyFlowQuestion`).
+  `replyFlowQuestion` gains the optional `*question.FollowUp` and passes it, with the attachment
+  digest, to `AnswerQuestion` on a durable question and to `Questions.Reply` otherwise; both
+  callers in `question.go` pass the follow-up built from the inbound or buffered item.
+  `durableFlowReply` and `normalizeQuestionReply` record unmatched text as
   typed for input with attachments instead of refusing it as `invalid_answer`; extend `FlowRuns.AnswerQuestion` (SQLite and MySQL) to write the targeted `FollowUp`
   steering row in the same transaction as the answer; skip `FollowUp` rows in the `ErrInputPending`
-  check, in `pendingFlowQuestion` retargeting and in the `before` hook; refuse with
-  `question_store_unavailable` and roll back when either write fails. Add `AttachmentDigest` to
+  check, in `pendingFlowQuestion` retargeting and in the `before` hook; roll back when either write
+  fails and then: `durableFlowReply` refuses with `question_store_unavailable`, the shown-question
+  path reports the D10 failure signal and queues no steering, the buffered path puts the item back
+  at the head of the inbox with its files. Add `AttachmentDigest` to
   `questionReplyInput` and to `DurableAnswer` (`omitempty`), so the durable `answerID` covers the
-  files (D11). Tests: "Text and a file on a durable flow question", "Prose sent with a file to a durable question that
+  files (D11) on every path. Tests: "Text and a file on a durable flow question", "Prose sent with a file to a durable question that
   takes no free text", "Follow-up write fails on a durable flow question", "Retried request-bound reply" (CSV stored once), "Same durable reply,
-  different file" (`reply_conflict` after the 5-minute receipt has expired), and the `answerID` of an answer without files is unchanged.
+  different file" (`reply_conflict` after the 5-minute receipt has expired), "Shown durable
+  question answered with a file", "Shown durable question, follow-up write fails", "Buffered
+  answer with a file on a durable question", "Buffered durable answer, write fails", "Durable
+  answer replayed" (on each path), and "Durable answer without files keeps its identity".
 - [ ] 3.5 Files and no text in a request-bound reply to a durable question (D4): `durableFlowReply`
   skips answer normalization and queues the files through `QueueFlowMessages` as steering targeted
-  at the pending question's step, with the id `rb-<hex SHA-256 of the request id and the attachment
+  at the addressed question's step, passing the request id as `AddressedRequestID` so
+  `QueueFlowMessages` keeps that target instead of choosing `pendingFlowQuestion` (D4, "Explicit
+  targets through `QueueFlowMessages`"), with the id `rb-<hex SHA-256 of the request id and the attachment
   digest>`. Tests: "Request-bound files without text on a durable flow question" (no
   `invalid_answer`, the step's tool result states that the user has not answered, and the PDF
   follows it); "Retried request-bound files without text on a durable flow question" (a retry while
-  the question is pending and one after it closed store the files once).
+  the question is pending and one after it closed store the files once); "Files without text
+  addressed to a question the conversation does not show" (Q1 closed, Q2 untouched).
 
 ## 4. Session-flow steering
 
@@ -130,21 +156,40 @@
   text as its answer, recorded as D4 "How the typed answer is recorded" defines, and the files as
   the follow-up (3.3, or 3.4 on a durable question). No other pending question is answered or
   closed. With no request named and no question shown, the input is steering with its files that
-  closes no question. Files without text stay steering with their files; prose without files stays
+  closes no question: for input with attachments an empty visible hint sets `NoQuestionRetarget`
+  explicitly in `QueueFlowMessages`, so a live but hidden question cannot claim it; text steering
+  without attachments keeps today's targeting. Files without text stay steering with their files; prose without files stays
   steering as today. Tests: "Option number sent with a file", "Prose sent with a file", "Prose sent
   with a file to a question that takes no free text" (the regression: answered as typed, the PNG
   follows at once, no steering queued), "Two pending questions", "Request id names a question the
-  conversation does not show", "Files without text on a pending flow question".
+  conversation does not show", "Files without text on a pending flow question", "No question
+  shown while one is live", "Files without text while no question is shown".
 - [ ] 4.4 Untargeted steering with files (D6): the `before` hook collects the attachments of
   untargeted items as step attachments, the step runner passes them to `agent.Run`, the root copy
-  holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Test:
-  "Files-only steering reaches the next step" (no pending question, files only, acknowledged after
-  the message is stored; a failure before storing leaves the item queued).
+  holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Give the
+  delivery a durable identity: `agent.Run` takes the delivery message id `steer-<hex SHA-256 of the
+  run id, the step session id and the ordered inbox ids>`, looks it up in the step session before
+  storing and stores nothing again when it exists; `ackStoredInbox` uses an event id derived the
+  same way; a later attempt of the same step sends its prompt without the attachments once the
+  delivery message is stored. Tests: "Files-only steering reaches the next step" (no pending
+  question, files only, acknowledged after the message is stored; a failure before storing leaves
+  the item queued); "Crash between storing and acknowledging" (stop after the store, recover, the
+  step session, the model request and the root copy hold the PDF once); "Step attempt retried"
+  (the CSV once in the session and in the retry's model request); "Targeted steering after a
+  crash".
 - [ ] 4.5 Report a failed `QueueFlowMessages` as D10 defines: log the full error, remove the
   `"Could not queue flow input: "` reply, send the `undelivered` relay frame, with the single
   inbound's `messageId` or the batch's item ids in `messageIds`, to external peers and the generic
   copy to in-pod adapters. Tests: "Steering store refuses the write", "Slack peer", "Single inbound
   without an id", "Batch"; no error text in any frame or message.
+- [ ] 4.6 Metadata-only delivery events (D6): `ackStoredInbox` and `drainStoredInteraction` build
+  `FlowRunEvent.Messages` from a projection of each `FlowSteeringMessage` without `Attachments`,
+  with `attachmentDigest` when it had files, before the event is serialized into
+  `conversation_flow_events` and before it is published on SSE. The inbox row, the stored step and
+  root messages and Langfuse keep the full files. Tests: "Stored delivery event" (the DB event
+  payload holds no attachment `content` or base64), "Published delivery event" (the SSE event holds
+  none and equals the stored one), "Replayed delivery event" (no `ErrConflict`); the step's
+  stored user message still holds the bytes.
 
 ## 5. Config and schema
 
@@ -166,13 +211,17 @@
 - [ ] 6.3 Add `ShouldUploadMedia(agentID)` (D8 gate) and check it on every cache lookup and render
   for the run's agent. Tests: the four scenarios of "Media upload SHALL be opt-in per agent",
   including "Another agent replays an uploaded file".
-- [ ] 6.4 Add the (MIME type, SHA-256) -> media id LRU and the ensure step after `startRunTrace` and after an
+- [ ] 6.4 Add the bounded (MIME type, SHA-256) -> media id LRU (1024 entries, no other registry)
+  and the ensure step after `startRunTrace` and after an
   inbox drain, bounded by `uploadTimeoutSeconds` and single-flight per (MIME type, SHA-256) so
-  concurrent runs share one registration; set the trace input again with media lines (replacing
+  concurrent runs share one registration; a key is registered at most once while cached and may be
+  registered again after eviction, relying on Langfuse to answer without `uploadUrl` for stored
+  content; set the trace input again with media lines (replacing
   `[attachments only: N part(s)]` for uploaded files). Tests: "Brand book in the first turn",
   "Replay on a later turn", "Same file sent twice", "Same bytes with a different type", "Slow
-  upload", "Two runs hold the same file at once", "The leading registration fails", and a failed
-  upload retried on the next turn.
+  upload", "Two runs hold the same file at once", "The leading registration fails", "Registered
+  again after eviction" (a second registration, no second `PUT`), "Two runs re-register an
+  evicted file at once", and a failed upload retried on the next turn.
 - [ ] 6.5 Write `<name>: <token>` in `langfuse_io.go` on a cache hit and keep the placeholder on a
   miss. Test: "Model request unchanged" (provider request equal with the policy on and off).
 

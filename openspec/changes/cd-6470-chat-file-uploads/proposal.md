@@ -28,9 +28,12 @@ gaps stop the files on the other paths or hide them from the people who debug th
   retry receipt on it: the same id is a transport retry and delivers the files once, a new id with
   identical text and files is a deliberate resend and is delivered again, and a different file under
   the same id is a conflict, not a replay. Without an id the retry identity is derived from the peer,
-  the text and the (type, SHA-256) of the files, as before. Chat upload settings stay off until
-  CD-6518 has landed.
-- A request-bound inbound reply (`questionRequestId`) may carry attachments.
+  the text and the (type, SHA-256) of the files, as before; a files-only retry inside the window
+  stays suppressed even when the agent has asked a newer question. Chat upload settings stay off
+  until CD-6518 has landed.
+- A request-bound inbound reply (`questionRequestId`) may carry attachments. A reply for a request
+  that has already settled meets that request's receipt: an identical retry is a replay and a
+  reply with other text or files is a `reply_conflict`; it never reaches a newer question.
 - Typed text with files counts as the answer (Arne's decision, shared with CD-6463 and CD-6471):
   on a pending question the text answers, with or without `questionRequestId` or `messageId`, and
   in a session flow too, on the request it names or the question the chat shows; text that selects
@@ -38,15 +41,22 @@ gaps stop the files on the other paths or hide them from the people who debug th
   and never as an unanswered closure; and the files reach
   the agent as a user message right after the answer. The
   answer and its files are handed over together, so the agent never wakes on the answer without
-  them. On a durable session-flow question they are committed in one transaction. A message with
-  files and no text does not answer the question: the question closes as unanswered and the agent
-  reads the files, as queued input does today. Input buffered between questions keeps its files.
+  them. On a durable session-flow question they are committed in one transaction, whether the
+  reply names the request, answers the question the chat shows or was buffered. A message with
+  files and no text does not answer the question: the addressed or shown question, and no other,
+  closes as unanswered and the agent reads the files, as queued input does today. With no
+  question shown, input with files closes no question. Input buffered between questions keeps its
+  files.
 - Session-flow steering carries files on every delivery path, including steering that waits for
-  the next step. The fixed refusal sentence is removed. A failure to queue chat input is logged and
+  the next step. Each delivery has a durable identity, so a crash before the acknowledgement or a
+  retried step attempt never stores the files twice, and flow delivery events carry message
+  metadata, never file bytes. The fixed refusal sentence is removed. A failure to queue chat input is logged and
   reported as an `undelivered` relay frame that lists the failed input's `messageId`; no engine
   error text reaches the chat.
 - New per-agent policy `telemetry.media`. When it allows the agent, every file in a user message is
-  uploaded to Langfuse media once, de-duplicated by (content type, SHA-256). The trace input and the generation input
+  registered with Langfuse media, de-duplicated by (content type, SHA-256): at most once while the
+  bounded cache holds it, with concurrent runs sharing one registration, and its bytes uploaded
+  once. The trace input and the generation input
   show a Langfuse media token with the file name in place of the `[binary attachment: ...]`
   placeholder. The placeholder stays as the fallback when an upload fails or the policy is off.
 - The file name of an attachment is kept on the stored message part, so telemetry can show it, and
@@ -86,7 +96,11 @@ gaps stop the files on the other paths or hide them from the people who debug th
   the same commit.
 - Docs: `docs/bridge.md`, `docs/telemetry.md`.
 - Storage: no migration. Steering payloads and session messages already hold attachment bytes as
-  JSON; they now hold larger ones.
+  JSON; they now hold larger ones. Flow delivery events hold no attachment bytes.
+- Session history: Evolution's per-chat file budget covers the chats Evolution mediates. History
+  of chats through the in-pod Slack and Telegram adapters has no per-chat budget and can exceed a
+  provider's request limit as files accumulate (design Risks); the engine adds no budget or
+  eviction, as already settled.
 - External: the orchestrator needs no change; it already forwards `attachments` on external inbound.
   Self-hosted Langfuse must have media upload enabled; until it does, uploads fail and the
   placeholder is shown. This is tracked as an open task, not a precondition for merging.

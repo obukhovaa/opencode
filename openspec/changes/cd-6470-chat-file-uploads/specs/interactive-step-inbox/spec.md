@@ -18,6 +18,51 @@ An inbound without message ids (a typed message, a button click or a suggestion 
 - **THEN** "Approve" is Q's answer and Q is not closed as unanswered
 - **AND** the next model request ends with Q's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
 
+### Requirement: Queued input SHALL never answer a question
+
+Input that carries a batch item id (of a `messages` item, kept on its inbox item) SHALL never become a question's answer; a single inbound's top-level `messageId` is not such an id. When such input arrives while a question is pending, or a question is asked while it waits, the bridge SHALL close the question as unanswered, telling the agent the user has not answered and sent messages, and the input SHALL follow that result. Input with only already delivered ids SHALL NOT close a question.
+
+#### Scenario: Queued batch arrives while a question is pending
+- **WHEN** a batch of M1 and M2 (with ids) arrives while question Q is pending
+- **THEN** Q's tool result states that the user has not answered and sent messages, followed by user messages M1 and M2
+- **AND** neither M1 nor M2 is recorded as Q's answer
+
+#### Scenario: Question asked while queued input waits
+- **WHEN** the agent asks question Q while the inbox holds M1 (with an id)
+- **THEN** Q is closed as unanswered without being shown to the peers, and M1 follows Q's result as a user message
+
+#### Scenario: Only repeats arrive while a question is pending
+- **WHEN** a batch whose ids were all delivered earlier in the run arrives while Q is pending
+- **THEN** Q stays pending and the ids are acknowledged again
+
+#### Scenario: A transport message id is not a batch item id
+- **WHEN** a single inbound with top-level `messageId` "m-3" carries text "Approve" and one PNG while question Q is pending
+- **THEN** the inbound is not queued input with an id: "Approve" is Q's answer and the PNG follows it
+- **AND** Q is not closed as unanswered
+
+### Requirement: Each message id SHALL reach the agent at most once per run
+
+The bridge SHALL remember, per bound run peer, the batch item ids it has delivered to the agent, across the run's steps. An id delivered before SHALL be skipped and still acknowledged as delivered. The memory MAY be lost on a pod restart. A single inbound's top-level `messageId` SHALL NOT enter this memory; the inbound route's retry identity deduplicates it.
+
+#### Scenario: Re-sent batch after a lost acknowledgement
+- **GIVEN** M1 (id a) was delivered in step S1 and its acknowledgement was lost
+- **WHEN** the sender re-sends M1 during step S2 of the same run
+- **THEN** M1 is not stored again and id a is acknowledged as delivered
+
+#### Scenario: Retry while persistence is in progress
+- **WHEN** a sender re-sends M1 after it is drained but before persistence and delivery bookkeeping finish
+- **THEN** the retry is not queued again and no acknowledgement is sent before persistence succeeds
+- **AND** if persistence fails, M1 remains unacknowledged and a later retry can be queued
+
+#### Scenario: Independent peers use the same id
+- **WHEN** two bound peers each send a distinct message with id a to the same session
+- **THEN** both messages are queued and delivered in order, with deduplication scoped to each originating peer
+
+#### Scenario: Transport id and batch item id share a value
+- **GIVEN** a single inbound with top-level `messageId` "a", text "Approve" and one PNG answered question Q
+- **WHEN** a batch item with id "a" from the same peer arrives later in the run
+- **THEN** the batch item is delivered, because the transport id was never recorded as a delivered batch item id
+
 ## ADDED Requirements
 
 ### Requirement: Typed text sent with files SHALL be recorded as typed
@@ -119,7 +164,7 @@ An inbound that names `questionRequestId` and carries attachments SHALL reach th
 
 ### Requirement: A durable flow question SHALL commit its answer and files together
 
-When text with attachments answers a durable session-flow question, the answer and its files SHALL be committed together. When either cannot be stored, the question SHALL stay pending, the reply SHALL be refused and neither SHALL be recorded. The same request with the same text and different attachments SHALL be refused as a conflict, never accepted as a replay.
+When text with attachments answers a durable session-flow question, by request, as the shown question or from buffered input, the answer and its files SHALL be committed together. When either cannot be stored, the question SHALL stay pending and neither SHALL be recorded. The same request with the same text and attachments SHALL be a replay that stores nothing again; with different attachments it SHALL be a conflict, never a replay. An answer without files SHALL keep today's answer identity.
 
 #### Scenario: Text and a file on a durable flow question
 - **WHEN** an inbound names `questionRequestId` R of a pending durable session-flow question Q and carries text "Here it is" and one CSV attachment
@@ -135,6 +180,34 @@ When text with attachments answers a durable session-flow question, the answer a
 - **GIVEN** a request-bound reply for R with text "Here it is" and a CSV answered durable question Q more than 5 minutes ago
 - **WHEN** a reply for R with the same text and a different CSV arrives
 - **THEN** it is refused with `reply_conflict` and the second CSV is not stored
+
+#### Scenario: Shown durable question answered with a file
+- **GIVEN** a durable session-flow question Q is pending and the conversation shows it
+- **WHEN** a client sends text "Here it is" and one CSV, without `questionRequestId`
+- **THEN** Q's answer "Here it is" and the follow-up holding the CSV are committed in one transaction
+- **AND** the answering step's next model request ends with Q's tool result followed by that follow-up
+
+#### Scenario: Shown durable question, follow-up write fails
+- **WHEN** the same input arrives and the store fails to write the follow-up
+- **THEN** the transaction rolls back, Q stays pending with no answer recorded, and no steering is queued for the input
+- **AND** the chat receives the failure signal, never error text, and a resend after the store recovers answers Q and delivers the CSV once
+
+#### Scenario: Buffered answer with a file on a durable question
+- **GIVEN** an inbound with text "Yes" and one JPEG waits in the inbox
+- **WHEN** the agent asks durable question Q
+- **THEN** "Yes" is Q's answer and the follow-up holding the JPEG is committed with it in one transaction
+
+#### Scenario: Buffered durable answer, write fails
+- **WHEN** the same buffered answer cannot be committed
+- **THEN** Q stays pending with no answer recorded, and the input stays at the head of the inbox with its JPEG
+
+#### Scenario: Durable answer replayed
+- **WHEN** the same answer with the same CSV is committed again for Q, on any of these paths
+- **THEN** it is a replay: the follow-up is not stored again and the CSV reaches the step once
+
+#### Scenario: Durable answer without files keeps its identity
+- **WHEN** a durable question is answered with text and no attachment
+- **THEN** its answer id equals the id the same answer had before this change
 
 ### Requirement: The model SHALL see each attachment's name directly before the attachment
 

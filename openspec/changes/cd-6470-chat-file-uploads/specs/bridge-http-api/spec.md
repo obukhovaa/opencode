@@ -92,7 +92,7 @@ For an inbound with attachments, a `messageId` and no `questionRequestId`, a sec
 
 ### Requirement: An inbound with attachments and no message id SHALL keep a content-derived retry identity
 
-The engine SHALL derive the identity of an inbound with attachments, without `messageId` and without `questionRequestId`, from its peer, the peer's binding, its text and the ordered (MIME type, SHA-256) of its attachments, and SHALL NOT use `clientMsgId`. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless a question asked since the first is pending. A resend after that window SHALL be delivered.
+The engine SHALL derive the identity of an inbound with attachments, without `messageId` and without `questionRequestId`, from its peer, the peer's binding, its text and the ordered (MIME type, SHA-256) of its attachments, never from `clientMsgId`. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless it has text, the first answered a question, and a question asked since then is pending. A resend after that window SHALL be delivered.
 
 #### Scenario: Forward retry after a lost 202
 - **WHEN** the orchestrator posts the same inbound without an id, with text "Prices" and a CSV twice within a minute
@@ -101,6 +101,17 @@ The engine SHALL derive the identity of an inbound with attachments, without `me
 #### Scenario: Same answer and file for two questions
 - **WHEN** a person answers question Q1 with text "Yes" and a PNG, and within 5 minutes answers the later question Q2 with the same text and PNG
 - **THEN** both are answered and Q2 does not stay pending
+
+#### Scenario: Files-only retry after a newer question
+- **GIVEN** an inbound without an id, with one PNG and no text, was accepted while question Q1 was pending, closed Q1 as unanswered, and its 202 was lost
+- **WHEN** the agent then asks question Q2 and the orchestrator retries the same inbound within 5 minutes
+- **THEN** the retry is answered with 202 and suppressed as a transport retry
+- **AND** Q2 stays pending, neither answered nor closed as unanswered, and the PNG reaches the session once
+
+#### Scenario: Text retry whose first delivery answered no question
+- **GIVEN** an inbound without an id, with text "Prices" and a CSV, was accepted while no question was pending, and its 202 was lost
+- **WHEN** the agent then asks question Q and the orchestrator retries the same inbound within 5 minutes
+- **THEN** the retry is suppressed and Q stays pending
 
 #### Scenario: Resend after a reset
 - **WHEN** a person sends text "Prices" and a CSV, resets the conversation, and sends the same text and CSV within 5 minutes
@@ -123,6 +134,39 @@ Duplicate and conflict checks on stored steering, on request-bound reply receipt
 #### Scenario: Same request-bound reply, different file
 - **WHEN** a request-bound reply for request R with text "Here it is" and a PDF was settled, and a reply for R with the same text and a different PDF arrives
 - **THEN** the second reply is refused with `reply_conflict`
+
+### Requirement: A request-bound inbound reply SHALL meet its settled receipt before the live-request check
+
+On `POST /router/inbound`, a reply naming a settled request SHALL be checked against its settled receipt before any live-request check, within the receipt's request and session scope and the conversation's existing authorization. The same text and attachments SHALL be a replay that delivers nothing again. Other text or attachments SHALL be refused as `reply_conflict` and SHALL NOT be delivered. A files-only reply that closes its request unanswered SHALL record a receipt too.
+
+#### Scenario: Identical retry after settlement
+- **GIVEN** an inbound reply for non-durable request R with text "Here it is" and a PDF settled R
+- **WHEN** the orchestrator posts the same reply again within 5 minutes
+- **THEN** it is a replay: no second answer is recorded and the PDF reaches the session once
+
+#### Scenario: Changed attachment after settlement
+- **GIVEN** the same reply settled R
+- **WHEN** an inbound reply for R with text "Here it is" and a different PDF arrives within 5 minutes
+- **THEN** it is refused with `reply_conflict` and the second PDF is not delivered
+
+#### Scenario: Identical retry after a files-only closure
+- **GIVEN** an inbound reply for R with one PNG and no text closed R as unanswered
+- **WHEN** the same reply is posted again within 5 minutes
+- **THEN** it is a replay and the PNG reaches the session once
+
+#### Scenario: Changed attachment after a files-only closure
+- **GIVEN** the same files-only reply closed R as unanswered
+- **WHEN** an inbound reply for R with a different PNG and no text arrives within 5 minutes
+- **THEN** it is refused with `reply_conflict` and the second PNG is not delivered
+
+#### Scenario: A settled request never reaches a newer question
+- **GIVEN** a reply settled R and the agent has since asked question Q2
+- **WHEN** a reply for R arrives, identical or changed
+- **THEN** Q2 stays pending, neither answered nor closed
+
+#### Scenario: Receipt from another session
+- **WHEN** a reply names R from a conversation whose session differs from the one R's receipt records
+- **THEN** it is refused as `session_mismatch` and nothing is delivered
 
 ### Requirement: A request-bound inbound reply MAY carry attachments
 

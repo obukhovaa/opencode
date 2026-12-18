@@ -30,9 +30,9 @@ The engine SHALL check the policy for the current run's agent on every lookup of
 - **THEN** the generation input of `coder`'s call shows `[binary attachment: application/pdf, <N> bytes]` and no media token
 - **AND** no media request is made for that run
 
-### Requirement: Each attachment SHALL be registered and uploaded at most once per process
+### Requirement: Each attachment SHALL be registered at most once while cached and its bytes uploaded at most once
 
-When the policy allows it, the engine SHALL register each attachment of a new user message with the Langfuse media API (MIME type, byte length, SHA-256) and upload the bytes to the returned URL, unless the API reports the content as stored. It SHALL register the same content at most once per process, keyed by (MIME type, SHA-256), reuse the media id on later turns, and register the same bytes with another MIME type separately.
+When the policy allows it, the engine SHALL register each attachment of a new user message with the Langfuse media API (MIME type, byte length, SHA-256) and upload the bytes to the returned URL, unless the API reports the content as stored. While a (MIME type, SHA-256) key is in the bounded media cache, the engine SHALL NOT register it again and SHALL reuse its media id. After the key is evicted it MAY register it again. The same bytes with another MIME type SHALL be registered separately.
 
 #### Scenario: Replay on a later turn
 - **WHEN** the next turn's model call replays the session history with that PDF in it
@@ -46,6 +46,17 @@ When the policy allows it, the engine SHALL register each attachment of a new us
 - **WHEN** a session sends a file as `text/csv` and later sends the same bytes as `text/plain`
 - **THEN** the engine registers the second attachment with the media API under `text/plain`
 - **AND** the second reference is `@@@langfuseMedia:type=text/plain|id=<second mediaId>|source=bytes@@@`, not the first media id
+
+#### Scenario: Registered again after eviction
+- **GIVEN** an allowed session registered `brand-book.pdf`, and enough other files have since been registered in this process to evict its key from the bounded media cache
+- **WHEN** a later turn replays the same PDF
+- **THEN** the engine registers the PDF with the media API again, the API reports the content as stored, and the bytes are not uploaded a second time
+- **AND** the generation input holds a media token for the PDF
+
+#### Scenario: Two runs re-register an evicted file at once
+- **GIVEN** the key of a PDF was evicted from the media cache
+- **WHEN** two allowed runs replay that PDF and reach the ensure step before either finishes
+- **THEN** one registration is made and both generation inputs hold the same media token
 
 ### Requirement: Concurrent runs SHALL share one registration of the same content
 

@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Bound questions and steering
-Child-step questions SHALL reach only authorized peers of the owning conversation while preserving the requesting session and question identity. Explicit question replies SHALL answer that question; other messages SHALL queue as ordered steering for the next step or iteration boundary. When a question is pending, queued steering SHALL instead close it as unanswered and be delivered to that same step at the interaction boundary, without inventing an answer.
+Child-step questions SHALL reach only authorized peers of the owning conversation while preserving the requesting session and question identity. Explicit question replies SHALL answer that question; other messages SHALL queue as ordered steering for the next step or iteration boundary. When a question is pending, queued steering without attachments SHALL instead close it as unanswered and be delivered to that same step at the interaction boundary, without inventing an answer.
 
 #### Scenario: Real-time question from a child step
 
@@ -9,7 +9,7 @@ Child-step questions SHALL reach only authorized peers of the owning conversatio
 
 External message IDs SHALL be acknowledged as delivered only after their delivery is committed.
 
-Typed text sent with attachments while a question is pending is the one exception to steering: it answers, as "Typed text with attachments SHALL answer a pending flow question" defines.
+Input with attachments targets one explicit question, as "Input with attachments SHALL target one explicit question" defines: typed text with attachments answers its target, attachments without text close only their target as unanswered, and input without a target closes no question.
 
 **Example**
 - **WHEN** an unbound child step asks a question
@@ -60,9 +60,9 @@ When an inbound with text and attachments reaches a conversation with an active 
 - **WHEN** a client sends one PDF and no text while a session-flow question is pending
 - **THEN** the question is closed as unanswered and the same step receives a user message holding the line naming the PDF and the PDF
 
-### Requirement: Typed text with attachments SHALL target one explicit question
+### Requirement: Input with attachments SHALL target one explicit question
 
-The target question of an inbound with text and attachments SHALL be the request its `questionRequestId` names. Without one, it SHALL be the session-flow question that conversation shows as pending, the question its steering would close. Such input SHALL NOT answer or close any other pending question. When it names no request and the conversation shows no pending question, it SHALL be steering that carries its attachments, and SHALL close no question.
+The target of an inbound with attachments SHALL be the request its `questionRequestId` names or, without one, the session-flow question the conversation shows as pending. With text the target SHALL be answered; without text it SHALL be closed as unanswered. No other pending question SHALL be answered or closed. With no request named and no question shown, the input SHALL be steering with its attachments and SHALL close no question, even while a question is live but not shown.
 
 #### Scenario: Two pending questions
 - **GIVEN** questions Q1 and Q2 of the conversation's session flow are pending and the conversation shows Q2
@@ -75,6 +75,23 @@ The target question of an inbound with text and attachments SHALL be the request
 - **WHEN** an inbound names `questionRequestId` R1 and carries text "Here it is" and a PDF
 - **THEN** "Here it is" is Q1's answer and the PDF follows it
 - **AND** Q2 stays pending, neither answered nor closed
+
+#### Scenario: Files without text addressed to a question the conversation does not show
+- **GIVEN** durable questions Q1 and Q2 of the conversation's session flow are pending, the conversation shows Q2, and Q1 has request id R1
+- **WHEN** an inbound names `questionRequestId` R1 and carries one PDF and no text
+- **THEN** Q1 is closed as unanswered and Q1's step receives a user message holding the line naming the PDF and the PDF
+- **AND** Q2 stays pending, neither answered nor closed
+
+#### Scenario: No question shown while one is live
+- **GIVEN** question Q of the conversation's session flow is live but the conversation shows no question
+- **WHEN** a client sends text "Use our new logo" and a PNG, without `questionRequestId`
+- **THEN** Q is neither answered nor closed as unanswered
+- **AND** the input is queued as untargeted steering holding "Use our new logo" and the PNG
+
+#### Scenario: Files without text while no question is shown
+- **GIVEN** question Q of the conversation's session flow is live but the conversation shows no question
+- **WHEN** a client sends one PDF and no text, without `questionRequestId`
+- **THEN** Q stays pending and the PDF is queued as untargeted steering
 
 ### Requirement: Steering SHALL carry attachments
 
@@ -91,7 +108,7 @@ Input with attachments that reaches a conversation with an active session flow a
 
 ### Requirement: Delivered steering SHALL store every attachment once
 
-When steering is delivered, targeted at a pending question's step or untargeted to the next step, the step's stored user message and its root-conversation copy SHALL hold the text, when there is any, and, for every attachment in the order received, the line naming the file followed by the attachment, with no empty text part. Steering SHALL be acknowledged only after that message, with every attachment, is stored. A retried delivery of the same steering SHALL NOT store its attachments twice.
+When steering is delivered, to a pending question's step or to the next step, the step's stored user message and its root-conversation copy SHALL hold the text, if any, then, for each attachment in order, the line naming the file and the attachment, with no empty text part. Each delivery SHALL have a durable identity checked before the step stores its message, so a repeated delivery stores its attachments once. Steering SHALL be acknowledged only after the message is stored.
 
 #### Scenario: Files-only steering reaches the next step
 - **GIVEN** no question is pending and a session flow's step is running
@@ -99,6 +116,22 @@ When steering is delivered, targeted at a pending question's step or untargeted 
 - **THEN** the next step's first user message holds its prompt, the line naming the PDF and the PDF
 - **AND** the root conversation's copy of the steering holds the same PDF
 - **AND** the steering is acknowledged only after that user message is stored
+
+#### Scenario: Crash between storing and acknowledging
+- **GIVEN** untargeted steering with one PDF and no text was delivered, the next step's first user message holding the PDF was stored, and the pod stopped before the steering was acknowledged
+- **WHEN** the run recovers and the step runs again in its session
+- **THEN** the step session holds the PDF once and the model request holds it once
+- **AND** the root conversation's copy holds it once and the steering is then acknowledged
+
+#### Scenario: Step attempt retried
+- **GIVEN** a step received untargeted steering with a CSV in its first user message, and its first attempt failed
+- **WHEN** the step's next attempt runs in the same session
+- **THEN** the attempt's prompt carries no attachment, the session holds the CSV once, and the attempt's model request holds it once
+
+#### Scenario: Targeted steering after a crash
+- **GIVEN** files-only steering targeted at a pending question's step was stored on the step and the pod stopped before it was acknowledged
+- **WHEN** the run recovers and drains the step's stored interaction again
+- **THEN** the step and the root conversation each hold the file once
 
 #### Scenario: Retried file steering
 - **WHEN** the orchestrator forwards the same single inbound with `messageId` "m-7", text "Prices" and a CSV twice, because the first 202 was lost
@@ -117,9 +150,26 @@ When steering is delivered, targeted at a pending question's step or untargeted 
 - **WHEN** a stored steering message and a new one have the same id and text but different attachments
 - **THEN** the new one is refused as a conflict and is not treated as a replay
 
+### Requirement: Flow delivery events SHALL carry no attachment content
+
+A flow event that reports delivered steering SHALL carry a metadata-only copy of each message, without the attachment bytes, `content` or base64, both in `conversation_flow_events` and on SSE. It MAY carry the inbox ids and the attachment digest. The inbox row, the step's and the root conversation's stored messages and the Langfuse copies SHALL keep the full attachments.
+
+#### Scenario: Stored delivery event
+- **WHEN** steering with text "Use this layout" and a 5 MB PNG is delivered to a step
+- **THEN** the `session.flow.messages.delivered` row in `conversation_flow_events` holds the message's id and text and no attachment `content`, and its payload is far smaller than the PNG
+- **AND** the step's stored user message holds the PNG
+
+#### Scenario: Published delivery event
+- **WHEN** the same delivery is published on SSE
+- **THEN** the event's messages hold no attachment `content` and equal the stored event's messages
+
+#### Scenario: Replayed delivery event
+- **WHEN** the same targeted delivery is acknowledged again after a crash
+- **THEN** the event replays without a conflict, because its metadata-only payload is the same
+
 ### Requirement: A failure to queue chat input SHALL reach the chat as a signal, never as error text
 
-When the engine cannot queue input that a chat sent to a conversation with an active session flow, with or without attachments, it SHALL log the full error and SHALL NOT send any error text to the peer. An external relay peer SHALL receive an `undelivered` relay frame with a fixed machine-readable `reason`, never error text. A peer whose adapter cannot relay frames SHALL receive only the generic copy "Something went wrong. Piano has been alerted.".
+When the engine cannot queue or commit input that a chat sent to a conversation with an active session flow, with or without attachments, it SHALL log the full error and SHALL NOT send any error text to the peer. An external relay peer SHALL receive an `undelivered` relay frame with a fixed machine-readable `reason`, never error text. A peer whose adapter cannot relay frames SHALL receive only the generic copy "Something went wrong. Piano has been alerted.".
 
 #### Scenario: Steering store refuses the write
 - **WHEN** the steering store fails while queuing an external client's single inbound with `messageId` "m-42" and a PDF
