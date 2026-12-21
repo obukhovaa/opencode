@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	opencodedb "github.com/opencode-ai/opencode/internal/db"
 	mysqldb "github.com/opencode-ai/opencode/internal/db/mysql"
 )
 
@@ -21,16 +22,22 @@ type mysqlStore struct {
 	db      *sql.DB
 }
 
+// UpsertBinding retries deadlocks and lock waits on the autocommit write.
+// Once committed, replaying the write after a read error could overwrite a
+// newer binding or clear a mention that another caller has just consumed.
 func (s *mysqlStore) UpsertBinding(ctx context.Context, b Binding) (Binding, error) {
-	_, err := s.queries.UpsertBridgeSession(ctx, mysqldb.UpsertBridgeSessionParams{
-		ProjectID:     b.ProjectID,
-		Channel:       b.Channel,
-		IdentityID:    b.IdentityID,
-		PeerID:        b.PeerID,
-		SessionID:     nullString(b.SessionID),
-		MentionHandle: nullString(b.MentionHandle),
-	})
 	key := bindingKey(b.ProjectID, b.Channel, b.IdentityID, b.PeerID)
+	err := opencodedb.WithTxRetry(ctx, func() error {
+		_, err := s.queries.UpsertBridgeSession(ctx, mysqldb.UpsertBridgeSessionParams{
+			ProjectID:     b.ProjectID,
+			Channel:       b.Channel,
+			IdentityID:    b.IdentityID,
+			PeerID:        b.PeerID,
+			SessionID:     nullString(b.SessionID),
+			MentionHandle: nullString(b.MentionHandle),
+		})
+		return err
+	})
 	if err != nil {
 		return Binding{}, errWithContext("UpsertBinding", key, err)
 	}
