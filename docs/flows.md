@@ -1118,6 +1118,8 @@ If two parallel branches both route to the same step (A→B, A→C, B→D, C→D
 
 When `session.fork: true` is set on a step, the step's session is created by copying the message history from the previous step's session. This only works when both steps use the same agent — if the agents differ, a fresh session is created instead and the previous step's output is still prepended to the prompt.
 
+When the previous step's session was compacted, the copy keeps that compaction: the fork's summary marker points at its copy of the summary, so its first model call sends the summary and what followed it, as the previous step's next call would, not the history the summary replaced.
+
 ### Running state guard
 
 If a flow invocation finds steps in `running` status from a previous interrupted run, it returns the existing states without invoking any agents. Use `-D` to force a fresh start.
