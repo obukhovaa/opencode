@@ -1,9 +1,7 @@
 # Redaction backtest corpus
 
-Derived from the credential shapes and false positives found by the GENAI-360
-90-day scan of the C2 Agent Langfuse project. See
-https://tinypass.atlassian.net/browse/GENAI-360 (comment 937343 carries the scan
-queries).
+The examples cover credential shapes and false positives observed in a
+telemetry scan (GENAI-360).
 
 **Every value in sections 1 and 2 is SYNTHETIC and DEFUSED.** Shapes, lengths,
 character classes and segment structure match the real findings so detector

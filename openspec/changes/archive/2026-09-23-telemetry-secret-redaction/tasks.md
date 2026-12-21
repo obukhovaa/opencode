@@ -15,7 +15,7 @@
 
 ## 3. Built-in detectors
 
-- [x] 3.1 Add the prefix-shape detectors: `gitlab-pat` (body `{16,}` per design D4), `slack-token`, `aws-access-key-id` (all documented AWS prefixes, not just AKIA/ASIA), `langfuse-key` (both `sk-lf-` and `pk-lf-`), `anthropic-key`, `github-token`. Order them specific-before-generic — GENAI-360 comment 937343 records the scan hitting this: a generic `sk-` placed first swallows Langfuse keys.
+- [x] 3.1 Add the prefix-shape detectors: `gitlab-pat` (body `{16,}` per design D4), `slack-token`, `aws-access-key-id` (all documented AWS prefixes, not just AKIA/ASIA), `langfuse-key` (both `sk-lf-` and `pk-lf-`), `anthropic-key`, `github-token`. Order them specific-before-generic — GENAI-360 records the scan hitting this: a generic `sk-` placed first swallows Langfuse keys.
 - [x] 3.1b Add `jwt` and `private-key`, the two classes from the scan's Q1 that the first draft missed. `jwt` requires the **second** segment to also start `eyJ` (a real JWT's payload is base64url JSON) — the scan's looser pattern matches ordinary text like `eyJust-a-word.and-another-thing`, which is acceptable in a scan a human reviews and not in a filter that rewrites silently. `private-key` uses `(?s)` and requires the END marker so a lone BEGIN marker in prose is not redacted.
 - [x] 3.2 Add the three positional detectors, each redacting a capture group only: `url-userinfo`, `auth-header`, `secret-assignment`. These must use capture groups rather than lookaround — RE2 supports neither, and the natural `(?<=://)…(?=@)` form does not compile (design D5b). Verify each catches a credential whose own shape matches no other detector.
 - [x] 3.3 Add `generic-sk` with the acceptance gate from design D3: accept iff body ≥40 chars, OR (body has an uppercase letter AND no `-`/`_`-delimited segment of length ≥2 is pure-lowercase alphabetic). Add a unit test per section-3 false positive, and an explicit test asserting no Shannon-entropy threshold is used as the discriminator.
@@ -49,5 +49,5 @@
 
 ## 7. Verification against the real incident
 
-- [ ] 7.1 After deploy, re-run the ClickHouse scan from GENAI-360 comment 937343 (Q1 counts by class, Q2 per-match fingerprints) over a window starting at the deploy timestamp; expect zero hits across Q1's eight classes and a population of `[REDACTED:…]` markers. Report the result on GENAI-360.
+- [ ] 7.1 After deploy, re-run the ClickHouse scan from GENAI-360 (Q1 counts by class, Q2 per-match fingerprints) over a window starting at the deploy timestamp; expect zero hits across Q1's eight classes and a population of `[REDACTED:…]` markers. Report the result on GENAI-360.
 - [ ] 7.2 Record any shape the scan finds that the built-ins missed, and add it either as a built-in (if broadly applicable) or as a documented `rules` entry.

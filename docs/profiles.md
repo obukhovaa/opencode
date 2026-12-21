@@ -45,8 +45,8 @@ separators, `..`, whitespace) is ignored, never fatal.
 Profiles combine with [env references in config](config-env.md) to keep
 credentials out of the files entirely: the profile config holds
 `"${ATLASSIAN_TOKEN}"`-style references, and the launching shell provides the
-values (e.g. a nouwaland shell profile that exports `OPENCODE_PROFILE` and
-sources the matching `~/.secrets` services per directory).
+values. A shell profile can export `OPENCODE_PROFILE` and load the matching
+credentials for each project directory.
 
 ```jsonc
 // ~/.config/opencode-demo/.opencode.json

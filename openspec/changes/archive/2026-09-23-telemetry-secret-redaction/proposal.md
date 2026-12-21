@@ -2,18 +2,14 @@
 
 ## Why
 
-A 90-day scan of a self-hosted Langfuse project found **13 distinct live-shaped credentials stored in plaintext** — 5 GitLab PATs (600 occurrences), 5 Slack bot tokens, 2 AWS access key ids, 2 unclassified `sk-` keys, and the Langfuse secret key that the ingestion pipeline itself writes with ([GENAI-360](https://tinypass.atlassian.net/browse/GENAI-360)). The exposure window ran 2026-06-24 → 2026-09-22 and is still open; 44 humans can read the project, and all 3 project API keys never expire.
+A telemetry scan (GENAI-360) found credentials in Langfuse spans. Tool inputs and outputs can include access tokens, cloud credentials and API keys. Credentials embedded in a URL can also reach proxy and server logs.
 
-Two of those vectors reach **beyond** Langfuse: 300 occurrences are a PAT embedded in a `webfetch` URL, which also lands in proxy, CDN and server access logs; and one AWS key came out of `gitlab_get_file_contents`, meaning it is *also* committed in GitLab.
-
-This is our code doing exactly what it was built to do. `internal/langfuse` attaches tool and generation input/output to every span, and the original design treated **truncation as the mitigation for sensitivity** — "tool input/output truncated to 10KB". A `.env`, a kubeconfig or an `aws configure` dump is far under 10KB and passes through whole. That assumption is the root cause.
-
-LiteLLM's Langfuse integration force-redacts prompt content correctly (28,633/28,633 observations on the `demo-agent-*` lane read `redacted-by-litellm`), but that invariant is enforced at the *inference* boundary and Langfuse has a second ingestion door: our OTLP exporter posts straight to `/api/public/otel/v1/traces`. No amount of work on the LiteLLM side closes this. Langfuse offers no way to restrict who can see input/output within a project, so the only control that actually holds is client-side, before the span leaves the process.
+Truncation alone leaves short secrets intact. A configuration file or an environment dump can fit entirely within the span size limit. The OpenCode OTLP exporter sends spans directly to `/api/public/otel/v1/traces`, so gateway redaction cannot protect that path. The exporter must redact sensitive values before sending them.
 
 ## What Changes
 
 - New `internal/redact` package: a dependency-free, compiled-once secret scanner that rewrites matched credentials in a string. Detectors are a table of `(name, regexp, capture group)` plus per-detector acceptance gates, so built-ins and user rules run through identical machinery.
-- **Twelve built-in detectors, on by default**, covering every credential class the GENAI-360 scan counts ([comment 937343](https://tinypass.atlassian.net/browse/GENAI-360?focusedCommentId=937343) carries the queries): `gitlab-pat`, `slack-token`, `aws-access-key-id`, `langfuse-key`, `anthropic-key`, `github-token`, `jwt`, `private-key`, `generic-sk` (gated, see design), and three *shape-agnostic* nets — `url-userinfo`, `auth-header` and `secret-assignment` — that catch credentials whose format we have never seen. The shape-agnostic three are the highest-value detectors: in the backtest they caught `AWS_SECRET_ACCESS_KEY` and a bare Bearer key without knowing either format, and `url-userinfo` alone covers the 300-occurrence `webfetch` case.
+- **Twelve built-in detectors, on by default**, covering the credential classes from the scan: `gitlab-pat`, `slack-token`, `aws-access-key-id`, `langfuse-key`, `anthropic-key`, `github-token`, `jwt`, `private-key`, `generic-sk` (gated, see design), and three *shape-agnostic* nets — `url-userinfo`, `auth-header` and `secret-assignment` — that catch credentials whose format we have never seen. The shape-agnostic three are the highest-value detectors: in the backtest they caught `AWS_SECRET_ACCESS_KEY` and a bare Bearer key without knowing either format, and `url-userinfo` alone covers the `webfetch` URL case.
 - **Redaction runs at a single choke point** inside `internal/langfuse`, applied to every content-bearing attribute: tool input/output, generation input/output, trace input/output, span metadata values, and `langfuse.observation.status_message` — error strings leak too (a failed `git clone` reports the PAT-bearing URL it tried).
 - **Redaction happens before truncation.** Truncating first can cut a token in half and leave an unmatched high-entropy fragment in the span.
 - Matches are replaced with `[REDACTED:<detector>:<fingerprint>]`, where the fingerprint is the first 6 hex of the SHA-256 of the secret. That preserves the one property incident response actually needs — "this same token appears in 600 spans" — without exposing the value. Langfuse's own `display_secret_key` uses the last 3 characters for this; a hash is strictly safer and equally correlatable.
@@ -27,7 +23,7 @@ LiteLLM's Langfuse integration force-redacts prompt content correctly (28,633/28
 
 - PII detectors are **built but off by default**, shipped as an opt-in `pii` group. Every credential in the incident is a secret; agent telemetry meanwhile is full of *legitimate* emails (Jira assignees, git authors) and IPs (pod addresses), so redacting them by default would mangle ordinary telemetry and teach reviewers to distrust the filter.
 - Redaction of `internal/logging` output, the chat bridge, and session storage. The same `internal/redact` package will serve them, but each is a separate surface with its own trust boundary.
-- Rotating the leaked credentials, purging the AWS key from GitLab history, and scoping Langfuse org access — operational work tracked on GENAI-360 itself.
+- Rotating exposed credentials, removing secrets from repository history, and reviewing Langfuse access — operational work tracked on GENAI-360 itself.
 - Server-side masking in the `langfuse/` fork (GENAI-360 option (d)). Client-side redaction is the control we own; a server-side backstop is a worthwhile follow-up, not a substitute.
 
 ## Capabilities

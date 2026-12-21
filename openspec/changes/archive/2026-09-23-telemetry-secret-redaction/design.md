@@ -17,7 +17,7 @@ Every one already funnels its value through `truncate(marshalAny(v), max)`. That
 
 **Capture is already policy-gated.** `policy.go` resolves `telemetry.tools` / `telemetry.generations` through one matcher. Redaction is a second, independent layer: capture policy decides *whether* a payload is attached, redaction decides *what it may contain*. They compose; neither substitutes for the other.
 
-**A real backtest corpus exists.** Stefan Dingler supplied a synthetic corpus whose shapes and lengths mirror the actual GENAI-360 findings, in three sections: must-redact bare tokens, must-redact embedded in realistic tool output (URL, env dump, nested and escaped JSON, curl header, line-wrapped token), and — most valuable — **must-not-redact strings taken from the live corpus** that a naive `sk-[A-Za-z0-9_-]{20,}` matches. Those are ordinary text: `task-`/`risk-`/`disk-` fragments followed by hyphenated English.
+**A real backtest corpus exists.** The tests use a synthetic corpus whose shapes and lengths mirror the actual GENAI-360 findings, in three sections: must-redact bare tokens, must-redact embedded in realistic tool output (URL, env dump, nested and escaped JSON, curl header, line-wrapped token), and — most valuable — **must-not-redact strings taken from the live corpus** that a naive `sk-[A-Za-z0-9_-]{20,}` matches. Those are ordinary text: `task-`/`risk-`/`disk-` fragments followed by hyphenated English.
 
 Every decision below was prototyped and run against that corpus **in Go** before being written down, extended with the two classes from the scan's Q1 and with adversarial negatives (a blank-line run after a short prefix, a lone PEM BEGIN marker, `eyJust-a-word.and-another-thing`). The final prototype passes 32/32 in both directions. Porting it to Go rather than trusting the Python draft is what surfaced D5b and D6b, both of which would have been implementation-time surprises.
 
@@ -47,7 +47,7 @@ So must-redact values are **defused before committing**, preserving length, char
 
 Three carve-outs, all load-bearing:
 
-- **Section 3 stays verbatim.** Those strings are real — Stefan's memo describes them as "actual strings from the C2 Agent project" — and they are real precisely because they are *not* credentials: `sk-for-sync-with-upstream-id` is a fragment of `task-for-sync-with-upstream-id`. Their exact characters are the false-positive regression. Rewriting them would defeat the test and protect nothing.
+- **Section 3 stays verbatim.** These are examples of legitimate text that can trigger a false positive. `sk-for-sync-with-upstream-id` is a fragment of `task-for-sync-with-upstream-id`. Their exact characters are the false-positive regression. Rewriting them would defeat the test and protect nothing.
 - **An external scanner gets the final say.** Defusing that preserves a shape exactly can still be rejected: GitHub push protection blocked the first push of this change over the two Slack samples, whose production form carries two long digit runs that the scanner matches regardless of an `EXAMPLE` tail. Those runs were replaced with `EXAMPLE`, changing the value's length — a deliberate deviation from "preserve length", recorded in the corpus, and acceptable because our own `slack-token` pattern keys on alphanumeric segments of two or more with no digit or length requirement, so it stays fully exercised.
 - **Defusing must not disturb an acceptance gate.** `generic-sk` (D3) decides on letter case and segment shape, not on the literal value, so a careless replacement can silently stop exercising it — swap `sk-_FGTcQOmXr4Kd9Wb2Nv7Lp` for an all-lowercase filler and the gate's most important positive case evaporates while the test still passes. The replacement must keep an uppercase letter and no lowercase-alpha segment of length ≥2.
 
@@ -69,7 +69,7 @@ Ordering is load-bearing, not incidental. Truncate-first cuts a token at an arbi
 
 ### D3. Entropy is not a usable discriminator here — measured, not assumed
 
-Stefan's memo offers "require ≥40 trailing chars **OR** an entropy floor" for the generic `sk-` case. Shannon entropy over the token body was measured across the corpus:
+The initial report suggests "require ≥40 trailing chars **OR** an entropy floor" for the generic `sk-` case. Shannon entropy over the token body was measured across the corpus:
 
 | token | body entropy | verdict |
 |---|---|---|
@@ -90,7 +90,7 @@ So the generic `sk-`/`pk-` detector accepts a candidate iff:
 
 > `len(body) >= 40` **OR** (`body` contains an uppercase letter **AND** no `-`/`_` segment of length ≥2 is pure-lowercase alphabetic)
 
-The lowercase-segment test is a cheap stand-in for Stefan's "a dictionary word right after the prefix means false positive" without shipping a dictionary. The `>= 40` branch is safe because the longest false-positive body in the corpus is 29 characters. The two `*-lf-` keys are all-lowercase hex and would fail this gate — they are matched by the specific `langfuse-key` UUID detector instead, which is why prefix-specific detectors must run and be allowed to win regardless of the generic gate.
+The lowercase-segment test is a cheap stand-in for the report’s heuristic "a dictionary word right after the prefix means false positive" without shipping a dictionary. The `>= 40` branch is safe because the longest false-positive body in the corpus is 29 characters. The two `*-lf-` keys are all-lowercase hex and would fail this gate — they are matched by the specific `langfuse-key` UUID detector instead, which is why prefix-specific detectors must run and be allowed to win regardless of the generic gate.
 
 *This gate applies only to the generic detector.* `glpat-`, `xoxb-`, `AKIA`, `ghp_` and friends are specific enough to redact unconditionally; gating them would reintroduce the misses above.
 
@@ -143,7 +143,7 @@ The divergence is deliberate and generalises: **a scan and a filter have differe
 
 ### D6. Overlap resolution
 
-`SLACK_BOT_TOKEN=xoxb-2650…` matches both `slack-token` and `secret-assignment` at the same offset — in the prototype the winner was decided by list order, which is not a property to leave implicit. The scan hit the same hazard from the other direction: GENAI-360 comment 937343 records "alternation order matters — put `sk-lf-` before generic `sk-`, or Langfuse keys match the loose pattern first." Specific-before-generic ordering is therefore a requirement, not a convention. The scanner collects all candidate spans, then resolves: **longest span wins; ties broken by detector declaration order (built-ins before user rules).** Overlapping spans are merged rather than nested, so a replacement is never emitted inside another replacement.
+`SLACK_BOT_TOKEN=xoxb-2650…` matches both `slack-token` and `secret-assignment` at the same offset — in the prototype the winner was decided by list order, which is not a property to leave implicit. The scan hit the same hazard from the other direction: GENAI-360 records "alternation order matters — put `sk-lf-` before generic `sk-`, or Langfuse keys match the loose pattern first." Specific-before-generic ordering is therefore a requirement, not a convention. The scanner collects all candidate spans, then resolves: **longest span wins; ties broken by detector declaration order (built-ins before user rules).** Overlapping spans are merged rather than nested, so a replacement is never emitted inside another replacement.
 
 ### D6b. Markers are protected regions — redaction is re-entrant
 
@@ -161,7 +161,7 @@ The scanner therefore pre-scans for marker literals and treats them as **protect
 
 *Alternative considered:* Langfuse's own `display_secret_key` convention, prefix + last 3 characters. Rejected — it leaks 3 characters of every secret into the very store we are trying to keep clean.
 
-It does cost one capability, and it is worth being explicit about which: GENAI-360 comment 937343 joins a scan fingerprint against `api_keys.display_secret_key` on the last 3 characters to name *which* Langfuse key leaked. A SHA-256 fingerprint cannot make that join. But that join operates on the **historical, unredacted** rows — the ones that motivated this ticket. Once redaction is live the secret never reaches Langfuse at all, so there is nothing left to join; what a marker needs to answer is "same token or different?", which the hash answers. Deployments that would rather carry no fingerprint at all use `mode: strict`.
+It does cost one capability, and it is worth being explicit about which: GENAI-360 joins a scan fingerprint against `api_keys.display_secret_key` on the last 3 characters to name *which* Langfuse key leaked. A SHA-256 fingerprint cannot make that join. But that join operates on the **historical, unredacted** rows — the ones that motivated this ticket. Once redaction is live the secret never reaches Langfuse at all, so there is nothing left to join; what a marker needs to answer is "same token or different?", which the hash answers. Deployments that would rather carry no fingerprint at all use `mode: strict`.
 
 ### D8. Custom rules are an array, never a map
 
@@ -243,7 +243,7 @@ Four consequences worth knowing:
 1. Ship with `enabled: true`. No config change required for the fix to take effect; the fork's consumers pick it up on the next opencode bump.
 2. Existing Langfuse data is **not** rewritten. The credentials already in ClickHouse stay there until rotated and the retention window rolls — rotation (GENAI-360 "Immediate actions") is the remedy for what already leaked, and this change is what stops the next one.
 3. Rollback is `telemetry.redaction.enabled: false` in `.opencode.json`, or reverting the opencode bump. No schema migration, no stored state.
-4. Verification after deploy: re-run the ClickHouse scan from GENAI-360 [comment 937343](https://tinypass.atlassian.net/browse/GENAI-360?focusedCommentId=937343) — Q1 for counts by class, Q2 for per-match fingerprints — over a window starting at the deploy timestamp. Expected result is zero new hits on Q1's eight classes and a population of `[REDACTED:…]` markers. That scan is also the honest way to discover shapes the built-ins miss, and Q1's class list is what the built-in set is measured against.
+4. Verification after deploy: re-run the ClickHouse scan from GENAI-360 — Q1 for counts by class, Q2 for per-match fingerprints — over a window starting at the deploy timestamp. Expected result is zero new hits on Q1's eight classes and a population of `[REDACTED:…]` markers. That scan is also the honest way to discover shapes the built-ins miss, and Q1's class list is what the built-in set is measured against.
 
 ## Open Questions
 
