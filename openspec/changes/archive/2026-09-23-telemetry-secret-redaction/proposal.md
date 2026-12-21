@@ -2,13 +2,13 @@
 
 ## Why
 
-A 90-day scan of the Hetzner Langfuse (`langfuse.de-prod.cxense.com`, project `cmmvv6oi3000bui07fzm1qx7f` "C2 Agent") found **13 distinct live-shaped credentials stored in plaintext** — 5 GitLab PATs (600 occurrences), 5 Slack bot tokens, 2 AWS access key ids, 2 unclassified `sk-` keys, and the Langfuse secret key that the ingestion pipeline itself writes with ([GENAI-360](https://tinypass.atlassian.net/browse/GENAI-360)). The exposure window ran 2026-06-24 → 2026-09-22 and is still open; 44 humans can read the project, and all 3 project API keys never expire.
+A 90-day scan of a self-hosted Langfuse project found **13 distinct live-shaped credentials stored in plaintext** — 5 GitLab PATs (600 occurrences), 5 Slack bot tokens, 2 AWS access key ids, 2 unclassified `sk-` keys, and the Langfuse secret key that the ingestion pipeline itself writes with ([GENAI-360](https://tinypass.atlassian.net/browse/GENAI-360)). The exposure window ran 2026-06-24 → 2026-09-22 and is still open; 44 humans can read the project, and all 3 project API keys never expire.
 
 Two of those vectors reach **beyond** Langfuse: 300 occurrences are a PAT embedded in a `webfetch` URL, which also lands in proxy, CDN and server access logs; and one AWS key came out of `gitlab_get_file_contents`, meaning it is *also* committed in GitLab.
 
 This is our code doing exactly what it was built to do. `internal/langfuse` attaches tool and generation input/output to every span, and the original design treated **truncation as the mitigation for sensitivity** — "tool input/output truncated to 10KB". A `.env`, a kubeconfig or an `aws configure` dump is far under 10KB and passes through whole. That assumption is the root cause.
 
-LiteLLM's Langfuse integration force-redacts prompt content correctly (28,633/28,633 observations on the `piano-agent-*` lane read `redacted-by-litellm`), but that invariant is enforced at the *inference* boundary and Langfuse has a second ingestion door: our OTLP exporter posts straight to `/api/public/otel/v1/traces`. No amount of work on the LiteLLM side closes this. Langfuse offers no way to restrict who can see input/output within a project, so the only control that actually holds is client-side, before the span leaves the process.
+LiteLLM's Langfuse integration force-redacts prompt content correctly (28,633/28,633 observations on the `demo-agent-*` lane read `redacted-by-litellm`), but that invariant is enforced at the *inference* boundary and Langfuse has a second ingestion door: our OTLP exporter posts straight to `/api/public/otel/v1/traces`. No amount of work on the LiteLLM side closes this. Langfuse offers no way to restrict who can see input/output within a project, so the only control that actually holds is client-side, before the span leaves the process.
 
 ## What Changes
 

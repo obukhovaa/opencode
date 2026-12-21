@@ -1,6 +1,6 @@
 ## Why
 
-The relay's `progress` frame names the tool in flight (`currentTool`) and nothing about what that call is doing. A consumer that renders its own chat UI can show "running c3_update_offer" but not "Pricing Monthly Digital". C3 (CD-6268) now requires a short `description` argument on its agent tools for exactly this, and Piano AI's chat in C3 wants to show it live while the call runs.
+The relay's `progress` frame names the tool in flight (`currentTool`) and nothing about what that call is doing. A consumer that renders its own chat UI can show "running c3_update_offer" but not "Pricing Monthly Digital". C3 (CD-6268) now requires a short `description` argument on its agent tools for exactly this, and a chat client wants to show it live while the call runs.
 
 The bridge already decodes every tool call's input at the point it marks the call in flight. Taking that one argument from there is enough; no other part of the input needs to leave the session.
 

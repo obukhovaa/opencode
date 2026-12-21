@@ -1,6 +1,6 @@
 ## Why
 
-Piano AI runs on an adaptive-thinking Claude model. On it, text written before a tool call can come back as a progress-update thinking block, which opencode rightly keeps hidden. So an answer written before `question` never reaches the person, and the v0.36 guard (`cd-5992-answer-before-question`) does not fix that: its retry asks for reply text before the call again, which is hidden again (trace 575cff1e), and it fires only once per user message and is disarmed by any early text such as "Let me check". Tool inputs come back verbatim, so the answer has to travel as a tool input.
+The chat assistant runs on an adaptive-thinking Claude model. On it, text written before a tool call can come back as a progress-update thinking block, which opencode rightly keeps hidden. So an answer written before `question` never reaches the person, and the v0.36 guard (`cd-5992-answer-before-question`) does not fix that: its retry asks for reply text before the call again, which is hidden again (trace 575cff1e), and it fires only once per user message and is disarmed by any early text such as "Let me check". Tool inputs come back verbatim, so the answer has to travel as a tool input.
 
 ## What Changes
 

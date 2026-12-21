@@ -284,7 +284,7 @@ The command `opencode tools list` SHALL print the resolved default limits with t
 
 #### Scenario: Agent view
 
-- **WHEN** `opencode tools list --agent piano-snowflake-explorer` runs in a workspace where that agent names `snow`
+- **WHEN** `opencode tools list --agent data-explorer` runs in a workspace where that agent names `snow`
 - **THEN** the listing marks `snow` as held by the agent
 
 ### Requirement: `opencode tools serve` exposes the manifests over stdio MCP

@@ -279,20 +279,20 @@ func TestDisableBuiltins(t *testing.T) {
 }
 
 func TestPII_OffByDefaultOnWhenEnabled(t *testing.T) {
-	const in = "assignee alice@piano.io on pod 10.42.0.17"
+	const in = "assignee reviewer@example.com on pod 10.42.0.17"
 	if got := New(Options{}).String(in); got != in {
 		t.Errorf("PII redacted by default: %s", got)
 	}
 	got := New(Options{EnablePII: true}).String(in)
-	if strings.Contains(got, "alice@piano.io") || strings.Contains(got, "10.42.0.17") {
+	if strings.Contains(got, "reviewer@example.com") || strings.Contains(got, "10.42.0.17") {
 		t.Errorf("PII not redacted when enabled: %s", got)
 	}
 }
 
 func TestCustomRule(t *testing.T) {
-	r := New(Options{Rules: []Rule{{Name: "piano-internal", Pattern: `PI-[0-9]{12}`}}})
-	got := r.String("ref PI-123456789012 here")
-	if !strings.Contains(got, "[REDACTED:piano-internal:") {
+	r := New(Options{Rules: []Rule{{Name: "demo-internal", Pattern: `EX-[0-9]{12}`}}})
+	got := r.String("ref EX-123456789012 here")
+	if !strings.Contains(got, "[REDACTED:demo-internal:") {
 		t.Errorf("custom rule did not fire: %s", got)
 	}
 }
@@ -374,7 +374,7 @@ func approx(a, b, tol float64) bool {
 // generation cap). RE2 is linear-time with no backtracking blowup, so the
 // figure should be stable.
 func BenchmarkString_400KB(b *testing.B) {
-	chunk := `2026-09-23T10:00:00Z INFO  fetching https://gitlab.com/piano/composer/agents/developer.git
+	chunk := `2026-09-23T10:00:00Z INFO  fetching https://gitlab.com/example/agents/developer.git
 2026-09-23T10:00:01Z DEBUG cache hit for task-clusters-fork-ebs-csi-metrics, disk-id-token-refresh-fails
 2026-09-23T10:00:02Z INFO  AWS_REGION=eu-central-1 CLUSTER=prod-euc1 replicas=3
 `

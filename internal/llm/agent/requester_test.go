@@ -122,7 +122,7 @@ func TestCreateLangfuseTraceStampsNamespacedRequester(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config.Get().Telemetry = &config.TelemetryConfig{
-				MetadataNamespace: "piano",
+				MetadataNamespace: "demo",
 				FlowArgs:          []string{"requester"},
 				Requester:         tt.static,
 			}
@@ -138,15 +138,15 @@ func TestCreateLangfuseTraceStampsNamespacedRequester(t *testing.T) {
 			if _, flat := md["requester"]; flat {
 				t.Errorf("flat requester key present; want it namespaced: %v", md)
 			}
-			got, ok := md["piano.requester"]
+			got, ok := md["demo.requester"]
 			if tt.wantUnset {
 				if ok {
-					t.Fatalf("piano.requester = %q, want unset", got)
+					t.Fatalf("demo.requester = %q, want unset", got)
 				}
 				return
 			}
 			if got != tt.want {
-				t.Fatalf("piano.requester = %q, want %q (metadata: %v)", got, tt.want, md)
+				t.Fatalf("demo.requester = %q, want %q (metadata: %v)", got, tt.want, md)
 			}
 		})
 	}

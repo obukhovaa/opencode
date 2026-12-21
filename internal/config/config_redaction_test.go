@@ -26,7 +26,7 @@ func TestConfig_RedactionRulesSurviveViper(t *testing.T) {
 	      "mode": "fingerprint",
 	      "disableBuiltins": ["generic-sk"],
 	      "rules": [
-	        {"name": "PianoInternalID", "pattern": "PI-[A-Z0-9]{12}", "group": 0},
+	        {"name": "ExampleInternalID", "pattern": "EX-[A-Z0-9]{12}", "group": 0},
 	        {"name": "KeyValue", "pattern": "MYKEY=(\\S+)", "group": 1, "replacement": "[GONE]"}
 	      ],
 	      "allowlist": ["AKIAIOSFODNN7EXAMPLE"]
@@ -58,12 +58,12 @@ func TestConfig_RedactionRulesSurviveViper(t *testing.T) {
 	}
 
 	// Names keep their case.
-	if rc.Rules[0].Name != "PianoInternalID" {
-		t.Errorf("rule name case-folded by viper: got %q want %q", rc.Rules[0].Name, "PianoInternalID")
+	if rc.Rules[0].Name != "ExampleInternalID" {
+		t.Errorf("rule name case-folded by viper: got %q want %q", rc.Rules[0].Name, "ExampleInternalID")
 	}
 	// Patterns keep their case — the assertion that actually matters.
-	if rc.Rules[0].Pattern != "PI-[A-Z0-9]{12}" {
-		t.Errorf("rule pattern mangled by viper: got %q want %q", rc.Rules[0].Pattern, "PI-[A-Z0-9]{12}")
+	if rc.Rules[0].Pattern != "EX-[A-Z0-9]{12}" {
+		t.Errorf("rule pattern mangled by viper: got %q want %q", rc.Rules[0].Pattern, "EX-[A-Z0-9]{12}")
 	}
 	if rc.Rules[1].Pattern != `MYKEY=(\S+)` {
 		t.Errorf("rule pattern mangled by viper: got %q want %q", rc.Rules[1].Pattern, `MYKEY=(\S+)`)

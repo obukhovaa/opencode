@@ -78,7 +78,7 @@ On the first `Info()` call of a scoped tool (`sync.Once`), log at INFO the agent
 
 ## Migration Plan
 
-Opt-in, with no migration. Roll out by releasing opencode and bumping the c2-agent image, then add `listingScope` to piano-developer's `.agents.opencode.json` in a workspace MR (GENAI-696). Roll back by removing the block.
+Opt-in, with no migration. Roll out by releasing opencode and bumping the c2-agent image, then add `listingScope` to demo-developer's `.agents.opencode.json` in a workspace MR (GENAI-696). Roll back by removing the block.
 
 ## Open Questions
 

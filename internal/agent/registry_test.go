@@ -1464,7 +1464,7 @@ func TestAnswerBeforeQuestionMerge(t *testing.T) {
 	enabled := true
 	parse := func(t *testing.T, frontmatter string) *AgentInfo {
 		t.Helper()
-		path := filepath.Join(t.TempDir(), "piano-ai.md")
+		path := filepath.Join(t.TempDir(), "demo-ai.md")
 		md := "---\nmode: agent\n" + frontmatter + "---\n\nBody.\n"
 		if err := os.WriteFile(path, []byte(md), 0o644); err != nil {
 			t.Fatal(err)
@@ -1499,15 +1499,15 @@ func TestAnswerBeforeQuestionMerge(t *testing.T) {
 
 	t.Run("config overlay", func(t *testing.T) {
 		agents := map[string]AgentInfo{
-			"piano-ai": {ID: "piano-ai", Mode: config.AgentModeAgent, AnswerBeforeQuestion: &enabled},
-			"neo":      {ID: "neo", Mode: config.AgentModeAgent},
+			"demo-ai": {ID: "demo-ai", Mode: config.AgentModeAgent, AnswerBeforeQuestion: &enabled},
+			"neo":     {ID: "neo", Mode: config.AgentModeAgent},
 		}
 		applyConfigOverrides(agents, &config.Config{Agents: map[config.AgentName]config.Agent{
-			"piano-ai": {},
-			"neo":      {AnswerBeforeQuestion: &enabled},
+			"demo-ai": {},
+			"neo":     {AnswerBeforeQuestion: &enabled},
 		}})
-		if !agents["piano-ai"].RequiresAnswerBeforeQuestion() {
-			t.Error("piano-ai: an unset config key turned the markdown value off")
+		if !agents["demo-ai"].RequiresAnswerBeforeQuestion() {
+			t.Error("demo-ai: an unset config key turned the markdown value off")
 		}
 		if !agents["neo"].RequiresAnswerBeforeQuestion() {
 			t.Error("neo: config answerBeforeQuestion was not applied")

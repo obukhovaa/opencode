@@ -2,7 +2,7 @@
 
 ## Why
 
-On 13 Dec the `piano-ai` daemon pod got SIGTERM for a redeploy while a `question` call was open
+On 13 Dec the `demo-ai` daemon pod got SIGTERM for a redeploy while a `question` call was open
 (CD-5615). The person had already read the answer the agent wrote before the question. The trace
 nevertheless read as a failure: the `question` tool at level `ERROR` ("context canceled"),
 `finish_reason=canceled`, and trace output `error: context canceled` in place of the answer. The

@@ -15,7 +15,7 @@ import (
 const (
 	fakePAT      = "glpat-EXAMPLExTbVm2LpR8sJdHy4FcZaXeW6uNi0"
 	fakeAWSKey   = "AKIAIOSFODNN7EXAMPLE"
-	fakeCloneURL = "https://oauth2:" + fakePAT + "@gitlab.com/piano/composer/agents/developer.git"
+	fakeCloneURL = "https://oauth2:" + fakePAT + "@gitlab.com/example/agents/developer.git"
 )
 
 // withRedaction installs a redactor built from rc for the duration of the test.
@@ -257,19 +257,19 @@ func TestRedactionCanBeDisabled(t *testing.T) {
 
 func TestCustomRuleAppliesToSpans(t *testing.T) {
 	withRedaction(t, &config.RedactionConfig{
-		Rules: []config.RedactionRule{{Name: "piano-id", Pattern: `PI-[0-9]{12}`}},
+		Rules: []config.RedactionRule{{Name: "demo-id", Pattern: `EX-[0-9]{12}`}},
 	})
 	c, sr := newTestClient()
 
 	span := c.ToolStart(context.Background(), ToolParams{Name: "bash"})
-	span.SetOutput("record PI-123456789012 done")
+	span.SetOutput("record EX-123456789012 done")
 	span.End()
 
 	out, _ := attrValue(sr.Ended(), "bash", "langfuse.observation.output")
-	if strings.Contains(out, "PI-123456789012") {
+	if strings.Contains(out, "EX-123456789012") {
 		t.Errorf("custom rule did not apply to span output: %s", out)
 	}
-	if !strings.Contains(out, "[REDACTED:piano-id:") {
+	if !strings.Contains(out, "[REDACTED:demo-id:") {
 		t.Errorf("custom rule name missing from marker: %s", out)
 	}
 }
@@ -364,7 +364,7 @@ func TestBuildRedactor_MapsConfig(t *testing.T) {
 	})
 
 	t.Run("pii toggle is applied", func(t *testing.T) {
-		const in = "alice@piano.io"
+		const in = "reviewer@example.com"
 		if got := buildRedactor(&config.RedactionConfig{}).String(in); got != in {
 			t.Errorf("pii on by default: %s", got)
 		}

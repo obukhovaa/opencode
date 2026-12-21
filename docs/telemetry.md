@@ -168,7 +168,7 @@ It exists because it had to: a 90-day scan of a production Langfuse project foun
       "pii": false,
       "disableBuiltins": [],
       "rules": [
-        { "name": "piano-internal-id", "pattern": "PI-[0-9]{12}" }
+        { "name": "demo-internal-id", "pattern": "EX-[0-9]{12}" }
       ],
       "allowlist": []
     }

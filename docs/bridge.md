@@ -471,7 +471,7 @@ Delivery reports:
 When the agent calls the `task` tool to spawn a subagent, the subagent runs in its own session whose `root_session_id` points at the parent. The bridge's dispatcher forwards part events from **both** the parent session and its descendants, so reviewer chat shows tool activity inside the subagent in real time:
 
 ```
-🔧 task#dkhDCd · Create Jira tickets for c2 unification subagent_type=piano-manager
+🔧 task#dkhDCd · Create Jira tickets for c2 unification subagent_type=demo-manager
 🔧 atlassian_jira_search#qQjm1W · {"jql":"project = GENAI ..."}
 🔧 atlassian_jira_get_all_projects#Sh34dJ · {}
 ✓ atlassian_jira_search#qQjm1W · (...result preview...)

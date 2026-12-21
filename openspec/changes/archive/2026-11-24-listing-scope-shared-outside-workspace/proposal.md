@@ -1,6 +1,6 @@
 ## Why
 
-`listingScope` (v0.34.0) lists a skill or subagent type in full only when its file location, relative to the working directory, matches a pattern. A location outside the working directory never matches, so such items drop to names-only on every scoped run. Those items are installation-level, not per-team, and patterns cannot reach them. The Piano agent image installs the `agent-browser` skill globally (`~/.agents/skills`), and QA UI runs depend on it. Found in review of the workspace MR (piano-developer !488) before rollout.
+`listingScope` (v0.34.0) lists a skill or subagent type in full only when its file location, relative to the working directory, matches a pattern. A location outside the working directory never matches, so such items drop to names-only on every scoped run. Those items are installation-level, not per-team, and patterns cannot reach them. The downstream agent image installs the `agent-browser` skill globally (`~/.agents/skills`), and QA UI runs depend on it. Found in review of the workspace MR (demo-developer !488) before rollout.
 
 ## What Changes
 

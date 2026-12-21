@@ -37,9 +37,9 @@ const (
 	fakePAT      = "glpat-EXAMPLExTbVm2LpR8sJdHy4FcZaXeW6uNi0"
 	fakeAWSKey   = "AKIAIOSFODNN7EXAMPLE"
 	fakeSlack    = "xoxb-EXAMPLE-EXAMPLE-EXAMPLEf7Gh9Ij1Kl3M"
-	fakeCloneURL = "https://oauth2:" + fakePAT + "@gitlab.com/piano/composer/agents/developer.git"
+	fakeCloneURL = "https://oauth2:" + fakePAT + "@gitlab.com/example/agents/developer.git"
 	falsePos     = "sk-clusters-fork-ebs-csi-metrics"
-	customSecret = "PI-123456789012"
+	customSecret = "EX-123456789012"
 )
 
 type verdict struct {

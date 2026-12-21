@@ -1,6 +1,6 @@
 ## Why
 
-A workspace that loads many teams' skills and subagent types puts every one of their descriptions into every agent that has the `skill` or `task` tool. In Piano's unified developer workspace (13 team repos) the skill listing alone was measured at about 22k tokens per request (GENAI-257), and the `task` tool lists every subagent type with its full description. GENAI-257 made the skill listing follow each agent's own `permission.skill` rules, but shared agent types serve every team, so a per-type rule cannot trim them. A flow run, however, knows what it is for: its args name the team (or any other context), so the listings can be scoped per run. This is GENAI-696.
+A workspace that loads many teams' skills and subagent types puts every one of their descriptions into every agent that has the `skill` or `task` tool. In a shared developer workspace (13 team repos) the skill listing alone was measured at about 22k tokens per request (GENAI-257), and the `task` tool lists every subagent type with its full description. GENAI-257 made the skill listing follow each agent's own `permission.skill` rules, but shared agent types serve every team, so a per-type rule cannot trim them. A flow run, however, knows what it is for: its args name the team (or any other context), so the listings can be scoped per run. This is GENAI-696.
 
 Nothing may become unreachable: an agent that discovers mid-task that it needs another team's skill or subagent must still be able to load or call it by name.
 
@@ -34,4 +34,4 @@ Non-goals: deferred skill search (`skillsearch`, GENAI-257 proposal 4); step-lev
 - `internal/llm/tools`: context helpers for the resolved scope, and two-tier rendering in `skill.go`.
 - `internal/llm/agent`: the factory's step-cache key, toolset construction, the `task` tool's listing in `agent-tool.go`, and scope propagation in `agent-tool-async.go`.
 - Docs: `docs/skills.md`, `docs/flows.md`.
-- No API, database or wire-format change. The consumer is piano-developer's `.agents.opencode.json`, in a separate workspace merge request under GENAI-696.
+- No API, database or wire-format change. The consumer is demo-developer's `.agents.opencode.json`, in a separate workspace merge request under GENAI-696.

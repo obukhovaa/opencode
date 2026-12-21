@@ -63,7 +63,7 @@ flow:
 ```yaml
 # .agents/steps/resolve-team.yaml
 .resolve-team:
-  agent: piano-manager
+  agent: demo-manager
   maxTurns: 15
   prompt: |
     # Resolve the owning team...

@@ -166,7 +166,7 @@ It does cost one capability, and it is worth being explicit about which: GENAI-3
 ### D8. Custom rules are an array, never a map
 
 ```jsonc
-"rules": [ { "name": "piano-internal", "pattern": "PI-[0-9]{12}", "group": 0 } ]
+"rules": [ { "name": "demo-internal", "pattern": "EX-[0-9]{12}", "group": 0 } ]
 ```
 
 `CLAUDE.md` warns that viper case-folds map keys, and pure `json.Unmarshal` tests pass while the loader mangles in production. A map keyed by rule name would lowercase the name; worse, any design keying on the *pattern* would corrupt the regex itself (`[A-Z]` → `[a-z]`). An array of objects keeps every user string in a value position. A viper round-trip test is required, per `CLAUDE.md`, and must assert an uppercase-bearing pattern survives the loader intact.

@@ -129,7 +129,7 @@ func TestParseFlowFile_TemplateModelReachesStep(t *testing.T) {
 	setIncludeWorkspace(t, root)
 
 	writeIncludeFile(t, filepath.Join(root, ".agents", "steps", "implement.yaml"), `.implement:
-  agent: piano-developer
+  agent: demo-developer
   model: ${args.impl_model}
   reasoningEffort: ${args.impl_effort}
   prompt: implement it
@@ -163,8 +163,8 @@ flow:
 	if overridden.Model != "bedrock.eu-claude-opus-5" || overridden.ReasoningEffort != "high" {
 		t.Errorf("step keys did not override the template: %q / %q", overridden.Model, overridden.ReasoningEffort)
 	}
-	if overridden.Agent != "piano-developer" {
-		t.Errorf("Agent = %q, want the template's piano-developer", overridden.Agent)
+	if overridden.Agent != "demo-developer" {
+		t.Errorf("Agent = %q, want the template's demo-developer", overridden.Agent)
 	}
 
 	// The 4.6 opus catalog entry has no xhigh, so this literal pair is a

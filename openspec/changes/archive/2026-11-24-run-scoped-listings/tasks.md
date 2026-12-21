@@ -38,6 +38,6 @@
 
 ## 7. Docs and verification
 
-- [x] 7.1 Document `listingScope` in `docs/skills.md`: semantics, fail-open, permissions interplay, budget, and a Piano-style example. Cross-reference it from `docs/flows.md` (per-run scoping, subagent inheritance) and `docs/configuration.md`.
+- [x] 7.1 Document `listingScope` in `docs/skills.md`: semantics, fail-open, permissions interplay, budget, and a multi-team example. Cross-reference it from `docs/flows.md` (per-run scoping, subagent inheritance) and `docs/configuration.md`.
 - [x] 7.2 Run `go build ./...`, `go vet ./...` and `go test ./...`, and `openspec validate run-scoped-listings --strict`.
-- [x] 7.3 Measure with a local fixture of the Piano workspace layout (shared `.agents/skills` and several `<team>/skills`, plus types): record the description sizes of both tools, scoped and unscoped, in the PR description.
+- [x] 7.3 Measure with a local fixture of the shared workspace layout (shared `.agents/skills` and several `<team>/skills`, plus types): record the description sizes of both tools, scoped and unscoped, in the PR description.
