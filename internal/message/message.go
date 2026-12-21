@@ -23,6 +23,8 @@ const partsBufferSize = 256
 const BytesPerTokenEta = 4
 
 type CreateMessageParams struct {
+	// ID is optional; durable inbox ingestion supplies its stable delivery id.
+	ID    string
 	Role  MessageRole
 	Parts []ContentPart
 	Model models.ModelID
@@ -120,10 +122,14 @@ func (s *service) Create(ctx context.Context, sessionID string, params CreateMes
 	if err != nil {
 		return Message{}, err
 	}
+	id := params.ID
+	if id == "" {
+		id = uuid.New().String()
+	}
 	seq := params.Seq
 	if seq != 0 && db.WriteGuardFromContext(ctx) == nil {
 		dbMessage, err := s.q.CreateMessage(ctx, db.CreateMessageParams{
-			ID:        uuid.New().String(),
+			ID:        id,
 			SessionID: sessionID,
 			Role:      string(params.Role),
 			Parts:     string(partsJSON),
@@ -169,7 +175,7 @@ func (s *service) Create(ctx context.Context, sessionID string, params CreateMes
 		}
 
 		dbMessage, err = qtx.CreateMessage(ctx, db.CreateMessageParams{
-			ID:        uuid.New().String(),
+			ID:        id,
 			SessionID: sessionID,
 			Role:      string(params.Role),
 			Parts:     string(partsJSON),
