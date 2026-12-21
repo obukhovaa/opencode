@@ -1350,6 +1350,12 @@ func (app *App) QueueFlowMessages(ctx context.Context, conversation string, mess
 	var pending question.Request
 	var durable flowrun.Question
 	var items []flowrun.Inbox
+	// A mixed batch is one ordered input. Its text must not be retargeted
+	// to a question while its files wait for the next step.
+	batchHasFiles := false
+	for _, msg := range messages {
+		batchHasFiles = batchHasFiles || len(msg.Attachments) > 0
+	}
 	hasNew := false
 	for _, msg := range messages {
 		if strings.TrimSpace(msg.Text) == "" && len(msg.Attachments) == 0 {
@@ -1408,7 +1414,7 @@ func (app *App) QueueFlowMessages(ctx context.Context, conversation string, mess
 			if err != nil {
 				return err
 			}
-			if visible, hinted := question.SteeringQuestion(ctx); hinted && (visible != "" && pending.ID == "" || visible == "" && len(msg.Attachments) > 0) {
+			if visible, hinted := question.SteeringQuestion(ctx); hinted && (visible != "" && pending.ID == "" || visible == "" && batchHasFiles) {
 				msg.NoQuestionRetarget = true
 			}
 			if pending.ID != "" {
@@ -1515,6 +1521,11 @@ func (app *App) ackStoredInbox(ctx context.Context, run *dynamicRun, args map[st
 		var rootMessages []message.Message
 		stored, err := app.FlowRuns.AckInboxEvent(ctx, lease, ids, flowGroupDeliveryID(runID, group), event.Type, payload, func(q db.QuerierWithTx) error {
 			rootMessages = nil
+			// A different step can persist its input while the root is between
+			// a tool call and its result. Preserve the root turn's ownership.
+			if agentpkg.SessionBusy(record.ConversationID) {
+				return nil
+			}
 			var writeErr error
 			rootMessages, writeErr = app.persistRootFlowInputs(ctx, q, record, messages)
 			return writeErr
@@ -2361,11 +2372,15 @@ func (app *App) drainStoredInteraction(ctx context.Context, run *dynamicRun, ses
 	stored, err := app.FlowRuns.AckInboxEvent(ctx, lease, ids, "interaction-"+hex.EncodeToString(sum[:]), event.Type, payload, func(q db.QuerierWithTx) error {
 		created = nil
 		published = nil
-		roots, e := app.persistRootFlowInputs(ctx, q, record, inputs)
-		if e != nil {
-			return e
+		// A root drain is its own safe interaction boundary. A child drain
+		// must not append input to a root turn that still owns its history.
+		if sessionID == record.ConversationID || !agentpkg.SessionBusy(record.ConversationID) {
+			roots, e := app.persistRootFlowInputs(ctx, q, record, inputs)
+			if e != nil {
+				return e
+			}
+			published = append(published, roots...)
 		}
-		published = append(published, roots...)
 		for _, input := range inputs {
 			var msg message.Message
 			var err error
