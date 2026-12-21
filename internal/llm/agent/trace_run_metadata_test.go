@@ -433,8 +433,10 @@ func TestChildTraceKeepsTheParentTracesMetadata(t *testing.T) {
 		"piano.model_id":   "model-a",
 		"piano.requester":  "alice@example.com",
 	}
-	if got := spanMetadata(t, recorder, childSpan, "langfuse.trace.metadata."); len(got) != 0 {
-		t.Errorf("child wrote trace-level metadata %v; it would overwrite the parent's", got)
+	// Only the parent's allowlisted attribution may be repeated at trace
+	// scope. Bob belongs to the child observation and must never replace Alice.
+	if got := spanMetadata(t, recorder, childSpan, "langfuse.trace.metadata."); len(got) != 1 || got["piano.requester"] != wantParent["piano.requester"] {
+		t.Errorf("child trace metadata = %v, want only the parent's requester", got)
 	}
 	parentMD := spanMetadata(t, recorder, parentSpan, "langfuse.trace.metadata.")
 	for k, want := range wantParent {

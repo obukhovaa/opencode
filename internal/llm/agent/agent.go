@@ -3908,8 +3908,8 @@ func (a *agent) createLangfuseTrace(ctx context.Context, sess session.Session, i
 
 // createLangfuseTraceNamed is createLangfuseTrace with nameSuffix appended to
 // the trace name (agent, or agent/flow/step), kept whole when the name is
-// truncated. A child session's span sets no trace name, so the suffix does
-// not show there.
+// truncated. A nested session inherits its caller's trace name.
+// Its own name and suffix identify the observation.
 func (a *agent) createLangfuseTraceNamed(ctx context.Context, sess session.Session, nameSuffix string, input any) context.Context {
 	lf := langfuse.Get()
 	if lf == nil || !lf.Enabled() {
@@ -3978,10 +3978,9 @@ func (a *agent) createLangfuseTraceNamed(ctx context.Context, sess session.Sessi
 
 	stampRequester(ctx, metadata)
 
-	// Apply metadata namespace prefix when configured so custom keys are
-	// grouped under a common prefix in Langfuse (e.g. "app.flow_id").
-	if cfg := config.Get(); cfg.Telemetry != nil && cfg.Telemetry.MetadataNamespace != "" {
-		metadata = langfuse.NamespaceMetadata(metadata, cfg.Telemetry.MetadataNamespace)
+	var namespace string
+	if cfg := config.Get(); cfg.Telemetry != nil {
+		namespace = cfg.Telemetry.MetadataNamespace
 	}
 
 	if !langfuse.ShouldLogGenerationInput(telemetryAgentID(ctx, string(a.AgentID()))) {
@@ -3989,14 +3988,15 @@ func (a *agent) createLangfuseTraceNamed(ctx context.Context, sess session.Sessi
 	}
 
 	return lf.TraceStart(ctx, langfuse.TraceParams{
-		Name:      traceName,
-		SessionID: rootSessionID,
-		UserID:    provider.GetUserID(),
-		Tags:      tags,
-		Release:   version.Version,
-		Metadata:  metadata,
-		Input:     input,
-		IsChild:   sess.ParentSessionID != "",
+		Name:              traceName,
+		SessionID:         rootSessionID,
+		UserID:            provider.GetUserID(),
+		Tags:              tags,
+		Release:           version.Version,
+		Metadata:          metadata,
+		MetadataNamespace: namespace,
+		Input:             input,
+		IsChild:           sess.ParentSessionID != "",
 	})
 }
 

@@ -16,6 +16,11 @@ Langfuse provides LLM observability with traces, generations, tool calls, token 
 | **Tool** | Tool execution | Each tool call with name, timing, optional input/output. A failed call is at level `ERROR`. A `question` cut off by a shutdown or cancellation while it waited for the user's answer is not: it keeps level `DEFAULT`, with the reason in its status message |
 | **Span: `background_wait`** | Flow/headless event wait | Actual suspension between model calls, with numeric `suspended_ms`, `wake_reason`, `trigger`, report count and pending task counts. Separate from the immediate `yield` tool acknowledgement. See [background task metrics](background-tasks.md#working-and-waiting). |
 
+[Langfuse v4 aggregates sessions and users by observation](https://langfuse.com/integrations/native/opentelemetry/migration-to-v4#propagate-trace-context-to-observations).
+OpenCode attaches the root trace name, session ID, user ID, tags and release to every nested agent, generation, tool call and background wait. These observations also carry the trace's redacted `requester`, `team`, `flow_id`, `flow_step_id` and `flow_step_iteration` metadata when present, with the configured namespace. A nested agent keeps its own run metadata on its observation.
+
+Only generations carry token counts and costs. This attribution works with input and output capture disabled and applies to newly exported spans. Historical sessions with IDs only on the root can still show costs in the trace detail while their session totals are blank.
+
 A generation's `usage_details` carry `input` (uncached input, cache writes and cache reads together), `output` and `total`, plus `cache_read` and `cache_creation` when non-zero and `thinking` when the provider breaks it out: the part of `output` the model spent reasoning (Anthropic `output_tokens_details.thinking_tokens`, OpenAI-compatible `completion_tokens_details.reasoning_tokens`). `thinking` is already inside `output` and `total`, and the cost is sent explicitly, so it changes neither. It is the measure of how much a model thought, since the reasoning text a Claude model returns is a summary.
 
 ### Setup
