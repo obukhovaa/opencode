@@ -132,11 +132,13 @@ Two process-wide bounds, both answered with the existing 429 body (`Retry-After:
 `dispatcherSaturated: true`), which the orchestrator already retries:
 
 1. **Concurrent body reads.** `handleInbound` takes a slot from `inboundBodySlots` (a buffered
-   channel of 4) before `readJSON`, without waiting, whenever the request's `Content-Length` is
-   absent or above 1 MiB. No free slot means 429 before a byte of the body is read. The slot is held
+   channel of 4) before `readJSON`, without waiting, unless the request has a valid, known
+   `Content-Length` of at most 1 MiB. Unknown-length and chunked requests take a slot even if their
+   body would turn out to be small. No free slot means 429 before a byte of the body is read. The slot is held
    through `readJSON`, the JSON decode (which base64-decodes `content` into `[]byte`) and
    `validateInboundBody`, and released when the handler has either refused the inbound or
-   reserved its bytes (2). Text-only inbounds of normal size never take a slot.
+   reserved its bytes (2). Only the valid, known small-length case is exempt; actual size after
+   reading cannot establish an exemption.
 2. **Attachment bytes held.** `Service` keeps an atomic count of the decoded attachment bytes of
    accepted inbounds that still sit in memory. `handleInbound` reserves the inbound's bytes before
    the non-blocking send and refuses when the reservation would pass

@@ -6,10 +6,12 @@
   with one PDF is accepted and the bytes arrive intact; a 41 MiB inbound gets 413 and nothing is
   enqueued; a 2 MiB `POST /router/send` gets 413.
 - [ ] 1.2 Add the body-read slots (D2.1): a non-blocking take of one of 4 slots before `readJSON`
-  when `Content-Length` is absent or above 1 MiB, held through decode and validation. Tests: a fifth
-  concurrent 30 MiB body gets 429 with `Retry-After: 1` and `dispatcherSaturated: true` before its
-  body is read; a text-only inbound under 1 MiB never takes a slot; the slot is released on every
-  refusal and after the reservation.
+  unless `Content-Length` is valid, known and at most 1 MiB, held through decode and validation.
+  Tests: a fifth concurrent 30 MiB body gets 429 with `Retry-After: 1` and
+  `dispatcherSaturated: true` before its body is read; a text-only inbound with a valid, known
+  2 KiB length takes no slot; "Unknown-length small inbound during large reads" gets 429 before
+  reading despite its eventual 2 KiB size; the slot is released on every refusal and after the
+  reservation.
 - [ ] 1.3 Add the attachment byte budget (D2.2): an `*attachmentReservation` with a once-only
   `Release()`, reserved in `handleInbound`, carried through `inboundCh`, the dispatcher overflow,
   `inbox.Item.Release` and the steering path, and released when the bytes are persisted, delivered

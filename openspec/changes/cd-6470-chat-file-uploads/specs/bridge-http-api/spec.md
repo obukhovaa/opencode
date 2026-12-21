@@ -28,7 +28,7 @@ The route SHALL NOT parse a truncated body.
 
 ### Requirement: The inbound route SHALL bound the bodies it reads at once
 
-`POST /router/inbound` SHALL read and decode at most 4 bodies at a time whose `Content-Length` is absent or above 1 MiB, and SHALL refuse a further one with 429, `Retry-After: 1` and the existing saturation body before reading it. An inbound with a body of at most 1 MiB SHALL NOT take a slot or be refused by this bound.
+`POST /router/inbound` SHALL require a body-read slot unless it has a valid, known `Content-Length` of at most 1 MiB. At most 4 such bodies SHALL be read and decoded at once; a further one SHALL receive 429, `Retry-After: 1` and the existing saturation body before reading. Unknown-length and chunked bodies SHALL require a slot even if small. Only the valid, known small-length case SHALL be exempt from this bound.
 
 #### Scenario: Too many large bodies at once
 - **GIVEN** 4 inbounds with 30 MiB bodies are being read
@@ -37,8 +37,14 @@ The route SHALL NOT parse a truncated body.
 
 #### Scenario: Small inbound during large reads
 - **GIVEN** 4 inbounds with 30 MiB bodies are being read
-- **WHEN** a text-only inbound with a 2 KiB body is posted
+- **WHEN** a text-only inbound with a valid `Content-Length: 2048` and a 2 KiB body is posted
 - **THEN** it is not refused by this bound
+
+#### Scenario: Unknown-length small inbound during large reads
+- **GIVEN** all 4 body-read slots are occupied
+- **WHEN** an unknown-length chunked inbound whose body would be 2 KiB is posted without `Content-Length`
+- **THEN** it receives 429 with `Retry-After: 1` and `dispatcherSaturated: true` before its body is read
+- **AND** its eventual small size does not exempt it from the bound
 
 ### Requirement: The inbound route SHALL bound the attachment bytes it holds
 
