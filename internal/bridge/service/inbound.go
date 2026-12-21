@@ -61,7 +61,7 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 
 	// Slash-command interception happens before session resolution: the
 	// command may not be tied to a session (e.g. /help has no agent run).
-	if in.Text != "" && in.Text[0] == '/' {
+	if in.BatchSize == 0 && in.Text != "" && in.Text[0] == '/' {
 		in.Command, in.CommandArgs = splitChatCommand(in.Text)
 		if reply := s.handleChatCommand(ctx, in); !reply.IsEmpty() {
 			s.replyToPeerWithHint(ctx, in.Peer, reply)

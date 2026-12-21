@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opencode-ai/opencode/internal/app"
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/flowrun"
+	"github.com/opencode-ai/opencode/internal/llm/provider"
+	"github.com/opencode-ai/opencode/internal/message"
+	"github.com/opencode-ai/opencode/internal/permission"
 	"github.com/opencode-ai/opencode/internal/question"
 	"github.com/stretchr/testify/require"
 )
@@ -209,4 +211,104 @@ func TestAttachmentMultiBatchDurableItemsPreserveOrderAndCorrelation(t *testing.
 	require.Zero(t, s.attachmentBytes.Load())
 }
 
-var _ = app.FlowSteeringMessage{}
+func TestAttachmentParsedBatchSlashTextIsLiteralAnswer(t *testing.T) {
+	for _, text := range []string{"/help", "/stop"} {
+		t.Run(text, func(t *testing.T) {
+			s, r, _, _ := newInboxTestService(t, false)
+			answer := pendingBatchQuestion(t, s, r)
+			require.Equal(t, 202, postFileBatch(t, s, fileItem("slash", text, "pdf")))
+			s.dispatchInbound(context.Background(), receiveBatch(t, s))
+			got := takeBatchAnswer(t, answer)
+			require.NoError(t, got.err)
+			require.Equal(t, [][]string{{text}}, got.answers)
+			require.NotNil(t, got.followup)
+			require.Len(t, got.followup.Attachments, 1)
+			got.followup.Release()
+		})
+	}
+}
+
+func TestAttachmentParsedBatchClearPermitsRetryWithoutAcknowledgement(t *testing.T) {
+	s, r, acks, _ := newInboxTestService(t, false)
+	item := fileItem("discard", "caption", "pdf")
+	require.Equal(t, 202, postFileBatch(t, s, item))
+	s.dispatchInbound(context.Background(), receiveBatch(t, s))
+	require.Equal(t, 1, r.boxLocked().Len("S1"))
+	require.Len(t, s.attachmentReceipts, 1)
+	lost := r.ClearSession("S1")
+	require.Len(t, lost, 1)
+	require.Equal(t, "discard", itemMessageID(lost[0]))
+	require.Zero(t, s.attachmentBytes.Load())
+	require.Empty(t, s.attachmentReceipts)
+	require.Empty(t, acks.Acks())
+	require.Equal(t, 202, postFileBatch(t, s, item))
+	retried := receiveBatch(t, s)
+	retried.DiscardAttachments()
+	require.Zero(t, s.attachmentBytes.Load())
+}
+
+func TestAttachmentParsedFreeChatBatchPersistsOrderedPartsBeforeAck(t *testing.T) {
+	started := make(chan struct{}, 1)
+	f := newStopFixture(t, func(ctx context.Context, _ int) <-chan provider.ProviderEvent {
+		return heldStream(ctx, started, nil, true)
+	})
+	items := []bridge.InboundMessage{fileItem("a", "caption A", "first"), fileItem("b", "caption B", "second")}
+	raw, e := json.Marshal(bridge.Inbound{Peer: f.peer, Messages: items})
+	require.NoError(t, e)
+	w := httptest.NewRecorder()
+	f.svc.handleInbound(w, httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(raw)))
+	require.Equal(t, 202, w.Code)
+	f.svc.dispatchInbound(context.Background(), receiveBatch(t, f.svc))
+	recvStart(t, started)
+	rows, e := f.messages.List(context.Background(), "S1")
+	require.NoError(t, e)
+	var user message.Message
+	for _, m := range rows {
+		if m.Role == message.User && len(m.Parts) >= 6 {
+			user = m
+			break
+		}
+	}
+	require.Len(t, user.Parts, 7)
+	require.IsType(t, message.Finish{}, user.Parts[6])
+	require.Equal(t, "caption A", user.Parts[0].(message.TextContent).Text)
+	require.Equal(t, []byte("first"), user.Parts[2].(message.BinaryContent).Data)
+	require.Equal(t, "caption B", user.Parts[3].(message.TextContent).Text)
+	require.Equal(t, []byte("second"), user.Parts[5].(message.BinaryContent).Data)
+	require.Zero(t, f.svc.attachmentBytes.Load())
+	require.Eventually(t, func() bool { return f.relay.count("delivered") == 1 }, time.Second, time.Millisecond)
+	for _, frame := range f.relay.log() {
+		if frame.kind == "delivered" {
+			require.Equal(t, []string{"a", "b"}, frame.ids)
+		}
+	}
+	_, e = f.svc.StopTurn(context.Background(), f.peer, "finish-batch")
+	require.NoError(t, e)
+}
+
+func TestAttachmentParsedSingleItemStopReportsOriginalIDAndAllowsRetry(t *testing.T) {
+	f := newStopFixture(t, func(context.Context, int) <-chan provider.ProviderEvent { return textStream("unused") })
+	f.svc.app.Permissions = permission.NewPermissionService()
+	f.svc.app.Permissions.MarkInteractiveSession("S1")
+	r := newBufferRouter(f.svc)
+	f.svc.questionRouter = r
+	item := fileItem("stop-original", "caption", "pdf")
+	send := func() {
+		raw, e := json.Marshal(bridge.Inbound{Peer: f.peer, Messages: []bridge.InboundMessage{item}})
+		require.NoError(t, e)
+		w := httptest.NewRecorder()
+		f.svc.handleInbound(w, httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(raw)))
+		require.Equal(t, 202, w.Code)
+	}
+	send()
+	f.svc.dispatchInbound(context.Background(), receiveBatch(t, f.svc))
+	require.Equal(t, 1, r.boxLocked().Len("S1"))
+	stopped, e := f.svc.StopTurn(context.Background(), f.peer, "stop-file")
+	require.NoError(t, e)
+	require.Equal(t, []string{"stop-original"}, stopped.DroppedMessageIDs)
+	require.Empty(t, f.svc.attachmentReceipts)
+	require.Zero(t, f.svc.attachmentBytes.Load())
+	require.Zero(t, f.relay.count("delivered"))
+	send()
+	receiveBatch(t, f.svc).DiscardAttachments()
+}

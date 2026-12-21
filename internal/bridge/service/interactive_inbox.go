@@ -103,7 +103,7 @@ func (d *deliveredIDs) prune(jobID string) {
 // session has several peers); Meta keeps the raw inbound, whose Text is
 // what a question answer is parsed from.
 func inboxItem(id string, in bridge.Inbound, peerCount int) inbox.Item {
-	item := inbox.Item{ID: id, Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount), Meta: in, Release: in.ReleaseAttachments}
+	item := inbox.Item{ID: id, Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount), Meta: in, Release: in.ReleaseAttachments, Failed: in.AttachmentFailed}
 	if f := inboundFollowUp(in); f != nil {
 		item.Attachments = f.Attachments
 	}
@@ -221,7 +221,7 @@ func (r *QuestionRouter) EnqueueBatch(ctx context.Context, sessionID string, in 
 			if r.svc.app != nil && r.svc.app.Questions != nil {
 				if err := r.svc.app.Questions.Unanswered(p.requestID, unansweredQuestionNote); err != nil {
 					logging.Warn("bridge: closing question as unanswered failed",
-						"session", sessionID, "reqID", p.requestID, "err", err)
+						"session", sessionID, "reqID", p.requestID, "reason", "question_not_pending")
 				} else {
 					logging.Info("bridge: queued input closed the pending question as unanswered",
 						"session", sessionID, "reqID", p.requestID, "messages", len(fresh))
@@ -307,6 +307,9 @@ func (s *Service) sendDeliveryAcks(ctx context.Context, sessionID string, ids []
 // the caller runs on the shared inbound loop.
 func (r *QuestionRouter) notifyEvicted(ctx context.Context, sessionID string, evicted []inbox.Item) {
 	for _, it := range evicted {
+		if it.Failed != nil {
+			it.Failed()
+		}
 		if it.Release != nil {
 			it.Release()
 		}
@@ -317,7 +320,7 @@ func (r *QuestionRouter) notifyEvicted(ctx context.Context, sessionID string, ev
 	logging.Warn("bridge: interactive inbound buffer full — dropping oldest",
 		"session", sessionID, "cap", interactiveInboundBufferCap, "dropped", len(evicted))
 	for _, it := range evicted {
-		if it.ID != "" {
+		if itemMessageID(it) != "" {
 			continue
 		}
 		r.sendNoticeAsync(ctx, sessionID, itemInbound(it).Peer,
@@ -332,7 +335,7 @@ func (r *QuestionRouter) notifyEvicted(ctx context.Context, sessionID string, ev
 // inbound's own peer, which on Slack and Mattermost is its thread.
 func (r *QuestionRouter) notifyNotDelivered(ctx context.Context, sessionID string, leftovers []inbox.Item) {
 	for _, it := range leftovers {
-		if it.ID != "" {
+		if itemMessageID(it) != "" {
 			continue
 		}
 		in := itemInbound(it)
@@ -367,4 +370,11 @@ func (r *QuestionRouter) sendNoticeAsync(ctx context.Context, sessionID string, 
 		}()
 		r.svc.replyToPeer(sendCtx, peer, text, false, sessionID)
 	}()
+}
+
+func itemMessageID(it inbox.Item) string {
+	if it.ID != "" {
+		return it.ID
+	}
+	return itemInbound(it).MessageID
 }

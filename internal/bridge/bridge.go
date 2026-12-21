@@ -657,3 +657,11 @@ func (in Inbound) ReleaseAttachments() {
 type InputFailureNotifier interface {
 	SendUndelivered(context.Context, PeerRef, []string) error
 }
+
+// DiscardAttachments ends an unpersisted item's ownership, allowing its retry.
+func (in Inbound) DiscardAttachments() {
+	if in.AttachmentFailed != nil {
+		in.AttachmentFailed()
+	}
+	in.ReleaseAttachments()
+}

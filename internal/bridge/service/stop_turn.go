@@ -93,11 +93,14 @@ func (s *Service) StopTurn(ctx context.Context, peer bridge.PeerRef, requestID s
 	inboxItems := s.sessionInbox().Drop(sessionID)
 	dropped += len(inboxItems)
 	for _, it := range inboxItems {
+		if it.Failed != nil {
+			it.Failed()
+		}
 		if it.Release != nil {
 			it.Release()
 		}
-		if it.ID != "" {
-			ids = append(ids, it.ID)
+		if id := itemMessageID(it); id != "" {
+			ids = append(ids, id)
 		}
 	}
 	res.DroppedMessageIDs = dedupeIDs(ids)

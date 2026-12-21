@@ -23,7 +23,7 @@ func inboundFollowUp(in bridge.Inbound) *question.FollowUp {
 		return nil
 	}
 	origin, _ := json.Marshal(in.Peer)
-	f := &question.FollowUp{Text: answerFileFollowUp, Release: in.ReleaseAttachments, Stored: in.AttachmentDelivered, SourceID: in.MessageID, Origin: origin}
+	f := &question.FollowUp{Text: answerFileFollowUp, Release: in.ReleaseAttachments, Stored: in.AttachmentDelivered, Failed: in.AttachmentFailed, SourceID: in.MessageID, Origin: origin}
 	if in.MessageID != "" {
 		f.SourceDigest = digestIdentity([]string{in.Text, followUpDigestWithoutText(in.Attachments)})
 	}

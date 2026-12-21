@@ -71,6 +71,7 @@ type Service interface {
 
 // FollowUp travels with a successful answer, never through a separate queue.
 type FollowUp struct {
+	Failed       func()
 	Stored       func()
 	SourceID     string
 	SourceDigest string

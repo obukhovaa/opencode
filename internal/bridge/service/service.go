@@ -484,7 +484,7 @@ func (s *Service) runInboundLoop(ctx context.Context) {
 				if !ok {
 					return
 				}
-				in.ReleaseAttachments()
+				in.DiscardAttachments()
 				if in.AttachmentFailed != nil {
 					in.AttachmentFailed()
 				}

@@ -341,7 +341,7 @@ func (d *sessionDispatch) run(ctx context.Context) {
 				return
 			}
 			if d.stop.Load() {
-				in.ReleaseAttachments()
+				in.DiscardAttachments()
 				daemonmode.Process.Done()
 				return
 			}
@@ -425,7 +425,13 @@ func (d *sessionDispatch) runParts(ctx context.Context) {
 //     queue at 64 with drop-oldest (newest wins because per-tool
 //     transitions are strictly ordered: pending → running → completed).
 func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) {
-	defer func() { in.ReleaseAttachments() }()
+	var inputPersisted atomic.Bool
+	defer func() {
+		if !inputPersisted.Load() && in.AttachmentFailed != nil {
+			in.AttachmentFailed()
+		}
+		in.ReleaseAttachments()
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Error("bridge: handleInbound panic", "session", d.sessionID, "reason", "input_owner_panic")
@@ -517,6 +523,7 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 		}
 	}
 	inputStored := func() {
+		inputPersisted.Store(true)
 		in.ReleaseAttachments()
 		if in.AttachmentDelivered != nil {
 			in.AttachmentDelivered()
@@ -1689,7 +1696,7 @@ drainLoop:
 	d.mu.Unlock()
 
 	for _, item := range lost {
-		item.ReleaseAttachments()
+		item.DiscardAttachments()
 		daemonmode.Process.Done()
 		logging.Warn("bridge: shutdown lost queued inbound",
 			"session", d.sessionID,
@@ -1718,7 +1725,7 @@ func (d *sessionDispatch) pushInbound(in bridge.Inbound) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.stop.Load() {
-		in.ReleaseAttachments()
+		in.DiscardAttachments()
 		// Dispatcher already torn down (unbind or shutdown). Dropping is
 		// audible rather than silent, and never a panic.
 		logging.Warn("bridge: dropped inbound for stopped dispatcher",
@@ -1726,7 +1733,7 @@ func (d *sessionDispatch) pushInbound(in bridge.Inbound) {
 		return
 	}
 	if !daemonmode.Process.Start() {
-		in.ReleaseAttachments()
+		in.DiscardAttachments()
 		return
 	}
 	select {

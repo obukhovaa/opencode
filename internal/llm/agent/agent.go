@@ -2324,6 +2324,9 @@ func (a *agent) drainInbox(ctx context.Context, sessionID string) []message.Mess
 		}
 		msg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{Role: message.User, Parts: parts})
 		if err != nil {
+			if it.Failed != nil {
+				it.Failed()
+			}
 			logging.Warn("Failed to store reviewer input from the inbox", "session_id", sessionID, "reason", "flow_input_rejected")
 			continue
 		}
@@ -2397,8 +2400,12 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	unexecuted := make([]bool, len(toolCalls))
 	deliveredInput := make([]bool, len(toolCalls))
 	followUps := make([]*question.FollowUp, len(toolCalls))
+	storedFollowUps := map[*question.FollowUp]bool{}
 	defer func() {
 		for _, f := range followUps {
+			if f != nil && !storedFollowUps[f] && f.Failed != nil {
+				f.Failed()
+			}
 			if f != nil && f.Release != nil {
 				f.Release()
 			}
@@ -2795,6 +2802,7 @@ out:
 		if err != nil {
 			return assistantMsg, &msg, fmt.Errorf("store question file follow-up: %w", err)
 		}
+		storedFollowUps[f] = true
 		msg.FollowUpMessages = append(msg.FollowUpMessages, follow)
 		if f.Stored != nil {
 			f.Stored()

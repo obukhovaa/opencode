@@ -25,6 +25,7 @@ type Attachment struct {
 type Item struct {
 	Attachments []Attachment
 	Release     func()
+	Failed      func()
 
 	// ID is the sender's message id, empty for input that has none (a chat
 	// message typed on Slack or Mattermost). Input with an id is

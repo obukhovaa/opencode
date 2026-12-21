@@ -678,6 +678,9 @@ func (r *QuestionRouter) ClearSession(sessionID string) []inbox.Item {
 	}
 	items := r.boxLocked().Clear(sessionID)
 	for _, it := range items {
+		if it.Failed != nil {
+			it.Failed()
+		}
 		if it.Release != nil {
 			it.Release()
 		}

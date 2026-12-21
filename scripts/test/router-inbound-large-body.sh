@@ -39,7 +39,7 @@ def send(path,body):
     finally:
         connection.close()
 raw=b'%PDF-1.7\n'+b'p'*(45*1024*1024//2-9)
-body=json.dumps({'peer':{'channel':'external','identity':'fixture','peerId':'fixture'},'messageId':'large-body-fixture','attachments':[{'fileName':'book.pdf','mimeType':'application/pdf','content':base64.b64encode(raw).decode()}]}).encode()
+body=json.dumps({'peer':{'channel':'external','identity':'fixture','peerId':'fixture'},'messages':[{'id':'large-body-fixture','attachments':[{'fileName':'book.pdf','mimeType':'application/pdf','content':base64.b64encode(raw).decode()}]}]}).encode()
 assert len(body)>30*1024*1024
 status,result=send('/router/inbound',body)
 assert status==202,(status,result)
