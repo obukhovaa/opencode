@@ -363,8 +363,17 @@ func (s *Service) deleteIdentity(ctx context.Context, channel, id string) error 
 		return err
 	}
 	s.DeregisterAdapter(channel, id)
-	// Cascade cleanup — silent if no rows match.
-	_ = s.store.DeleteBindingsByIdentity(ctx, s.projectID, channel, id)
+	// Cascade cleanup also advances retry identity for each removed peer.
+	bindings, err := s.store.ListBindingsByIdentity(ctx, s.projectID, channel, id)
+	if err != nil {
+		return err
+	}
+	if err = s.store.DeleteBindingsByIdentity(ctx, s.projectID, channel, id); err != nil {
+		return err
+	}
+	for _, b := range bindings {
+		s.advanceBindingGeneration(b.AsPeerRef())
+	}
 	s.invalidateSessionScopeCaches()
 	return nil
 }

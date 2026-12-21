@@ -207,8 +207,15 @@ func (s *Service) Unbind(ctx context.Context, sessionID string, peers ...bridge.
 		// re-sends anything never acknowledged. Cleared again after the
 		// bindings are gone, for input that raced in meanwhile.
 		s.clearInteractiveInbox(ctx, sessionID)
+		bindings, err := s.store.ListBindingsBySession(ctx, s.projectID, sessionID)
+		if err != nil {
+			return err
+		}
 		if err := s.store.DeleteBindingsBySession(ctx, s.projectID, sessionID); err != nil {
 			return err
+		}
+		for _, b := range bindings {
+			s.advanceBindingGeneration(bridge.PeerRef{Channel: b.Channel, Identity: b.IdentityID, PeerID: b.PeerID})
 		}
 		s.invalidateSessionScopeCaches()
 		s.closeDispatcher(sessionID)
@@ -219,6 +226,7 @@ func (s *Service) Unbind(ctx context.Context, sessionID string, peers ...bridge.
 		if err := s.store.DeleteBindingByPeer(ctx, s.projectID, p.Channel, p.Identity, p.PeerID); err != nil {
 			return err
 		}
+		s.advanceBindingGeneration(p)
 	}
 	s.invalidateSessionScopeCaches()
 	// Tear down the dispatcher if no bindings remain. The check + close

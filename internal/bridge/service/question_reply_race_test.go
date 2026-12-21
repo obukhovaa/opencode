@@ -16,11 +16,11 @@ type interleavedQuestionReply struct {
 	before  func()
 }
 
-func (s *interleavedQuestionReply) Reply(id string, answers [][]string) error {
+func (s *interleavedQuestionReply) Reply(id string, answers [][]string, followUp ...*question.FollowUp) error {
 	if s.claimed.CompareAndSwap(false, true) {
 		s.before()
 	}
-	return s.Service.Reply(id, answers)
+	return s.Service.Reply(id, answers, followUp...)
 }
 
 func TestBoundReplyWinsBufferedRaceWithoutResurrectionOrLostInput(t *testing.T) {

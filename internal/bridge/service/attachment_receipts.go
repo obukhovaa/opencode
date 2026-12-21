@@ -1,0 +1,111 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/opencode-ai/opencode/internal/bridge"
+)
+
+const inboundReplayWindow = 5 * time.Minute
+const inboundReceiptCap = 256
+
+type attachmentReceipt struct {
+	id               string
+	digest           string
+	at               time.Time
+	answeredQuestion string
+}
+
+func digestIdentity(v any) string {
+	b, _ := json.Marshal(v)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+func receiptPeer(p bridge.PeerRef) string {
+	return digestIdentity([]string{p.Channel, p.Identity, p.PeerID})
+}
+
+// Receipt admission reserves capacity before enqueue. Receipts never own bytes.
+func (s *Service) admitAttachment(ctx context.Context, in *bridge.Inbound) (replay, full bool) {
+	if len(in.Attachments) == 0 || in.QuestionRequestID != "" {
+		return false, false
+	}
+	d := followUpDigest(inboundFollowUp(*in))
+	content := digestIdentity([]string{in.Text, d})
+	peer := receiptPeer(in.Peer)
+	pending := ""
+	var pendingAt time.Time
+	if in.MessageID == "" && strings.TrimSpace(in.Text) != "" && s.store != nil && s.questionRouter != nil {
+		if b, e := s.store.GetBinding(ctx, s.projectID, in.Peer.Channel, in.Peer.Identity, in.Peer.PeerID); e == nil {
+			s.questionRouter.mu.Lock()
+			if p := s.questionRouter.pending[b.SessionID]; p != nil {
+				pending = p.requestID
+				pendingAt = p.askedAt
+			}
+			if p := s.questionRouter.flowVisible[b.SessionID]; p != "" {
+				pending = p
+				for _, q := range s.questionRouter.pending {
+					if q.requestID == p {
+						pendingAt = q.askedAt
+					}
+				}
+			}
+			s.questionRouter.mu.Unlock()
+		}
+	}
+	s.receiptMu.Lock()
+	defer s.receiptMu.Unlock()
+	if s.attachmentReceipts == nil {
+		s.attachmentReceipts = map[string]attachmentReceipt{}
+	}
+	key := digestIdentity([]any{peer, in.MessageID})
+	if in.MessageID == "" {
+		key = digestIdentity([]any{peer, s.bindingGenerations[peer], content})
+	}
+	now := time.Now()
+	for k, r := range s.attachmentReceipts {
+		if now.Sub(r.at) >= inboundReplayWindow {
+			delete(s.attachmentReceipts, k)
+		}
+	}
+	if r, ok := s.attachmentReceipts[key]; ok {
+		if r.digest == content && !(in.MessageID == "" && pending != "" && r.answeredQuestion != "" && pending != r.answeredQuestion && pendingAt.After(r.at)) {
+			return true, false
+		}
+	} else if len(s.attachmentReceipts) >= inboundReceiptCap {
+		return false, true
+	}
+	r := attachmentReceipt{id: uuid.NewString(), digest: content, at: now}
+	s.attachmentReceipts[key] = r
+	in.AttachmentReceiptID = r.id
+	in.AttachmentFailed = func() {
+		s.receiptMu.Lock()
+		defer s.receiptMu.Unlock()
+		if s.attachmentReceipts[key].id == r.id {
+			delete(s.attachmentReceipts, key)
+		}
+	}
+	in.AttachmentAnswered = func(id string) {
+		s.receiptMu.Lock()
+		defer s.receiptMu.Unlock()
+		if current := s.attachmentReceipts[key]; current.id == r.id {
+			current.answeredQuestion = id
+			s.attachmentReceipts[key] = current
+		}
+	}
+	return false, false
+}
+func (s *Service) advanceBindingGeneration(peer bridge.PeerRef) {
+	s.receiptMu.Lock()
+	defer s.receiptMu.Unlock()
+	if s.bindingGenerations == nil {
+		s.bindingGenerations = map[string]uint64{}
+	}
+	s.bindingGenerations[receiptPeer(peer)]++
+}

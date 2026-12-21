@@ -73,6 +73,32 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, msg)
 		return
 	}
+	replay, full := s.admitAttachment(r.Context(), &in)
+	if replay {
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+		return
+	}
+	if full {
+		writeInboundSaturated(w)
+		return
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff && in.AttachmentFailed != nil {
+			in.AttachmentFailed()
+		}
+	}()
+	reservation, ok := s.reserveAttachments(in.Attachments)
+	if !ok {
+		writeInboundSaturated(w)
+		return
+	}
+	in.AttachmentReservation = reservation
+	defer func() {
+		if !handedOff {
+			in.ReleaseAttachments()
+		}
+	}()
 	releaseSlot()
 	if in.ReceivedAt == 0 {
 		in.ReceivedAt = time.Now().UnixMilli()
@@ -81,7 +107,7 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 	if s.poolMode {
 		owned, err := s.ownsInboundSession(r.Context(), in.Peer)
 		if err != nil {
-			writeAPIError(w, http.StatusInternalServerError, "inbound ownership check failed: "+err.Error())
+			writeAPIError(w, http.StatusInternalServerError, "inbound ownership check failed")
 			return
 		}
 		if !owned {
@@ -100,6 +126,7 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 	in.DaemonAdmissionReserved = daemonmode.Enabled()
 	select {
 	case s.inboundCh <- in:
+		handedOff = true
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 	case <-r.Context().Done():
 		daemonmode.Process.Done()
@@ -118,10 +145,13 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 // batch or text/attachments, never both and never neither, and that every
 // batch entry has a non-empty id and text. It returns "" for a valid body.
 func validateInboundBody(in bridge.Inbound) string {
-	if in.QuestionRequestID != "" && (in.Text == "" || len(in.Messages) > 0 || len(in.Attachments) > 0) {
-		return "request-bound question reply must carry text only"
+	if in.QuestionRequestID != "" && (len(in.Messages) > 0 || in.Text == "" && len(in.Attachments) == 0) {
+		return "request-bound question reply must carry text or attachments"
 	}
 	if len(in.Messages) > 0 {
+		if in.MessageID != "" {
+			return "messageId cannot accompany messages"
+		}
 		if in.Text != "" || len(in.Attachments) > 0 {
 			return "inbound must carry either messages or text/attachments, not both"
 		}

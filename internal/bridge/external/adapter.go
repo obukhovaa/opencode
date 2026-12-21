@@ -471,3 +471,17 @@ func redactCredential(s, credential string) string {
 	}
 	return strings.ReplaceAll(s, credential, "<redacted>")
 }
+
+// SendUndelivered reports rejected accepted input using the fixed public reason.
+func (a *Adapter) SendUndelivered(ctx context.Context, peer bridge.PeerRef, ids []string) error {
+	if a.disabled {
+		return a.errDisabled()
+	}
+	sessionID, _ := bridge.SessionIDFromContext(ctx)
+	if ids == nil {
+		ids = []string{}
+	}
+	return a.postRelay(ctx, relayFrame{JobID: a.currentJobID(), Peer: peer, SessionID: sessionID, Kind: "undelivered", Undelivered: &relayUndelivered{MessageIDs: ids, Reason: "flow_input_rejected"}, TS: nowUnixMilli()})
+}
+
+var _ bridge.InputFailureNotifier = (*Adapter)(nil)

@@ -19,6 +19,7 @@ func (s *Service) routeRequestQuestionReply(ctx context.Context, conversation st
 	if !encoded && requestID == "" {
 		return false
 	}
+	defer func() { in.ReleaseAttachments() }()
 	indices := []int{}
 	if encoded {
 		for _, token := range tokens {
@@ -36,7 +37,7 @@ func (s *Service) routeRequestQuestionReply(ctx context.Context, conversation st
 	if s.app.FlowRuns != nil {
 		record, err := s.app.FlowRuns.FindQuestionByRequest(ctx, requestID)
 		if err == nil {
-			input := questionReplyInput{SessionID: record.SessionID, ConversationID: conversation, Peer: &in.Peer, JobID: s.RemoteJobID()}
+			input := questionReplyInput{FollowUp: inboundFollowUp(in), AttachmentDigest: followUpDigest(inboundFollowUp(in)), SessionID: record.SessionID, ConversationID: conversation, Peer: &in.Peer, JobID: s.RemoteJobID()}
 			if encoded {
 				var descriptor question.DurableDescriptor
 				if json.Unmarshal(record.Descriptor, &descriptor) != nil || len(descriptor.Questions) != 1 {
@@ -54,7 +55,9 @@ func (s *Service) routeRequestQuestionReply(ctx context.Context, conversation st
 				input.Text = &in.Text
 			}
 			handled, replayed, refusal := s.durableFlowReply(ctx, requestID, input)
-			if !handled || refusal != "" {
+			if refusal == "question_store_unavailable" {
+				s.rejectAcceptedInput(ctx, conversation, in)
+			} else if !handled || refusal != "" {
 				s.replyToPeer(ctx, in.Peer, "That question is no longer waiting for this answer.", true, conversation)
 			} else if !replayed && in.Source == bridge.InboundSourceModal {
 				s.replyToPeer(ctx, in.Peer, "Answer recorded.", true, conversation)
@@ -65,15 +68,13 @@ func (s *Service) routeRequestQuestionReply(ctx context.Context, conversation st
 	if encoded {
 		return true
 	}
-	// Preserve exact custom-modal replies on ordinary, non-flow sessions too.
-	for _, request := range s.app.Questions.List() {
-		if request.ID == requestID && request.SessionID == conversation {
-			_, refusal := s.questionRouter.replyRequest(requestID, questionReplyInput{SessionID: conversation, Text: &in.Text})
-			if refusal != "" {
-				s.replyToPeer(ctx, in.Peer, "That question is no longer waiting for this answer.", true, conversation)
-			}
-			return true
-		}
+	// Let replyRequest check the scoped settled receipt before its live guard.
+	input := questionReplyInput{SessionID: conversation, Text: &in.Text, FollowUp: inboundFollowUp(in), AttachmentDigest: followUpDigest(inboundFollowUp(in))}
+	replay, refusal := s.questionRouter.replyRequest(requestID, input)
+	if refusal != "" {
+		s.replyToPeer(ctx, in.Peer, "That question is no longer waiting for this answer.", true, conversation)
+	} else if !replay {
+		in.AttachmentReservation = nil
 	}
 	return true
 }

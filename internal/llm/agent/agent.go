@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/question"
 	"os"
 	"slices"
 	"sort"
@@ -178,7 +180,7 @@ type AgentEvent struct {
 type RunOptions struct {
 	// DeliveryMessageID lets a durable inbox recover the same stored user input.
 	DeliveryMessageID string
-	// InputStored releases an inbound reservation once its input is persisted.
+	// InputStored releases an inbound's in-memory reservation once persisted.
 	InputStored func()
 
 	// NonInteractive marks the calling context as a one-shot (flow step,
@@ -977,10 +979,7 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 			events <- a.err(fmt.Errorf("panic while running the agent"))
 			close(events)
 		})
-		var attachmentParts []message.ContentPart
-		for _, attachment := range attachments {
-			attachmentParts = append(attachmentParts, message.BinaryContent{Path: attachment.FilePath, MIMEType: attachment.MimeType, Data: attachment.Content})
-		}
+		attachmentParts := message.AttachmentParts(attachments...)
 
 		genCtx = context.WithValue(genCtx, tools.NonInteractiveContextKey, opts.NonInteractive)
 		result := a.processGeneration(genCtx, sessionID, content, maxTurnsOverride, attachmentParts, opts)
@@ -1226,6 +1225,20 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 
 	var userMsg message.Message
 	msgHistory := msgs
+	mediaPrior := make(map[string]bool, len(msgs))
+	for _, m := range msgs {
+		mediaPrior[m.ID] = true
+	}
+	var mediaInputs []message.Message
+	ensureMedia := func(history []message.Message) {
+		for _, m := range history {
+			if m.Role == message.User && !mediaPrior[m.ID] {
+				mediaInputs = append(mediaInputs, m)
+				mediaPrior[m.ID] = true
+			}
+		}
+		a.ensureMediaTelemetry(ctx, history, mediaInputs)
+	}
 	var compactionSeen compactionObservation
 	defer func() { result.compactionSeen = compactionSeen }()
 	observeCompactionInput := func() {
@@ -1236,11 +1249,29 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	if hasUserTurn {
 		msgHistory = a.withPeerAttribution(ctx, sessionID, msgHistory)
 		var err error
-		userMsg, err = a.createUserMessage(ctx, sessionID, content, attachmentParts)
-		if err != nil {
-			return a.err(fmt.Errorf("failed to create user message: %w", err))
+		alreadyStored := false
+		if opts.DeliveryMessageID != "" {
+			userMsg, err = a.messages.Get(ctx, opts.DeliveryMessageID)
+			if err == nil {
+				if userMsg.SessionID != sessionID {
+					return a.err(errors.New("delivery message belongs to another session"))
+				}
+				alreadyStored = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return a.err(fmt.Errorf("lookup delivery message: %w", err))
+			}
 		}
-		msgHistory = append(msgHistory, userMsg)
+		if !alreadyStored {
+			userMsg, err = a.createUserMessageWithID(ctx, sessionID, content, attachmentParts, opts.DeliveryMessageID)
+			if err != nil {
+				return a.err(fmt.Errorf("failed to create user message: %w", err))
+			}
+			msgHistory = append(msgHistory, userMsg)
+		}
+		delete(mediaPrior, userMsg.ID) // A recovered delivery is still this turn's trace input.
+		if opts.InputStored != nil {
+			opts.InputStored()
+		}
 	}
 	var agentMessage message.Message
 	var toolResults *message.Message
@@ -1274,6 +1305,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	initialResumeTail := syntheticTail(msgHistory)
 	initialInbox := a.drainInbox(ctx, sessionID)
 	msgHistory = append(msgHistory, initialInbox...)
+	ensureMedia(msgHistory)
 
 	// compactInLoop runs one auto-compaction inside the turn and rebuilds
 	// msgHistory from the new summary: the threshold check before a model
@@ -1382,6 +1414,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 		for {
 			turnsUsed++
 			observeCompactionInput()
+			ensureMedia(msgHistory)
 			msg, results, err := a.streamAndHandleEvents(callCtx, sessionID, msgHistory, toolSet, tracker)
 			if !isModelCallError(err) || !errors.Is(err, provider.ErrStreamStalled) || callCtx.Err() != nil {
 				return msg, results, err
@@ -1743,6 +1776,7 @@ OuterLoop:
 				}
 
 				msgHistory = append(msgHistory, agentMessage, *toolResults)
+				msgHistory = append(msgHistory, toolResults.FollowUpMessages...)
 				preservedTail = []message.Message{agentMessage, *toolResults}
 
 				// The model called question without message again after the
@@ -2229,26 +2263,41 @@ func (a *agent) drainInbox(ctx context.Context, sessionID string) []message.Mess
 		var err error
 		durable, err = drain(ctx, sessionID)
 		if err != nil {
-			logging.Warn("Could not deliver durable flow input", "session_id", sessionID, "err", err)
+			logging.Warn("Could not deliver durable flow input", "session_id", sessionID, "reason", "flow_input_rejected")
 			return nil
 		}
 	}
 	box := inbox.Default()
 	items, finish := box.DrainForDelivery(sessionID)
 	defer finish()
+	defer func() {
+		for _, it := range items {
+			if it.Release != nil {
+				it.Release()
+			}
+		}
+	}()
 	if len(items) == 0 {
 		return durable
 	}
 	stored := append(make([]message.Message, 0, len(durable)+len(items)), durable...)
 	delivered := make([]inbox.Item, 0, len(items))
-	for _, it := range items {
-		msg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{
-			Role:  message.User,
-			Parts: []message.ContentPart{message.TextContent{Text: it.Text}},
-		})
+	for i, it := range items {
+		var parts []message.ContentPart
+		if it.Text != "" {
+			parts = append(parts, message.TextContent{Text: it.Text})
+		}
+		for _, att := range it.Attachments {
+			parts = append(parts, message.AttachmentParts(message.Attachment{FileName: att.Name, MimeType: att.MIMEType, Content: att.Data})...)
+		}
+		msg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{Role: message.User, Parts: parts})
 		if err != nil {
-			logging.Warn("Failed to store reviewer input from the inbox", "session_id", sessionID, "error", err)
+			logging.Warn("Failed to store reviewer input from the inbox", "session_id", sessionID, "reason", "flow_input_rejected")
 			continue
+		}
+		if it.Release != nil {
+			it.Release()
+			items[i].Release = nil
 		}
 		stored = append(stored, msg)
 		delivered = append(delivered, it)
@@ -2258,9 +2307,17 @@ func (a *agent) drainInbox(ctx context.Context, sessionID string) []message.Mess
 }
 
 func (a *agent) createUserMessage(ctx context.Context, sessionID, content string, attachmentParts []message.ContentPart) (message.Message, error) {
-	parts := []message.ContentPart{message.TextContent{Text: content}}
+	return a.createUserMessageWithID(ctx, sessionID, content, attachmentParts, "")
+}
+
+func (a *agent) createUserMessageWithID(ctx context.Context, sessionID, content string, attachmentParts []message.ContentPart, id string) (message.Message, error) {
+	var parts []message.ContentPart
+	if content != "" {
+		parts = append(parts, message.TextContent{Text: content})
+	}
 	parts = append(parts, attachmentParts...)
 	return a.messages.Create(ctx, sessionID, message.CreateMessageParams{
+		ID:    id,
 		Role:  message.User,
 		Parts: parts,
 	})
@@ -2307,6 +2364,14 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	// the rule-denial breaker. Each index has one writer, as with toolResults.
 	unexecuted := make([]bool, len(toolCalls))
 	deliveredInput := make([]bool, len(toolCalls))
+	followUps := make([]*question.FollowUp, len(toolCalls))
+	defer func() {
+		for _, f := range followUps {
+			if f != nil && f.Release != nil {
+				f.Release()
+			}
+		}
+	}()
 	executed := make([]bool, len(toolCalls))
 	compositions := make([]*tools.CompositionOutcome, len(toolCalls))
 	isComposition := make([]bool, len(toolCalls))
@@ -2474,6 +2539,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 				executed[e.index] = out.Executed
 				unexecuted[e.index] = !out.Executed
 				deliveredInput[e.index] = out.Response.UserInputDelivered
+				followUps[e.index] = out.Response.FollowUp
 				ruleDenied[e.index] = out.RuleDenied
 				compositions[e.index] = out.Response.Composition
 				controlErrors[e.index] = out.ControlErr
@@ -2615,6 +2681,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 		executed[entry.index] = out.Executed
 		unexecuted[entry.index] = !out.Executed
 		deliveredInput[entry.index] = out.Response.UserInputDelivered
+		followUps[entry.index] = out.Response.FollowUp
 		ruleDenied[entry.index] = out.RuleDenied
 		compositions[entry.index] = out.Response.Composition
 		controlErrors[entry.index] = out.ControlErr
@@ -2681,6 +2748,23 @@ out:
 		return assistantMsg, nil, fmt.Errorf("failed to create cancelled tool message: %w", err)
 	}
 
+	for _, f := range followUps {
+		if f == nil {
+			continue
+		}
+		var parts []message.ContentPart
+		if f.Text != "" {
+			parts = append(parts, message.TextContent{Text: f.Text})
+		}
+		for _, a := range f.Attachments {
+			parts = append(parts, message.AttachmentParts(message.Attachment{FileName: a.Name, MimeType: a.MIMEType, Content: a.Data})...)
+		}
+		follow, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{Role: message.User, Parts: parts})
+		if err != nil {
+			return assistantMsg, &msg, fmt.Errorf("store question file follow-up: %w", err)
+		}
+		msg.FollowUpMessages = append(msg.FollowUpMessages, follow)
+	}
 	return assistantMsg, &msg, nil
 }
 

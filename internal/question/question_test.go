@@ -338,3 +338,31 @@ func TestRequestMessageRoundTrip(t *testing.T) {
 		t.Errorf("request without a message marshals %s; want no message key", raw)
 	}
 }
+
+func TestReplyFollowUpHasSingleWinner(t *testing.T) {
+	svc := NewService()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := svc.Subscribe(ctx)
+	received := make(chan *FollowUp, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.Ask(WithFollowUpReceiver(ctx, func(f *FollowUp) { received <- f }), "session", []Prompt{{Question: "Q"}})
+		done <- err
+	}()
+	req := <-events
+	f := &FollowUp{Text: "files"}
+	if err := svc.Reply(req.Payload.ID, [][]string{{"answer"}}, f); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := <-received; got != f {
+		t.Fatal("wrong followup")
+	}
+	if err := svc.Reply(req.Payload.ID, [][]string{{"answer"}}, f); err == nil {
+		t.Fatal("second reply succeeded")
+	}
+}

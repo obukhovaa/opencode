@@ -710,3 +710,30 @@ func TestSendStoppedRefusals(t *testing.T) {
 }
 
 func containsStr(s, sub string) bool { return strings.Contains(s, sub) }
+
+func TestSendUndeliveredFrameShape(t *testing.T) {
+	relay, srv := newCapturingRelay(t, 0)
+	a := newTestAdapter(t, srv)
+	a.SetJobID("job")
+	if err := a.SendUndelivered(bridge.ContextWithSessionID(context.Background(), "session"), testPeer(), []string{"one"}); err != nil {
+		t.Fatal(err)
+	}
+	b := relay.last()
+	if b["kind"] != "undelivered" || b["sessionId"] != "session" {
+		t.Fatalf("unexpected envelope: %v", b)
+	}
+	if _, ok := b["text"]; ok {
+		t.Fatal("failure frame carries text")
+	}
+	u := b["undelivered"].(map[string]any)
+	if u["reason"] != "flow_input_rejected" || len(u["messageIds"].([]any)) != 1 {
+		t.Fatalf("unexpected failure: %v", u)
+	}
+	if err := a.SendUndelivered(context.Background(), testPeer(), nil); err != nil {
+		t.Fatal(err)
+	}
+	u = relay.last()["undelivered"].(map[string]any)
+	if ids, ok := u["messageIds"].([]any); !ok || len(ids) != 0 {
+		t.Fatalf("missing empty ids: %v", u)
+	}
+}

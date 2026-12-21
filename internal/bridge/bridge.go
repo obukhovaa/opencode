@@ -120,6 +120,14 @@ func SendInbound(ctx context.Context, ch chan<- Inbound, in Inbound) {
 // extraction, file download, from_bot filtering) then push Inbound values
 // onto the orchestrator's inbound channel.
 type Inbound struct {
+	AttachmentReceiptID string       `json:"-"`
+	AttachmentFailed    func()       `json:"-"`
+	AttachmentAnswered  func(string) `json:"-"`
+	// AttachmentReservation follows the in-memory bytes between owners. The
+	// concrete reservation is private to the service and releases at most once.
+	AttachmentReservation interface{ Release() } `json:"-"`
+	MessageID             string                 `json:"messageId,omitempty"`
+
 	// DaemonAdmissionReserved transfers the adapter or HTTP handler's reservation to
 	// the consumer before acknowledging an inbound with 202.
 	DaemonAdmissionReserved bool `json:"-"`
@@ -630,4 +638,16 @@ type TurnStopNotifier interface {
 	// the ids of the inbound messages (Inbound.Messages) it dropped unread.
 	// droppedMessageIDs may be empty.
 	SendStopped(ctx context.Context, peer PeerRef, requestID, outcome string, droppedMessageIDs []string) error
+}
+
+// ReleaseAttachments is safe on non-HTTP input and on already-released copies.
+func (in Inbound) ReleaseAttachments() {
+	if in.AttachmentReservation != nil {
+		in.AttachmentReservation.Release()
+	}
+}
+
+// InputFailureNotifier carries a fixed machine-readable refusal without chat text.
+type InputFailureNotifier interface {
+	SendUndelivered(context.Context, PeerRef, []string) error
 }

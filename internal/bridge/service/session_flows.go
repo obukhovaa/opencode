@@ -78,10 +78,6 @@ func (s *Service) routeSessionFlowInput(ctx context.Context, conversation string
 		}
 	}
 
-	if len(in.Attachments) > 0 {
-		s.replyToPeer(ctx, in.Peer, "Flow steering currently accepts text. Send attachments after the flow completes.", false, conversation)
-		return true
-	}
 	origin, _ := json.Marshal(in.Peer)
 	messages := make([]app.FlowSteeringMessage, 0, max(1, len(in.Messages)))
 	if len(in.Messages) > 0 {
@@ -89,7 +85,21 @@ func (s *Service) routeSessionFlowInput(ctx context.Context, conversation string
 			messages = append(messages, app.FlowSteeringMessage{ID: m.ID, Text: PrependAttributionIfMultiPeer(in.Peer, m.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin})
 		}
 	} else {
-		messages = append(messages, app.FlowSteeringMessage{Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin})
+		m := app.FlowSteeringMessage{Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin}
+		if len(in.Attachments) > 0 {
+			m.Attachments = followUpAttachments(inboundFollowUp(in))
+			m.AttachmentDigest = followUpDigest(inboundFollowUp(in))
+			if in.MessageID != "" {
+				sum := sha256.Sum256([]byte(in.MessageID))
+				m.ID = "att-" + hex.EncodeToString(sum[:])
+			} else {
+				m.ID = "att-" + in.AttachmentReceiptID
+				if in.AttachmentReceiptID == "" {
+					m.ID = "att-" + uuid.NewString()
+				}
+			}
+		}
+		messages = append(messages, m)
 	}
 	if s.questionRouter != nil {
 		s.questionRouter.mu.Lock()
@@ -98,7 +108,7 @@ func (s *Service) routeSessionFlowInput(ctx context.Context, conversation string
 		ctx = question.WithSteeringQuestion(ctx, visible)
 	}
 	if err := s.flowController().QueueFlowMessages(ctx, conversation, messages); err != nil {
-		s.replyToPeer(ctx, in.Peer, "Could not queue flow input: "+err.Error(), false, conversation)
+		s.rejectAcceptedInput(ctx, conversation, in)
 	}
 	return true
 }

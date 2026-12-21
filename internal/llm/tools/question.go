@@ -150,6 +150,8 @@ func (q *questionTool) Run(ctx context.Context, call ToolCall) (ToolResponse, er
 	if message := strings.TrimSpace(params.Message); message != "" {
 		askCtx = question.WithMessage(askCtx, message)
 	}
+	var followUp *question.FollowUp
+	askCtx = question.WithFollowUpReceiver(askCtx, func(f *question.FollowUp) { followUp = f })
 	answers, err := q.service.Ask(askCtx, sessionID, params.Questions)
 	if err != nil {
 		// A question closed as unanswered is not a failure: the user spoke
@@ -163,6 +165,7 @@ func (q *questionTool) Run(ctx context.Context, call ToolCall) (ToolResponse, er
 
 	response := q.formatResponse(params.Questions, answers)
 	response.UserInputDelivered = true
+	response.FollowUp = followUp
 	return response, nil
 }
 

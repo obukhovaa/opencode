@@ -15,8 +15,17 @@ import "sync"
 // items, which Push returns so the producer can tell their senders.
 const DefaultCap = 16
 
+// Attachment is copied from the inbound without importing the bridge or agent.
+type Attachment struct {
+	Name, MIMEType string
+	Data           []byte
+}
+
 // Item is one piece of queued input.
 type Item struct {
+	Attachments []Attachment
+	Release     func()
+
 	// ID is the sender's message id, empty for input that has none (a chat
 	// message typed on Slack or Mattermost). Input with an id is
 	// acknowledged once delivered; input without one is not.

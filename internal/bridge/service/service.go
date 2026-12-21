@@ -21,6 +21,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/bridge/store"
 	"github.com/opencode-ai/opencode/internal/config"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/db"
 	"github.com/opencode-ai/opencode/internal/llm/agent"
 	"github.com/opencode-ai/opencode/internal/logging"
@@ -36,6 +37,10 @@ import (
 // per-identity GET_LOCK or file lock, and Wait blocks until all
 // background work has drained.
 type Service struct {
+	receiptMu          sync.Mutex
+	attachmentReceipts map[string]attachmentReceipt
+	bindingGenerations map[string]uint64
+	attachmentBytes    atomic.Int64
 	flowCardMu         sync.Mutex
 	flowCardPending    map[string]app.FlowRunEvent
 	sessionFlows       sessionFlowController
@@ -472,6 +477,25 @@ func (s *Service) seedIdentityAllowlist(ctx context.Context, channel, identityID
 // through Service.dispatchInbound (which handles session resolution,
 // attribution, and dispatcher creation).
 func (s *Service) runInboundLoop(ctx context.Context) {
+	defer func() {
+		for {
+			select {
+			case in, ok := <-s.inboundCh:
+				if !ok {
+					return
+				}
+				in.ReleaseAttachments()
+				if in.AttachmentFailed != nil {
+					in.AttachmentFailed()
+				}
+				if in.DaemonAdmissionReserved {
+					daemonmode.Process.Done()
+				}
+			default:
+				return
+			}
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():

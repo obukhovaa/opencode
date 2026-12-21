@@ -341,6 +341,7 @@ func (d *sessionDispatch) run(ctx context.Context) {
 				return
 			}
 			if d.stop.Load() {
+				in.ReleaseAttachments()
 				daemonmode.Process.Done()
 				return
 			}
@@ -424,9 +425,13 @@ func (d *sessionDispatch) runParts(ctx context.Context) {
 //     queue at 64 with drop-oldest (newest wins because per-tool
 //     transitions are strictly ordered: pending → running → completed).
 func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) {
+	defer func() { in.ReleaseAttachments() }()
 	defer func() {
 		if r := recover(); r != nil {
-			logging.Error("bridge: handleInbound panic", "session", d.sessionID, "panic", r)
+			logging.Error("bridge: handleInbound panic", "session", d.sessionID, "reason", "input_owner_panic")
+			if in.AttachmentFailed != nil {
+				in.AttachmentFailed()
+			}
 		}
 	}()
 
@@ -577,7 +582,11 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 		}
 		var err error
 		runStartMs = time.Now().UnixMilli()
-		runCh, err = ag.Run(runCtx, d.sessionID, in.Text, 0, atts...)
+		if len(atts) > 0 {
+			runCh, err = ag.RunWith(runCtx, d.sessionID, in.Text, 0, agent.RunOptions{InputStored: in.ReleaseAttachments}, atts...)
+		} else {
+			runCh, err = ag.Run(runCtx, d.sessionID, in.Text, 0)
+		}
 		if err == nil {
 			break
 		}
@@ -585,7 +594,11 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 			// Non-busy error: the run never started, so the ack must NOT be
 			// resolved to "▶ Processing…" — that would contradict the failure
 			// reply sent immediately after. Leave the "⏳ queued" text in place.
-			logging.Warn("bridge: agent.Run failed", "session", d.sessionID, "err", err)
+			logging.Warn("bridge: agent.Run failed", "session", d.sessionID, "reason", "run_start_failed")
+			if len(in.Attachments) > 0 {
+				d.svc.rejectAcceptedInput(ctx, d.sessionID, in)
+				return
+			}
 			if hb != nil {
 				d.finishHeartbeat(ctx, in.Peer, hb, "", err)
 				return
@@ -615,6 +628,7 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 			logging.Warn("bridge: ErrSessionBusy budget expired; re-queuing inbound",
 				"session", d.sessionID)
 			d.pushInbound(in)
+			in.AttachmentReservation = nil
 			return
 		}
 		// Check / send / update the queued-ack. Heartbeat turns get none.
@@ -1659,6 +1673,7 @@ drainLoop:
 	d.mu.Unlock()
 
 	for _, item := range lost {
+		item.ReleaseAttachments()
 		daemonmode.Process.Done()
 		logging.Warn("bridge: shutdown lost queued inbound",
 			"session", d.sessionID,
@@ -1687,6 +1702,7 @@ func (d *sessionDispatch) pushInbound(in bridge.Inbound) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.stop.Load() {
+		in.ReleaseAttachments()
 		// Dispatcher already torn down (unbind or shutdown). Dropping is
 		// audible rather than silent, and never a panic.
 		logging.Warn("bridge: dropped inbound for stopped dispatcher",
@@ -1694,6 +1710,7 @@ func (d *sessionDispatch) pushInbound(in bridge.Inbound) {
 		return
 	}
 	if !daemonmode.Process.Start() {
+		in.ReleaseAttachments()
 		return
 	}
 	select {

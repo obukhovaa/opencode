@@ -309,7 +309,9 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 	// agent reads the queue right after its result (cd-5480 D3). Holding
 	// the question open instead would deadlock a UI that keeps its answer
 	// controls disabled until its queue has drained.
-	if r.boxLocked().Any(req.SessionID, func(it inbox.Item) bool { return it.ID != "" }) &&
+	if r.boxLocked().Any(req.SessionID, func(it inbox.Item) bool {
+		return it.ID != "" || len(it.Attachments) > 0 && strings.TrimSpace(itemInbound(it).Text) == ""
+	}) &&
 		r.svc.app != nil && r.svc.app.Questions != nil {
 		delete(r.pending, req.SessionID)
 		err := r.svc.app.Questions.Unanswered(pend.requestID, unansweredQuestionNote)
@@ -320,7 +322,7 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 			return
 		}
 		logging.Warn("bridge: closing question as unanswered failed — falling back to fan-out",
-			"session", req.SessionID, "reqID", pend.requestID, "err", err)
+			"session", req.SessionID, "reqID", pend.requestID, "reason", "question_reply_rejected")
 		r.pending[req.SessionID] = pend
 	}
 	// Answer from the head of the plain reviewer messages buffered while no
@@ -340,13 +342,16 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 	// agent. On failure, preserve the input and restore pending only if that
 	// exact request is still live; a competing bound reply must not resurrect it.
 	if hasBuffered {
-		answers := parseQuestionAnswers(buffered.Text, pend.prompts)
-		if err := r.replyFlowQuestion(ctx, pend.requestID, answers); err != nil {
+		answers := inputQuestionAnswers(buffered.Text, pend.prompts, len(buffered.Attachments) > 0)
+		if err := r.replyFlowQuestion(ctx, pend.requestID, answers, inboundFollowUp(buffered)); err != nil {
 			logging.Warn("bridge: auto-answer from buffered inbound failed — preserving input if the step still owns it",
-				"session", req.SessionID, "reqID", pend.requestID, "err", err)
+				"session", req.SessionID, "reqID", pend.requestID, "reason", "question_reply_rejected")
 			r.mu.Lock()
 			if !guard.active {
 				r.mu.Unlock()
+				if bufferedItem.Release != nil {
+					bufferedItem.Release()
+				}
 				return // ClearSession ended this step's ownership
 			}
 			live := false
@@ -368,6 +373,9 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 				return // another reply settled it: no stale widget or nudge
 			}
 		} else {
+			if buffered.AttachmentAnswered != nil {
+				buffered.AttachmentAnswered(pend.requestID)
+			}
 			r.rememberAnswers(req.SessionID, answers)
 			logging.Info("bridge: interactive question auto-answered from buffered reviewer message",
 				"session", req.SessionID, "reqID", pend.requestID)
@@ -524,7 +532,7 @@ func (r *QuestionRouter) TryHandleQuestionReply(ctx context.Context, sessionID s
 		// No pending question — check the stale-click cache. A reviewer
 		// who clicks the same button twice (or whose adapter delivers a
 		// buffered callback after Reply consumed the question) lands here.
-		if age, hit := r.wasRecentlyAnswered(sessionID, in.Text); hit {
+		if age, hit := r.wasRecentlyAnswered(sessionID, in.Text); hit && len(in.Attachments) == 0 {
 			logging.Info("bridge: stale answer suppressed",
 				"session", sessionID, "label", strings.TrimSpace(in.Text), "age", age)
 			return true
@@ -535,11 +543,37 @@ func (r *QuestionRouter) TryHandleQuestionReply(ctx context.Context, sessionID s
 	if r.svc.app == nil || r.svc.app.Questions == nil {
 		return false
 	}
-	answers := parseQuestionAnswers(in.Text, pending.prompts)
-	if err := r.replyFlowQuestion(ctx, pending.requestID, answers); err != nil {
-		logging.Warn("bridge: question reply",
-			"session", sessionID, "reqID", pending.requestID, "err", err)
+	if len(in.Attachments) > 0 && strings.TrimSpace(in.Text) == "" {
+		r.mu.Lock()
+		evicted := r.boxLocked().Push(sessionID, r.svc.onInboxDelivered, inboxItem("", in, r.svc.sessionPeerCount(ctx, sessionID)))
+		_ = r.svc.app.Questions.Unanswered(pending.requestID, unansweredQuestionNote)
+		r.mu.Unlock()
+		r.notifyEvicted(ctx, sessionID, evicted)
+		return true
+	}
+	answers := inputQuestionAnswers(in.Text, pending.prompts, len(in.Attachments) > 0)
+	if err := r.replyFlowQuestion(ctx, pending.requestID, answers, inboundFollowUp(in)); err != nil {
+		if len(in.Attachments) > 0 && errors.Is(err, errDurableQuestionStore) {
+			live := false
+			for _, q := range r.svc.app.Questions.List() {
+				if q.ID == pending.requestID && q.SessionID == sessionID {
+					live = true
+					break
+				}
+			}
+			r.mu.Lock()
+			if live && r.pending[sessionID] == nil {
+				r.pending[sessionID] = pending
+			}
+			r.mu.Unlock()
+			r.svc.rejectAcceptedInput(ctx, sessionID, in)
+			return true
+		}
+		logging.Warn("bridge: question reply", "session", sessionID, "reason", "question_reply_rejected")
 		return false
+	}
+	if in.AttachmentAnswered != nil {
+		in.AttachmentAnswered(pending.requestID)
 	}
 	r.rememberAnswers(sessionID, answers)
 	r.maybeAckAnswer(ctx, in, answers, sessionID)
@@ -637,7 +671,13 @@ func (r *QuestionRouter) ClearSession(sessionID string) []inbox.Item {
 		guard.active = false
 		delete(r.sessionGuards, sessionID)
 	}
-	return r.boxLocked().Clear(sessionID)
+	items := r.boxLocked().Clear(sessionID)
+	for _, it := range items {
+		if it.Release != nil {
+			it.Release()
+		}
+	}
+	return items
 }
 
 // maxPostedMessagesPerSession bounds messagesPosted per session. A request

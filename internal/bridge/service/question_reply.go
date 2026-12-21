@@ -20,12 +20,14 @@ const (
 // Text uses the existing bridge codec inside the runner, so a caller can retry
 // even after the authoritative pending request is gone. Exactly one form is allowed.
 type questionReplyInput struct {
-	SessionID      string          `json:"sessionId"`
-	ConversationID string          `json:"conversationId,omitempty"`
-	Peer           *bridge.PeerRef `json:"peer,omitempty"`
-	JobID          string          `json:"jobId,omitempty"`
-	Answers        [][]string      `json:"answers,omitempty"`
-	Text           *string         `json:"text,omitempty"`
+	AttachmentDigest string             `json:"attachmentDigest,omitempty"`
+	FollowUp         *question.FollowUp `json:"-"`
+	SessionID        string             `json:"sessionId"`
+	ConversationID   string             `json:"conversationId,omitempty"`
+	Peer             *bridge.PeerRef    `json:"peer,omitempty"`
+	JobID            string             `json:"jobId,omitempty"`
+	Answers          [][]string         `json:"answers,omitempty"`
+	Text             *string            `json:"text,omitempty"`
 }
 
 type settledQuestionReply struct {
@@ -43,7 +45,7 @@ func (r *QuestionRouter) replyRequest(requestID string, in questionReplyInput) (
 	if strings.TrimSpace(in.SessionID) == "" || (in.Text == nil) == (in.Answers == nil) {
 		return false, "answer_shape"
 	}
-	if in.Text != nil && strings.TrimSpace(*in.Text) == "" {
+	if in.Text != nil && strings.TrimSpace(*in.Text) == "" && in.FollowUp == nil {
 		return false, "invalid_answer"
 	}
 	if in.Answers != nil {
@@ -94,25 +96,35 @@ func (r *QuestionRouter) replyRequest(requestID string, in questionReplyInput) (
 	if live.SessionID != in.SessionID {
 		return false, "session_mismatch"
 	}
+	filesOnly := in.FollowUp != nil && in.Text != nil && strings.TrimSpace(*in.Text) == ""
 	answers := in.Answers
-	if in.Text != nil {
-		if len(live.Questions) != 1 {
-			return false, "answer_shape"
-		}
-		answers = parseQuestionAnswers(*in.Text, live.Questions)
-		if !live.Questions[0].IsCustomEnabled() {
-			count := 1
-			if live.Questions[0].Multiple {
-				count = len(questionAnswerTokens(*in.Text, live.Questions[0]))
+	if !filesOnly {
+		if in.Text != nil {
+			if len(live.Questions) != 1 && in.FollowUp == nil {
+				return false, "answer_shape"
 			}
-			if len(answers[0]) != count {
-				return false, "invalid_answer"
+			if in.FollowUp != nil {
+				answers = parseFileQuestionAnswers(*in.Text, live.Questions)
+			} else {
+				answers = parseQuestionAnswers(*in.Text, live.Questions)
+				if !live.Questions[0].IsCustomEnabled() {
+					count := 1
+					if live.Questions[0].Multiple {
+						count = len(questionAnswerTokens(*in.Text, live.Questions[0]))
+					}
+					if len(answers[0]) != count {
+						return false, "invalid_answer"
+					}
+				}
 			}
 		}
-	}
-	answers, refusal := normalizeQuestionReply(answers, live.Questions)
-	if refusal != "" {
-		return false, refusal
+		if in.FollowUp == nil {
+			var refusal string
+			answers, refusal = normalizeQuestionReply(answers, live.Questions)
+			if refusal != "" {
+				return false, refusal
+			}
+		}
 	}
 	// Preserve cd-5480 D3 even before the Created event reaches this router.
 	if r.boxLocked().Any(in.SessionID, func(it inbox.Item) bool { return it.ID != "" }) {
@@ -122,8 +134,21 @@ func (r *QuestionRouter) replyRequest(requestID string, in questionReplyInput) (
 		delete(r.pending, in.SessionID)
 		return false, "queued_input_pending"
 	}
-	if err := r.replyFlowQuestion(context.Background(), requestID, answers); err != nil {
-		return false, "question_not_pending"
+	if filesOnly {
+		// Serialize the queue and question settlement against the agent inbox drain.
+		// A settled receipt is checked before this path, so it can never touch Q2.
+		item := inbox.Item{Attachments: in.FollowUp.Attachments, Release: in.FollowUp.Release}
+		evicted := r.boxLocked().Push(in.SessionID, r.svc.onInboxDelivered, item)
+		for _, it := range evicted {
+			if it.Release != nil {
+				it.Release()
+			}
+		}
+		if err := r.svc.app.Questions.Unanswered(requestID, unansweredQuestionNote); err != nil {
+			return false, "question_not_pending"
+		}
+	} else if err := r.replyFlowQuestion(context.Background(), requestID, answers, in.FollowUp); err != nil {
+		return false, "question_store_unavailable"
 	}
 	delete(r.pending, in.SessionID)
 	// Only choice labels suppress duplicate legacy clicks. A custom answer

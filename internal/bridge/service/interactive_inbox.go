@@ -91,11 +91,11 @@ func (d *deliveredIDs) prune(jobID string) {
 // session has several peers); Meta keeps the raw inbound, whose Text is
 // what a question answer is parsed from.
 func inboxItem(id string, in bridge.Inbound, peerCount int) inbox.Item {
-	return inbox.Item{
-		ID:   id,
-		Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount),
-		Meta: in,
+	item := inbox.Item{ID: id, Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount), Meta: in, Release: in.ReleaseAttachments}
+	if f := inboundFollowUp(in); f != nil {
+		item.Attachments = f.Attachments
 	}
+	return item
 }
 
 // itemInbound returns the raw inbound an inbox item was built from.
@@ -112,7 +112,7 @@ func (s *Service) sessionPeerCount(ctx context.Context, sessionID string) int {
 	}
 	n, err := s.peerCountForSession(ctx, sessionID)
 	if err != nil {
-		logging.Warn("bridge: peerCount lookup", "session", sessionID, "err", err)
+		logging.Warn("bridge: peerCount lookup", "session", sessionID, "reason", "binding_lookup_failed")
 		return 1
 	}
 	return n
@@ -247,7 +247,7 @@ func (s *Service) sendDeliveryAcks(ctx context.Context, sessionID string, ids []
 	}
 	bindings, err := s.store.ListBindingsBySession(ctx, s.projectID, sessionID)
 	if err != nil {
-		logging.Warn("bridge: delivery ack binding lookup", "session", sessionID, "err", err)
+		logging.Warn("bridge: delivery ack binding lookup", "session", sessionID, "reason", "binding_lookup_failed")
 		return
 	}
 	sendCtx := bridge.ContextWithSessionID(context.WithoutCancel(ctx), sessionID)
@@ -275,6 +275,11 @@ func (s *Service) sendDeliveryAcks(ctx context.Context, sessionID string, ids []
 // acknowledged, so their sender re-sends them. Fire-and-forget, because
 // the caller runs on the shared inbound loop.
 func (r *QuestionRouter) notifyEvicted(ctx context.Context, sessionID string, evicted []inbox.Item) {
+	for _, it := range evicted {
+		if it.Release != nil {
+			it.Release()
+		}
+	}
 	if len(evicted) == 0 || r.svc == nil {
 		return
 	}

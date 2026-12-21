@@ -744,6 +744,7 @@ func (s *Service) cmdReset(ctx context.Context, in bridge.Inbound) *bridge.Comma
 	); err != nil {
 		return replyText("Failed to reset binding: " + err.Error())
 	}
+	s.advanceBindingGeneration(in.Peer)
 	// Only the last peer's reset stops the session: another peer bound to it
 	// keeps its run, and an interactive flow step owns its session's lifetime.
 	var out cancelOutcome
