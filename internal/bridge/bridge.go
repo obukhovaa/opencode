@@ -120,6 +120,7 @@ func SendInbound(ctx context.Context, ch chan<- Inbound, in Inbound) {
 // extraction, file download, from_bot filtering) then push Inbound values
 // onto the orchestrator's inbound channel.
 type Inbound struct {
+	AttachmentAccepted  func()       `json:"-"`
 	AttachmentReceiptID string       `json:"-"`
 	AttachmentFailed    func()       `json:"-"`
 	AttachmentAnswered  func(string) `json:"-"`

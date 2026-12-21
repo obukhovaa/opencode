@@ -64,7 +64,7 @@ type Service interface {
 	Reject(requestID string) error
 	// Unanswered closes a pending question request without an answer.
 	// Its Ask returns an *UnansweredError carrying note.
-	Unanswered(requestID string, note string) error
+	Unanswered(requestID string, note string, beforeWake ...func()) error
 	// List returns all currently pending question requests.
 	List() []Request
 }
@@ -148,13 +148,19 @@ func (s *questionService) Reply(requestID string, answers [][]string, followUp .
 func (s *questionService) Reject(requestID string) error {
 	return s.settle(requestID, answerResult{err: ErrQuestionRejected})
 }
-func (s *questionService) Unanswered(requestID string, note string) error {
-	return s.settle(requestID, answerResult{err: &UnansweredError{Note: note}})
+func (s *questionService) Unanswered(requestID string, note string, beforeWake ...func()) error {
+	return s.settle(requestID, answerResult{err: &UnansweredError{Note: note}}, beforeWake...)
 }
-func (s *questionService) settle(requestID string, result answerResult) error {
+func (s *questionService) settle(requestID string, result answerResult, beforeWake ...func()) error {
 	value, ok := s.pending.LoadAndDelete(requestID)
 	if !ok {
 		return errors.New("question request not found")
+	}
+	// Claim settlement before queueing input, and queue before the waiter wakes.
+	for _, f := range beforeWake {
+		if f != nil {
+			f()
+		}
 	}
 	value.(*pendingEntry).result <- result
 	return nil

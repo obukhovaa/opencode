@@ -167,3 +167,41 @@ func TestAttachmentMediaEnsuredAtActualModelBoundaries(t *testing.T) {
 	require.EqualValues(t, 2, registrations.Load())
 	require.Equal(t, []byte("first"), p.request(1)[0].BinaryContent()[0].Data)
 }
+
+func TestAttachmentMediaFailureRetriesOnNextRunOnly(t *testing.T) {
+	withFreshTaskRegistry(t)
+	loadConfigIn(t, t.TempDir())
+	sid := t.Name()
+	config.Get().Telemetry = &config.TelemetryConfig{Media: &config.MediaTelemetryConfig{Enabled: true, Agents: []string{"coder"}}, Generations: &config.GenerationTelemetryConfig{Enabled: true, LogInput: []string{"*"}}}
+	var registrations atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/public/media" {
+			registrations.Add(1)
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	defer server.Close()
+	langfuse.Init("fixture-public", "fixture-secret", server.URL, "")
+	defer func() { langfuse.ShutdownGlobal(); langfuse.Init("", "", "", "") }()
+	p := &recordingProvider{scriptedProvider: &scriptedProvider{respond: func(call int, _ bool) *provider.ProviderResponse {
+		if call <= 2 {
+			require.EqualValues(t, 1, registrations.Load())
+		} else {
+			require.EqualValues(t, 2, registrations.Load())
+		}
+		if call == 1 {
+			return countToolTurn("work")
+		}
+		return endTurn()
+	}}}
+	a := newInboxLoopAgent(t, p, func() {})
+	parts := message.AttachmentParts(message.Attachment{FileName: "first.pdf", MimeType: "application/pdf", Content: []byte("first")})
+	res := a.processGeneration(context.Background(), sid, "caption", 0, parts, RunOptions{NonInteractive: true})
+	require.NoError(t, res.Error)
+	require.EqualValues(t, 1, registrations.Load())
+	res = a.processGeneration(context.Background(), sid, "next turn", 0, nil, RunOptions{NonInteractive: true})
+	require.NoError(t, res.Error)
+	require.EqualValues(t, 2, registrations.Load())
+}

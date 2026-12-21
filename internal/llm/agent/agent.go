@@ -1230,15 +1230,42 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 		mediaPrior[m.ID] = true
 	}
 	var mediaInputs []message.Message
+	mediaAttempted := map[string]bool{}
+	var mediaBudget time.Duration
+	mediaBudgetSet := false
 	ensureMedia := func(history []message.Message) {
+		if !langfuse.ShouldUploadMedia(telemetryAgentID(ctx, string(a.AgentID()))) {
+			return
+		}
+		if !mediaBudgetSet {
+			mediaBudget = config.Get().Telemetry.Media.UploadTimeout()
+			mediaBudgetSet = true
+		}
+		var fresh []message.ContentPart
 		for _, m := range history {
 			if m.Role == message.User && !mediaPrior[m.ID] {
 				mediaInputs = append(mediaInputs, m)
 				mediaPrior[m.ID] = true
 			}
+			for _, part := range m.Parts {
+				if binary, ok := part.(message.BinaryContent); ok {
+					key := message.AttachmentDigest([]message.Attachment{{MimeType: binary.MIMEType, Content: binary.Data}})
+					if !mediaAttempted[key] {
+						mediaAttempted[key] = true
+						fresh = append(fresh, binary)
+					}
+				}
+			}
 		}
-		a.ensureMediaTelemetry(ctx, history, mediaInputs)
+		// One cumulative upload allowance per Run. Model/tool waiting does not spend
+		// it; failed files are attempted again by a later turn, never this one.
+		mediaCtx, cancel := context.WithTimeout(ctx, max(mediaBudget, 0))
+		started := time.Now()
+		a.ensureMediaTelemetry(mediaCtx, []message.Message{{Parts: fresh}}, mediaInputs)
+		mediaBudget -= time.Since(started)
+		cancel()
 	}
+
 	var compactionSeen compactionObservation
 	defer func() { result.compactionSeen = compactionSeen }()
 	observeCompactionInput := func() {
@@ -1305,7 +1332,6 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	initialResumeTail := syntheticTail(msgHistory)
 	initialInbox := a.drainInbox(ctx, sessionID)
 	msgHistory = append(msgHistory, initialInbox...)
-	ensureMedia(msgHistory)
 
 	// compactInLoop runs one auto-compaction inside the turn and rebuilds
 	// msgHistory from the new summary: the threshold check before a model

@@ -138,15 +138,16 @@ func (r *QuestionRouter) replyRequest(requestID string, in questionReplyInput) (
 		// Serialize the queue and question settlement against the agent inbox drain.
 		// A settled receipt is checked before this path, so it can never touch Q2.
 		item := inbox.Item{Attachments: in.FollowUp.Attachments, Release: in.FollowUp.Release}
-		evicted := r.boxLocked().Push(in.SessionID, r.svc.onInboxDelivered, item)
+		var evicted []inbox.Item
+		if err := r.svc.app.Questions.Unanswered(requestID, unansweredQuestionNote, func() { evicted = r.boxLocked().Push(in.SessionID, r.svc.onInboxDelivered, item) }); err != nil {
+			return false, "question_not_pending"
+		}
 		for _, it := range evicted {
 			if it.Release != nil {
 				it.Release()
 			}
 		}
-		if err := r.svc.app.Questions.Unanswered(requestID, unansweredQuestionNote); err != nil {
-			return false, "question_not_pending"
-		}
+
 	} else if err := r.replyFlowQuestion(context.Background(), requestID, answers, in.FollowUp); err != nil {
 		return false, "question_store_unavailable"
 	}

@@ -127,6 +127,9 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 	select {
 	case s.inboundCh <- in:
 		handedOff = true
+		if in.AttachmentAccepted != nil {
+			in.AttachmentAccepted()
+		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 	case <-r.Context().Done():
 		daemonmode.Process.Done()

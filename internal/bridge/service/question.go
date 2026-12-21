@@ -544,13 +544,18 @@ func (r *QuestionRouter) TryHandleQuestionReply(ctx context.Context, sessionID s
 		return false
 	}
 	if len(in.Attachments) > 0 && strings.TrimSpace(in.Text) == "" {
+		item := inboxItem("", in, r.svc.sessionPeerCount(ctx, sessionID))
 		r.mu.Lock()
-		evicted := r.boxLocked().Push(sessionID, r.svc.onInboxDelivered, inboxItem("", in, r.svc.sessionPeerCount(ctx, sessionID)))
-		_ = r.svc.app.Questions.Unanswered(pending.requestID, unansweredQuestionNote)
+		var evicted []inbox.Item
+		err := r.svc.app.Questions.Unanswered(pending.requestID, unansweredQuestionNote, func() { evicted = r.boxLocked().Push(sessionID, r.svc.onInboxDelivered, item) })
 		r.mu.Unlock()
+		if err != nil {
+			return false
+		} // Caller retains and queues it as ordinary input.
 		r.notifyEvicted(ctx, sessionID, evicted)
 		return true
 	}
+
 	answers := inputQuestionAnswers(in.Text, pending.prompts, len(in.Attachments) > 0)
 	if err := r.replyFlowQuestion(ctx, pending.requestID, answers, inboundFollowUp(in)); err != nil {
 		if len(in.Attachments) > 0 && errors.Is(err, errDurableQuestionStore) {

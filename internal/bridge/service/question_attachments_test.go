@@ -79,3 +79,42 @@ func TestAttachmentInboundValidation(t *testing.T) {
 	in = bridge.Inbound{MessageID: "id", Messages: []bridge.InboundMessage{{ID: "a", Text: "b"}}}
 	require.NotEmpty(t, validateInboundBody(in))
 }
+
+type cancelBeforeUnanswered struct{ question.Service }
+
+func (s cancelBeforeUnanswered) Unanswered(id, note string, beforeWake ...func()) error {
+	_ = s.Service.Reject(id)
+	return s.Service.Unanswered(id, note, beforeWake...)
+}
+func TestAttachmentFilesOnlyCancellationBeforeSettlementDoesNotQueue(t *testing.T) {
+	for _, bound := range []bool{true, false} {
+		t.Run(map[bool]string{true: "request bound", false: "ordinary"}[bound], func(t *testing.T) {
+			s, r, _, _ := newInboxTestService(t, false)
+			q, _ := pendingReplyRequest(t, s)
+			r.handleNewRequest(context.Background(), q)
+			in := fileInbound("id")
+			in.Peer = extPeer
+			in.Text = ""
+			reservation, ok := s.reserveAttachments(in.Attachments)
+			require.True(t, ok)
+			in.AttachmentReservation = reservation
+			s.app.Questions = cancelBeforeUnanswered{s.app.Questions}
+			if bound {
+				in.QuestionRequestID = q.ID
+				require.True(t, s.routeRequestQuestionReply(context.Background(), "S1", in))
+				require.Zero(t, s.attachmentBytes.Load())
+			} else {
+				require.False(t, r.TryHandleQuestionReply(context.Background(), "S1", in))
+				require.NotZero(t, s.attachmentBytes.Load())
+			}
+			require.Zero(t, r.boxLocked().Len("S1"))
+			require.Empty(t, r.settledReplies)
+			if !bound {
+				r.BufferInbound(context.Background(), "S1", in)
+				require.Equal(t, 1, r.boxLocked().Len("S1"))
+				r.ClearSession("S1")
+				require.Zero(t, s.attachmentBytes.Load())
+			}
+		})
+	}
+}

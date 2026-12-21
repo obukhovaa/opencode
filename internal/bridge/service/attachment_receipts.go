@@ -16,6 +16,8 @@ const inboundReplayWindow = 5 * time.Minute
 const inboundReceiptCap = 256
 
 type attachmentReceipt struct {
+	accepted         bool
+	complete         chan struct{}
 	id               string
 	digest           string
 	at               time.Time
@@ -59,47 +61,73 @@ func (s *Service) admitAttachment(ctx context.Context, in *bridge.Inbound) (repl
 			s.questionRouter.mu.Unlock()
 		}
 	}
-	s.receiptMu.Lock()
-	defer s.receiptMu.Unlock()
-	if s.attachmentReceipts == nil {
-		s.attachmentReceipts = map[string]attachmentReceipt{}
-	}
-	key := digestIdentity([]any{peer, in.MessageID})
-	if in.MessageID == "" {
-		key = digestIdentity([]any{peer, s.bindingGenerations[peer], content})
-	}
-	now := time.Now()
-	for k, r := range s.attachmentReceipts {
-		if now.Sub(r.at) >= inboundReplayWindow {
-			delete(s.attachmentReceipts, k)
-		}
-	}
-	if r, ok := s.attachmentReceipts[key]; ok {
-		if r.digest == content && !(in.MessageID == "" && pending != "" && r.answeredQuestion != "" && pending != r.answeredQuestion && pendingAt.After(r.at)) {
-			return true, false
-		}
-	} else if len(s.attachmentReceipts) >= inboundReceiptCap {
-		return false, true
-	}
-	r := attachmentReceipt{id: uuid.NewString(), digest: content, at: now}
-	s.attachmentReceipts[key] = r
-	in.AttachmentReceiptID = r.id
-	in.AttachmentFailed = func() {
+	for {
 		s.receiptMu.Lock()
-		defer s.receiptMu.Unlock()
-		if s.attachmentReceipts[key].id == r.id {
-			delete(s.attachmentReceipts, key)
+		if s.attachmentReceipts == nil {
+			s.attachmentReceipts = map[string]attachmentReceipt{}
 		}
-	}
-	in.AttachmentAnswered = func(id string) {
-		s.receiptMu.Lock()
-		defer s.receiptMu.Unlock()
-		if current := s.attachmentReceipts[key]; current.id == r.id {
-			current.answeredQuestion = id
-			s.attachmentReceipts[key] = current
+		key := digestIdentity([]any{peer, in.MessageID})
+		if in.MessageID == "" {
+			key = digestIdentity([]any{peer, s.bindingGenerations[peer], content})
 		}
+		now := time.Now()
+		for k, r := range s.attachmentReceipts {
+			if r.accepted && now.Sub(r.at) >= inboundReplayWindow {
+				delete(s.attachmentReceipts, k)
+			}
+		}
+		if r, ok := s.attachmentReceipts[key]; ok {
+			if !r.accepted {
+				s.receiptMu.Unlock()
+				select {
+				case <-r.complete:
+					continue
+				case <-ctx.Done():
+					return false, true
+				}
+			}
+
+			if r.digest == content && !(in.MessageID == "" && pending != "" && r.answeredQuestion != "" && pending != r.answeredQuestion && pendingAt.After(r.at)) {
+				s.receiptMu.Unlock()
+				return true, false
+			}
+		} else if len(s.attachmentReceipts) >= inboundReceiptCap {
+			s.receiptMu.Unlock()
+			return false, true
+		}
+		r := attachmentReceipt{id: uuid.NewString(), digest: content, at: now, complete: make(chan struct{})}
+		s.attachmentReceipts[key] = r
+		in.AttachmentReceiptID = r.id
+		in.AttachmentFailed = func() {
+			s.receiptMu.Lock()
+			defer s.receiptMu.Unlock()
+			if current := s.attachmentReceipts[key]; current.id == r.id {
+				delete(s.attachmentReceipts, key)
+				if !current.accepted {
+					close(current.complete)
+				}
+			}
+		}
+		in.AttachmentAccepted = func() {
+			s.receiptMu.Lock()
+			defer s.receiptMu.Unlock()
+			if current := s.attachmentReceipts[key]; current.id == r.id && !current.accepted {
+				current.accepted = true
+				s.attachmentReceipts[key] = current
+				close(current.complete)
+			}
+		}
+		in.AttachmentAnswered = func(id string) {
+			s.receiptMu.Lock()
+			defer s.receiptMu.Unlock()
+			if current := s.attachmentReceipts[key]; current.id == r.id {
+				current.answeredQuestion = id
+				s.attachmentReceipts[key] = current
+			}
+		}
+		s.receiptMu.Unlock()
+		return false, false
 	}
-	return false, false
 }
 func (s *Service) advanceBindingGeneration(peer bridge.PeerRef) {
 	s.receiptMu.Lock()

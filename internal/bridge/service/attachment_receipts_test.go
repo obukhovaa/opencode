@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/bridge/store"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,12 +65,14 @@ func TestAttachmentReceiptConcurrentAdmissionAndFailure(t *testing.T) {
 	replay, full := s.admitAttachment(context.Background(), &a)
 	require.False(t, replay)
 	require.False(t, full)
+	a.AttachmentAccepted()
 	b := fileInbound("one")
 	replay, _ = s.admitAttachment(context.Background(), &b)
 	require.True(t, replay)
 	a.AttachmentFailed()
 	replay, _ = s.admitAttachment(context.Background(), &b)
 	require.False(t, replay)
+	b.AttachmentAccepted()
 	c := fileInbound("one")
 	c.Attachments[0].Content = []byte("other")
 	replay, _ = s.admitAttachment(context.Background(), &c)
@@ -82,6 +87,7 @@ func TestAttachmentReceiptBindingGenerationAndExplicitQuestion(t *testing.T) {
 	a := in
 	r, _ := s.admitAttachment(context.Background(), &a)
 	require.False(t, r)
+	a.AttachmentAccepted()
 	b := in
 	r, _ = s.admitAttachment(context.Background(), &b)
 	require.True(t, r)
@@ -137,6 +143,7 @@ func TestAttachmentReceiptLaterQuestionException(t *testing.T) {
 			in.Text = tc.text
 			replay, _ := s.admitAttachment(context.Background(), &in)
 			require.False(t, replay)
+			in.AttachmentAccepted()
 			if tc.answered {
 				in.AttachmentAnswered("q1")
 			}
@@ -178,4 +185,47 @@ func TestAttachmentReservationHTTPRefusalsRelease(t *testing.T) {
 			require.Empty(t, s.attachmentReceipts)
 		})
 	}
+}
+
+type blockedOwnershipStore struct {
+	store.Store
+	entered, release chan struct{}
+	calls            atomic.Int32
+}
+
+func (s *blockedOwnershipStore) GetBinding(ctx context.Context, p, c, i, id string) (store.Binding, error) {
+	if s.calls.Add(1) == 1 {
+		close(s.entered)
+		<-s.release
+		return store.Binding{}, errors.New("fixture ownership failure")
+	}
+	return store.Binding{}, store.ErrNotFound
+}
+func TestAttachmentProvisionalReceiptNeverAcknowledgesFailedAdmission(t *testing.T) {
+	s, _ := newOrchestratorForTest(t)
+	s.poolMode = true
+	blocked := &blockedOwnershipStore{Store: s.store, entered: make(chan struct{}), release: make(chan struct{})}
+	s.store = blocked
+	body, e := json.Marshal(fileInbound("same"))
+	require.NoError(t, e)
+	send := func(done chan int) {
+		w := httptest.NewRecorder()
+		s.handleInbound(w, httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(body)))
+		done <- w.Code
+	}
+	first, second := make(chan int, 1), make(chan int, 1)
+	go send(first)
+	<-blocked.entered
+	go send(second)
+	select {
+	case code := <-second:
+		t.Fatalf("provisional receipt answered before ownership outcome: %d", code)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(blocked.release)
+	require.Equal(t, 500, <-first)
+	require.Equal(t, 409, <-second)
+	require.Empty(t, s.inboundCh)
+	require.Empty(t, s.attachmentReceipts)
+	require.Zero(t, s.attachmentBytes.Load())
 }

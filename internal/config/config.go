@@ -397,7 +397,7 @@ type MediaTelemetryConfig struct {
 	UploadTimeoutSeconds int      `json:"uploadTimeoutSeconds,omitempty"`
 }
 
-// UploadTimeout bounds all media uploads for a model call together.
+// UploadTimeout bounds the cumulative media upload work in one agent turn.
 func (m *MediaTelemetryConfig) UploadTimeout() time.Duration {
 	if m == nil || m.UploadTimeoutSeconds <= 0 {
 		return 15 * time.Second
