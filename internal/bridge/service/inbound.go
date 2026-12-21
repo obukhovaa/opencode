@@ -491,20 +491,26 @@ func (s *Service) ownsInboundSession(ctx context.Context, peer bridge.PeerRef) (
 	if err != nil {
 		return false, err
 	}
+	return s.ownsBoundSession(ctx, b.SessionID), nil
+}
+
+// Check the same binding snapshot the caller is about to act on. A second
+// peer lookup could authorize one session and stop a different one.
+func (s *Service) ownsBoundSession(ctx context.Context, sessionID string) bool {
 	s.mu.Lock()
-	owner, admitted := s.sessionFlowOwners[b.SessionID]
+	owner, admitted := s.sessionFlowOwners[sessionID]
 	s.mu.Unlock()
 	if admitted && owner.jobID == s.RemoteJobID() {
-		return true, nil
+		return true
 	}
-	if c := s.flowController(); c != nil && b.SessionID != "" {
-		if run, active := s.conversationFlow(ctx, b.SessionID); active {
+	if c := s.flowController(); c != nil && sessionID != "" {
+		if run, active := s.conversationFlow(ctx, sessionID); active {
 			_, owned := c.FlowLease(run.ID)
 			if owned {
-				return true, nil
+				return true
 			}
 		}
 	}
-	return b.SessionID != "" && s.app != nil && s.app.Permissions != nil &&
-		s.app.Permissions.IsInteractiveSession(b.SessionID), nil
+	return sessionID != "" && s.app != nil && s.app.Permissions != nil &&
+		s.app.Permissions.IsInteractiveSession(sessionID)
 }

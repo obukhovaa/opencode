@@ -175,6 +175,37 @@ type sessionDispatch struct {
 	beatActive    bool
 	beat          agent.Service
 	beatPreempted bool
+
+	// handling is non-nil while the dispatcher goroutine is inside
+	// handleInbound and is closed when that returns: a turn stop waits on it
+	// so the run's progress card is closed before the stop is reported.
+	// Guarded by mu.
+	handling chan struct{}
+}
+
+// beginHandling marks the dispatcher as inside handleInbound and returns the
+// function that ends it.
+func (d *sessionDispatch) beginHandling() func() {
+	ch := make(chan struct{})
+	d.mu.Lock()
+	d.handling = ch
+	d.mu.Unlock()
+	return func() {
+		d.mu.Lock()
+		if d.handling == ch {
+			d.handling = nil
+		}
+		d.mu.Unlock()
+		close(ch)
+	}
+}
+
+// handlingDone returns a channel closed when the inbound being handled now
+// has been handled, or nil when the dispatcher is idle.
+func (d *sessionDispatch) handlingDone() <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.handling
 }
 
 // startHeartbeat marks a heartbeat turn as handled. It marks nothing and
@@ -313,7 +344,11 @@ func (d *sessionDispatch) run(ctx context.Context) {
 				daemonmode.Process.Done()
 				return
 			}
-			func() { defer daemonmode.Process.Done(); d.handleInbound(ctx, in) }()
+			func() {
+				defer daemonmode.Process.Done()
+				defer d.beginHandling()()
+				d.handleInbound(ctx, in)
+			}()
 			d.drainOverflowToInbound()
 		}
 	}
@@ -622,6 +657,19 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 	// outcome (text + struct-output) on the dispatcher goroutine so all
 	// outbound work for this session remains serialized.
 	for ev := range runCh {
+		if ev.TurnStopped() {
+			// The person stopped this turn. It ends as a normal end of
+			// the card, not a failure, and nothing more of it reaches the
+			// chat: not a failure line, not the text written before the
+			// stop.
+			runStatus = progressStatusStopped
+			if hb != nil {
+				d.heartbeatRunEnded()
+				d.handleHeartbeatTerminal(ctx, in.Peer, hb, ev)
+			}
+			delivered()
+			continue
+		}
 		if ev.Type == agent.AgentEventTypeError {
 			runStatus = progressStatusError
 			if !isCancelledRun(ev.Error) {

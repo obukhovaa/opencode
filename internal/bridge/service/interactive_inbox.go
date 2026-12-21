@@ -147,6 +147,7 @@ func (s *Service) dispatchBatch(ctx context.Context, sessionID string, in bridge
 		return
 	}
 	in.Messages = nil
+	in.MessageIDs = fresh
 	in.Text = PrependAttributionIfMultiPeer(in.Peer, strings.Join(texts, "\n\n"), s.sessionPeerCount(ctx, sessionID))
 	disp := s.dispatcherFor(sessionID)
 	disp.pushInbound(in)
