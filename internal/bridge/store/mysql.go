@@ -22,12 +22,12 @@ type mysqlStore struct {
 	db      *sql.DB
 }
 
-// UpsertBinding runs the upsert and its read-back as one unit under
-// db.WithTxRetry: a concurrent write to the same bridge_sessions row (for
-// example a rewind arriving while the agent is mid-turn) can make InnoDB abort
-// either statement with a deadlock (1213) or lock-wait timeout (1205). The
-// upsert is idempotent (ON DUPLICATE KEY UPDATE with the same values), so
-// re-running both statements on a retryable error is safe.
+// UpsertBinding retries under db.WithTxRetry: a concurrent write to the same
+// bridge_sessions row (for example a rewind arriving while the agent is
+// mid-turn) can make InnoDB abort the autocommit upsert with a deadlock (1213)
+// or lock-wait timeout (1205). InnoDB rolls the statement back on both, so
+// re-running it is safe; the read-back is a non-locking SELECT that does not
+// return either error.
 func (s *mysqlStore) UpsertBinding(ctx context.Context, b Binding) (Binding, error) {
 	key := bindingKey(b.ProjectID, b.Channel, b.IdentityID, b.PeerID)
 	var out Binding
