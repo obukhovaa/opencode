@@ -1,18 +1,18 @@
 ## 1. Router HTTP limits and validation
 
-- [ ] 1.1 Give `readJSON` a per-route limit read through `http.MaxBytesReader`; answer an
+- [x] 1.1 Give `readJSON` a per-route limit read through `http.MaxBytesReader`; answer an
   `*http.MaxBytesError` with 413 and `{error, bodyTooLarge: true, limitBytes}` (D1). Pass
   `40 << 20` from `handleInbound` and `1 << 20` from every other caller. Tests: a 30 MiB inbound
   with one PDF is accepted and the bytes arrive intact; a 41 MiB inbound gets 413 and nothing is
   enqueued; a 2 MiB `POST /router/send` gets 413.
-- [ ] 1.2 Add the body-read slots (D2.1): a non-blocking take of one of 4 slots before `readJSON`
+- [x] 1.2 Add the body-read slots (D2.1): a non-blocking take of one of 4 slots before `readJSON`
   unless `Content-Length` is valid, known and at most 1 MiB, held through decode and validation.
   Tests: a fifth concurrent 30 MiB body gets 429 with `Retry-After: 1` and
   `dispatcherSaturated: true` before its body is read; a text-only inbound with a valid, known
   2 KiB length takes no slot; "Unknown-length small inbound during large reads" gets 429 before
   reading despite its eventual 2 KiB size; the slot is released on every refusal and after the
   reservation.
-- [ ] 1.3 Add the attachment byte budget (D2.2): an `*attachmentReservation` with a once-only
+- [x] 1.3 Add the attachment byte budget (D2.2): an `*attachmentReservation` with a once-only
   `Release()`, reserved in `handleInbound`, carried through `inboundCh`, the dispatcher overflow,
   `inbox.Item.Release` and the steering path, and released when the bytes are persisted, delivered
   or dropped. Tests: over-budget inbound gets 429; bytes waiting in the overflow and in an undrained
@@ -24,11 +24,11 @@
   owned by the drain. Tests: "Stop frees the budget on a still-bound session" (queued dispatcher
   and inbox files, one release each, same byte volume accepted afterwards, old callbacks do not
   subtract new reservations) and "Stop races with an inbox drain".
-- [ ] 1.4 Keep `questionRequestId` validation (D3); add attachments to each `bridge.InboundMessage`.
+- [x] 1.4 Keep `questionRequestId` validation (D3); add attachments to each `bridge.InboundMessage`.
   The only wire identity is `messages[].id`; remove top-level `messageId`. Each item accepts text,
   files, or both; existing request caps cover the entire batch. Tests parse one-item and multi-item
   batches, validate required item ids and reject empty items and request-bound batches.
-- [ ] 1.5 Add the retry identity (D11): `attachmentDigest` and the 5-minute receipt set (256
+- [x] 1.5 Add the retry identity (D11): `attachmentDigest` and the 5-minute receipt set (256
   entries, digests and ids only) in `handleInbound`, for inbounds with attachments and without
   `questionRequestId` only. For each file-bearing batch item the key is the peer and its item id: the same id and
   content is a retry, a new id with identical text and files is delivered, the same id with other
@@ -49,7 +49,7 @@
   When all 256 are live, refuse new keys with the existing 429 saturation response and no new
   steering row id. Tests: "A full receipt set keeps the first retry" (with ids in free chat and
   without ids on steering), "Capacity becomes free", "Concurrent keys compete for the last receipt".
-- [ ] 1.6 Request-bound replies on `/router/inbound` after settlement (D11): in
+- [x] 1.6 Request-bound replies on `/router/inbound` after settlement (D11): in
   `routeRequestQuestionReply` consult `settledReplies` for the request id, within its session
   scope and the conversation's existing authorization, before the `Questions.List()` live guard;
   record a receipt with the attachment digest for a files-only reply that closes its request
@@ -61,22 +61,22 @@
 
 ## 2. Message parts and the inbox item
 
-- [ ] 2.1 Add `inbox.Attachment`, `Item.Attachments` and `Item.Release` (D5); keep the package a
+- [x] 2.1 Add `inbox.Attachment`, `Item.Attachments` and `Item.Release` (D5); keep the package a
   leaf. Tests: push, drain and eviction keep attachments; a files-only item is never popped as an
   answer; `Release` runs once on drain and on eviction; the stop caller releases `Drop` results
   without acknowledging them, while subsequent input still uses the retained hook/watch (1.3).
-- [ ] 2.2 Add `BinaryContent.Name` and set it in `agent.Run` from `FileName`, falling back to the base
+- [x] 2.2 Add `BinaryContent.Name` and set it in `agent.Run` from `FileName`, falling back to the base
   of `FilePath`, then to `attachment` (D7). Tests: a stored row from before the change decodes with
   an empty name; no provider reads `Name` (the Anthropic, OpenAI and Gemini request bodies built
   from the same parts are equal with and without a name).
-- [ ] 2.3 Add one helper that builds the parts of a user message from attachments: for each one the
+- [x] 2.3 Add one helper that builds the parts of a user message from attachments: for each one the
   `Attached file: <name> (<type>, <size>)` text part, then its `BinaryContent` (D7). Use it in
   `agent.Run`, and stop `createUserMessage` from adding an empty first text part for a files-only
   prompt. Tests: "Five files, one unreadable" (the line sits before the image-omitted note),
   "Unnamed attachment", size formatting in B, KB and MB; `convertBinaryContent` output is unchanged.
-- [ ] 2.4 Make `drainInbox` store text (only when non-empty) plus the parts of 2.3. Test: a
+- [x] 2.4 Make `drainInbox` store text (only when non-empty) plus the parts of 2.3. Test: a
   files-only item produces a user message with no empty text part.
-- [ ] 2.5 Make every provider's user-message conversion walk `Parts` in order (D7): the Anthropic
+- [x] 2.5 Make every provider's user-message conversion walk `Parts` in order (D7): the Anthropic
   converter (also used by Bedrock and Vertex AI), OpenAI, Gemini and Kimi, plus any other converter
   that reads `Content().String()` and `BinaryContent()` for a user message. A non-blank
   `TextContent` becomes a text block; a `BinaryContent` goes through `convertBinaryContent` at its
@@ -86,9 +86,9 @@
 
 ## 3. Interactive-step question replies
 
-- [ ] 3.1 Copy attachments in `inboxItem`; `BufferInbound` keeps them. Test: scenario "File sent
+- [x] 3.1 Copy attachments in `inboxItem`; `BufferInbound` keeps them. Test: scenario "File sent
   while the agent is working".
-- [ ] 3.2 In `TryHandleQuestionReply`, the buffered-answer path and the
+- [x] 3.2 In `TryHandleQuestionReply`, the buffered-answer path and the
   question-asked-while-input-waits path (D4): an inbound with text and attachments answers from its
   text and hands its files over with the answer (3.3); text that selects no option is recorded as
   typed even when the question accepts no free text (D4, "How the typed answer is recorded":
@@ -99,7 +99,7 @@
   wait", and the scenarios of "Input with files and no answer SHALL reach the agent as queued input"
   and "Queued input with files SHALL keep every file and SHALL NOT be taken for a repeated click"
   (including "Yes, then Yes plus a PNG within 30 s").
-- [ ] 3.3 Hand-off on a non-durable question (D4): `Questions.Reply` takes an optional
+- [x] 3.3 Hand-off on a non-durable question (D4): `Questions.Reply` takes an optional
   `question.FollowUp`, records it with the answer under the same lock, and the waiting `question`
   tool call returns both; the agent loop stores the tool result, then the follow-up user message
   ("The user sent these files with their answer." plus the D5 parts), then drains the inbox, before
@@ -113,7 +113,7 @@
   "Request-bound files without text", "Agent wakes on the answer" (the next model request holds the
   files even when the agent is released at once), "Answer lost to queued input" (no follow-up text
   is delivered, and the text and file arrive as queued input).
-- [ ] 3.4 Text and files on a durable session-flow question (D4), on all three paths: request-bound
+- [x] 3.4 Text and files on a durable session-flow question (D4), on all three paths: request-bound
   (`durableFlowReply`), the question the conversation shows (`TryHandleQuestionReply` ->
   `replyFlowQuestion`) and the buffered answer (`popBufferedLocked` -> `replyFlowQuestion`).
   `replyFlowQuestion` gains the optional `*question.FollowUp` and passes it, with the attachment
@@ -133,7 +133,7 @@
   question answered with a file", "Shown durable question, follow-up write fails", "Buffered
   answer with a file on a durable question", "Buffered durable answer, write fails", "Durable
   answer replayed" (on each path), and "Durable answer without files keeps its identity".
-- [ ] 3.5 Files and no text in a request-bound reply to a durable question (D4): `durableFlowReply`
+- [x] 3.5 Files and no text in a request-bound reply to a durable question (D4): `durableFlowReply`
   skips answer normalization and queues the files through `QueueFlowMessages` as steering targeted
   at the addressed question's step, passing the request id as `AddressedRequestID` so
   `QueueFlowMessages` keeps that target instead of choosing `pendingFlowQuestion` (D4, "Explicit
@@ -146,7 +146,7 @@
 
 ## 4. Session-flow steering
 
-- [ ] 4.1 Add `FlowSteeringMessage.Attachments` and `FollowUp` (`omitempty`), relax the empty-text
+- [x] 4.1 Add `FlowSteeringMessage.Attachments` and `FollowUp` (`omitempty`), relax the empty-text
   check in `QueueFlowMessages`, add the attachment digest to the `GetInbox` conflict check, and build
   the 2.3 parts in `drainStoredInteraction` and `persistRootFlowInputs` (D6). Change the
   `persistRootFlowInputs` replay guard to compare the complete expected parts, not
@@ -154,14 +154,14 @@
   files-only message is accepted and delivered; "Same text, different file" is
   `flowrun.ErrConflict`; "Files-only steering replayed" (the replay of an acknowledged files-only
   delivery is idempotent on the root copy).
-- [ ] 4.2 Remove the fixed refusal in `routeSessionFlowInput`, map `in.Attachments` and set the D11
+- [x] 4.2 Remove the fixed refusal in `routeSessionFlowInput`, map `in.Attachments` and set the D11
   id: `att-<hex SHA-256 of the item id>` for each file-bearing batch item, else `att-<receipt id>`.
   Tests: no reply is sent to the peer and the step receives text plus file ("Screenshot sent while a
   flow runs"); "Retried file steering" stores the CSV once; "Retried file steering after a restart"
   (the same `messages[].id`, receipt set empty, stored once); without an id a retry after a restart is
   delivered again; "Resent after the window" (the same text and file, no id, resent after the
   receipt expired, with the first row already delivered, is stored and delivered again).
-- [ ] 4.3 Make `tryFlowQuestionReply` answer from the typed text of an inbound with attachments
+- [x] 4.3 Make `tryFlowQuestionReply` answer from the typed text of an inbound with attachments
   (D4): the target is the request `questionRequestId` names or, without one, the question the
   conversation shows (`flowVisible[conversation]`, the question its steering would close); the
   option-matching candidate filter does not apply to input with attachments. The target gets the
@@ -176,7 +176,7 @@
   follows at once, no steering queued), "Two pending questions", "Request id names a question the
   conversation does not show", "Files without text on a pending flow question", "No question
   shown while one is live", "Files without text while no question is shown".
-- [ ] 4.4 Untargeted steering with files (D6): the `before` hook collects the attachments of
+- [x] 4.4 Untargeted steering with files (D6): the `before` hook collects the attachments of
   untargeted items as step attachments, the step runner passes them to `agent.Run`, the root copy
   holds the same parts, and `ackStoredInbox` runs only after that user message is stored. Freeze
   the delivery group: the hook writes `_flow_inbox_group` (step session id, iteration, ordered
@@ -203,7 +203,7 @@
   retried" (the CSV once in the session and in the retry's model request); "Targeted steering
   after a crash" (stop before and after the transaction commits, B queued, each file once);
   "Untargeted delivery event replayed after recovery".
-- [ ] 4.5 Report a failed `QueueFlowMessages` as D10 defines: log one warning with the allowlisted
+- [x] 4.5 Report a failed `QueueFlowMessages` as D10 defines: log one warning with the allowlisted
   diagnostics only (status, the reason code, conversation, run and message ids, file count, media
   types, sizes) and never the error text, remove the `"Could not queue flow input: "` reply, send
   the `undelivered` relay frame, with each failed batch item's id in
@@ -211,7 +211,7 @@
   the accepted-input warnings in `QueueFlowMessages` that log `err` today. Tests: "Steering store
   refuses the write", "Slack peer", "Single inbound without an id", "Batch", "Sentinels stay out
   of operational diagnostics" (capture the log output); no error text in any frame or message.
-- [ ] 4.6 Metadata-only delivery events (D6): `ackStoredInbox` and `drainStoredInteraction` build
+- [x] 4.6 Metadata-only delivery events (D6): `ackStoredInbox` and `drainStoredInteraction` build
   `FlowRunEvent.Messages` from a projection of each `FlowSteeringMessage` without `Attachments`,
   with `attachmentDigest` when it had files, before the event is serialized into
   `conversation_flow_events` and before it is published on SSE. The inbox row, the stored step and
@@ -266,9 +266,9 @@
   does not cover media bytes.
 - [ ] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
   record the value in the MR description; flag it if below 64 MiB.
-- [ ] 7.4 Add `scripts/test/router-inbound-large-body.sh`: a freshly built binary with the bridge on
+- [x] 7.4 Add `scripts/test/router-inbound-large-body.sh`: a freshly built binary with the bridge on
   accepts a 30 MiB external inbound and answers 413 for 41 MiB.
-- [ ] 7.5 Run `make test` and `./scripts/check_hidden_chars.sh`.
+- [x] 7.5 Run `make test` and `./scripts/check_hidden_chars.sh`.
 
 ## 8. Self-hosted Langfuse media storage (open task, routed by the C3 Chief of Staff)
 
@@ -283,7 +283,7 @@
 
 - [x] 9.1 Confirm with the agent-instructions track (CD-6471) the four engine strings of the
   cross-track contract and the line `Attached file: <name> (<type>, <size>)` before release.
-- [ ] 9.2 Confirm how the orchestrator reports 413 and 429 from `POST /router/inbound` on external
+- [x] 9.2 Confirm how the orchestrator reports 413 and 429 from `POST /router/inbound` on external
   inbound, and that its forward retry span fits in the 5-minute window of D11; no orchestrator change
   is expected beyond the batch-item passthrough of CD-6518.
 - [x] 9.3 No engine work for the per-chat file budget: Evolution owns and enforces it (CD-6463 D3).
@@ -332,4 +332,4 @@ there is no batch-level receipt. Multi-item delivery preserves ordered per-item 
 reservation release. Tests cover a changed-content durable conflict, retry across batch sizes, one-item
 answer/files-only behavior, multi-item unanswered closure, cancellation and correlated delivery/failure.
 
-Implementation amendment: batch-dependent tasks and final gates are reopened until their parsed-batch regressions pass. External ownership remains with CoS/PDA:7.3 packet size;8.1/8.2 storage and deployment (OFF);9.6 CD-6518;10.1–10.6 live proofs after downstream rollout. No live tenant or deployment changes are part of this engine work.
+Implementation amendment validation: parsed-batch regressions and both complete race-enabled make test gates pass (60 packages each, 58.6% statement coverage). The offline loopback fixture accepts 30 MiB and refuses 41 MiB inbound and 2 MiB send bodies; hidden-character checks pass. Task 9.2 was rechecked statically at c2-agent 434b38e9744925b939406b4853578240a57181a0: final429 remains runner_busy, final413 conservatively maps to502 runner_unreachable, with a configured 10.5-second HTTP/retry allowance. This is not a deployed-runtime assertion. External ownership remains with CoS/PDA:7.3 packet size;8.1/8.2 storage and deployment (OFF);9.6 CD-6518;10.1–10.6 live proofs after downstream rollout. No live tenant or deployment changes are part of this engine work.
