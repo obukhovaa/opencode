@@ -68,6 +68,25 @@ The route SHALL keep a process-wide count of the decoded attachment bytes of acc
 - **WHEN** the waiting attachments have been stored in their sessions' messages, or their inbox items were evicted
 - **THEN** the same inbound posted again is accepted with 202
 
+### Requirement: Stopping a turn SHALL release discarded attachment reservations
+
+When `stop_turn` discards dispatcher entries or items returned by `inbox.Box.Drop`, it SHALL release each discarded item's attachment reservation exactly once, without waiting for session cleanup or acknowledging the item. An item already taken by a delivery drain SHALL remain that drain's responsibility. The session, binding, delivery hook and watch SHALL remain usable; new input SHALL reserve bytes normally. Repeated release or later cleanup SHALL NOT subtract a reservation twice.
+
+#### Scenario: Stop frees the budget on a still-bound session
+- **GIVEN** queued attachments in a session's dispatcher and interactive inbox together hold 128 MiB, with no other reservations
+- **WHEN** `stop_turn` discards that queued input
+- **THEN** each discarded item's release runs exactly once and the byte count returns to zero, without a delivery acknowledgement
+- **AND** the session and its binding, delivery hook and watch are retained
+- **WHEN** new messages carrying the same total byte volume arrive on that session within the other admission limits
+- **THEN** they are accepted and their bytes are counted normally
+- **AND** a repeated release of an old item does not reduce the new reservations
+
+#### Scenario: Stop races with an inbox drain
+- **GIVEN** a delivery drain has already taken one attachment item and another item remains queued
+- **WHEN** `stop_turn` drops the queued item
+- **THEN** the stop releases only the dropped item's reservation
+- **AND** the drain releases its own item's reservation when it stores or drops the bytes, with no double release on later cleanup
+
 ### Requirement: A single inbound MAY carry a `messageId`
 
 A single inbound MAY carry an optional top-level `messageId`, which the orchestrator forwards unchanged. An inbound without one, or with an empty one, SHALL be handled as before. An inbound that carries `messageId` and `messages` SHALL be refused with 400. The `messageId` SHALL identify the message for retries and failure reports only and SHALL NOT change how the inbound is routed.

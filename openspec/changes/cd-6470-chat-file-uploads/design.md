@@ -150,8 +150,18 @@ Two process-wide bounds, both answered with the existing 429 body (`Retry-After:
    - persisted: the session's user message holding them is stored, or the `conversation_flow_inbox`
      row holding them is committed;
    - delivered: `agent.Run` has stored the user message for a daemon or free-chat prompt;
-   - dropped: the inbound is refused or fails, its inbox item is evicted or its session is cleared,
-     or the owner returns early or panics (each owner defers the release).
+   - dropped: the inbound is refused or fails, its inbox item is evicted, its turn is stopped or
+     its session is cleared, or the owner returns early or panics (each owner defers the release).
+
+`stop_turn` (upstream #162) retains the session and its delivery hook. Its dispatcher discard
+path releases each discarded inbound's reservation, and `Service.StopTurn` calls `Release` on
+each item returned by `inbox.Box.Drop(sessionID)`; it must not wait for session cleanup. `Drop`
+returns only still-queued items, without acknowledging them, and keeps the hook and watch.
+An item already taken by a delivery drain remains that drain's responsibility, not the stop's.
+All paths use the same once-only reservation, so a later deferred release or cleanup cannot
+subtract its bytes twice. Releasing discarded items neither acknowledges them nor clears the
+session; new input on the still-bound session reserves and releases bytes normally. This extends
+existing reservation ownership only, not the stop protocol or the history-retention policy.
 
 Worst case: 4 bodies in flight (40 MiB of JSON plus about 30 MiB decoded each, about 280 MiB) plus
 128 MiB held, about 410 MiB, independent of the number of sessions. The interactive inbox keeps its
@@ -342,7 +352,8 @@ the inbound's attachments. `drainInbox` builds one user message per item: a `Tex
 the text is non-empty, then, for each attachment, the name line (D7) and its `BinaryContent`. It
 calls `Release` once the message is stored. A follow-up handed over with an answer (D4) is built
 with the same parts. Message ids, acknowledgement and eviction notices work as before; an evicted
-item with files gets the same audible notice and releases its reservation.
+item with files gets the same audible notice and releases its reservation. The `stop_turn` caller
+releases items returned by `Drop` as D2 defines, without an acknowledgement or loss of the hook.
 
 ### D6. Steering carries attachments on every delivery path
 

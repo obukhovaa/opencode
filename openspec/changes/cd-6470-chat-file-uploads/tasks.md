@@ -18,7 +18,12 @@
   or dropped. Tests: over-budget inbound gets 429; bytes waiting in the overflow and in an undrained
   inbox still count; the budget is released after the user message or inbox row is stored, after an
   eviction and after `ClearSession`; text-only inbound is never refused by it; no leak after a
-  client cancel, a 409 or a panic in the owner.
+  client cancel, a 409 or a panic in the owner. Wire the `stop_turn` dispatcher discard and
+  `Service.StopTurn`'s returned `Box.Drop` items to the same once-only release, without waiting for
+  cleanup, acknowledging dropped items or removing the hook/watch. Already-drained items remain
+  owned by the drain. Tests: "Stop frees the budget on a still-bound session" (queued dispatcher
+  and inbox files, one release each, same byte volume accepted afterwards, old callbacks do not
+  subtract new reservations) and "Stop races with an inbox drain".
 - [ ] 1.4 Change `validateInboundBody` for `questionRequestId` (D3) and add `MessageID` to
   `bridge.Inbound` (`messageId`, optional). Tests: text, attachments and both are accepted;
   `messages` or neither gets 400; `messageId` together with `messages` gets 400; a body without
@@ -58,7 +63,8 @@
 
 - [ ] 2.1 Add `inbox.Attachment`, `Item.Attachments` and `Item.Release` (D5); keep the package a
   leaf. Tests: push, drain and eviction keep attachments; a files-only item is never popped as an
-  answer; `Release` runs once on drain and on eviction.
+  answer; `Release` runs once on drain and on eviction; the stop caller releases `Drop` results
+  without acknowledging them, while subsequent input still uses the retained hook/watch (1.3).
 - [ ] 2.2 Add `BinaryContent.Name` and set it in `agent.Run` from `FileName`, falling back to the base
   of `FilePath`, then to `attachment` (D7). Tests: a stored row from before the change decodes with
   an empty name; no provider reads `Name` (the Anthropic, OpenAI and Gemini request bodies built
