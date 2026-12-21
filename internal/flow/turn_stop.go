@@ -29,7 +29,7 @@ const (
 // cancelled or timed out meanwhile — the cause arrives with the cancellation
 // itself, so a flow cancel, a shutdown or a job cancel is never read as a
 // stop.
-func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg.Service, sessionID, prompt string, runOpts agentpkg.RunOptions) (agentpkg.AgentEvent, error) {
+func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg.Service, sessionID, prompt string, runOpts agentpkg.RunOptions, onRetryStarted func()) (agentpkg.AgentEvent, error) {
 	resumed := false
 	for {
 		stepScopedCtx, cancelStep := stepCtx(ctx, step)
@@ -41,13 +41,21 @@ func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg
 		// of running unbounded on context.Background(). See openspec
 		// flow-runtime-resume "step-scoped context" requirement.
 		runCtx := context.WithValue(stepScopedCtx, tools.StepScopedContextKey, stepScopedCtx)
+		// A re-prompt or a resume can beat the previous turn's slot release.
+		// Keep the initial attempt's immediate busy error and the re-prompt's
+		// existing six-attempt budget.
+		retries := 0
+		if resumed {
+			retries = resumeBusyRetries
+		} else if onRetryStarted != nil {
+			retries = 5
+		}
 		done, runErr := agentSvc.RunWith(runCtx, sessionID, prompt, step.MaxTurns, runOpts)
-		// The stopped run releases the session's slot just after it
-		// delivers its terminal event, so a run resumed at once can meet
-		// it still held.
-		for retry := 0; resumed && errors.Is(runErr, agentpkg.ErrSessionBusy) && retry < resumeBusyRetries; retry++ {
+		for ; retries > 0 && errors.Is(runErr, agentpkg.ErrSessionBusy); retries-- {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
+				cancelStep()
+				return agentpkg.AgentEvent{}, runCtx.Err()
 			case <-time.After(resumeBusyBackoff):
 			}
 			done, runErr = agentSvc.RunWith(runCtx, sessionID, prompt, step.MaxTurns, runOpts)
@@ -56,14 +64,17 @@ func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg
 			cancelStep()
 			return agentpkg.AgentEvent{}, runErr
 		}
+		if !resumed && onRetryStarted != nil {
+			onRetryStarted()
+		}
 		result := <-done
 		cancelStep()
-		if !step.Interactive || !result.TurnStopped() || ctx.Err() != nil {
+		if !step.Interactive || !result.TurnStopped() {
 			return result, nil
 		}
 		logging.Info("Interactive step's turn stopped by the person; waiting for their next message",
 			"step", step.ID, "session", sessionID)
-		if !waitForSessionInput(ctx, sessionID) {
+		if !waitForSessionInput(ctx, sessionID) || ctx.Err() != nil {
 			return agentpkg.AgentEvent{
 				Type:  agentpkg.AgentEventTypeError,
 				Error: agentpkg.ErrRequestCancelled,

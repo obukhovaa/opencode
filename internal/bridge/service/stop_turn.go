@@ -70,14 +70,8 @@ func (s *Service) StopTurn(ctx context.Context, peer bridge.PeerRef, requestID s
 	if err != nil {
 		return res, err
 	}
-	if s.poolMode {
-		owned, err := s.ownsInboundSession(ctx, peer)
-		if err != nil {
-			return res, err
-		}
-		if !owned {
-			return res, ErrNoBinding
-		}
+	if s.poolMode && !s.ownsBoundSession(ctx, binding.SessionID) {
+		return res, ErrNoBinding
 	}
 	sessionID := binding.SessionID
 
@@ -105,16 +99,32 @@ func (s *Service) StopTurn(ctx context.Context, peer bridge.PeerRef, requestID s
 	}
 	res.DroppedMessageIDs = dedupeIDs(ids)
 
-	questionClosed := s.questionRouter != nil && s.questionRouter.interruptPending(sessionID)
-
+	// Snapshot before closing the question or walking descendants. Either
+	// can allow the old run to exit and a new one to claim the same session.
 	var ag agent.Service
 	if s.app != nil {
 		ag = s.app.ActiveAgent()
 	}
-	runCancelled := ag != nil && ag.IsSessionBusy(sessionID)
+	tracker, tracked := ag.(interface {
+		CurrentRun(string) (context.CancelCauseFunc, <-chan struct{})
+	})
+	var stopRun context.CancelCauseFunc
+	var done <-chan struct{}
+	if tracked {
+		stopRun, done = tracker.CurrentRun(sessionID)
+	}
+	runCancelled := stopRun != nil || (!tracked && ag != nil && ag.IsSessionBusy(sessionID))
+	questionClosed := s.questionRouter != nil && s.questionRouter.interruptPending(sessionID)
+
 	var cancel func(string)
 	if ag != nil {
 		cancel = func(id string) {
+			if id == sessionID && tracked {
+				if stopRun != nil {
+					stopRun(agent.ErrTurnStopped)
+				}
+				return
+			}
 			if !ag.IsSessionBusy(id) {
 				return
 			}
@@ -131,7 +141,7 @@ func (s *Service) StopTurn(ctx context.Context, peer bridge.PeerRef, requestID s
 	}
 	tasksKilled += task.KillSession(task.GlobalRegistry(), sessionID)
 
-	if !runCancelled && dropped == 0 && tasksKilled == 0 && !questionClosed {
+	if !runCancelled && dropped == 0 && tasksKilled == 0 && !questionClosed && handling == nil {
 		res.Outcome = bridge.StopOutcomeNothingRunning
 		s.sendStoppedFrame(ctx, peer, sessionID, requestID, res)
 		return res, nil
@@ -141,8 +151,12 @@ func (s *Service) StopTurn(ctx context.Context, peer bridge.PeerRef, requestID s
 		"dropped_message_ids", len(res.DroppedMessageIDs), "tasks_killed", tasksKilled,
 		"question_closed", questionClosed, "request_id", requestID)
 
+	waitAgent := ag
+	if tracked {
+		waitAgent = nil // use the captured run, never poll its successor
+	}
 	waitCtx, cancelWait := context.WithTimeout(ctx, stopWait)
-	ended := awaitRunEnd(waitCtx, ag, sessionID, handling)
+	ended := awaitRunEnd(waitCtx, waitAgent, sessionID, done, handling)
 	cancelWait()
 	if ended {
 		res.Outcome = bridge.StopOutcomeStopped
@@ -155,7 +169,7 @@ func (s *Service) StopTurn(ctx context.Context, peer bridge.PeerRef, requestID s
 	s.launchSupervised("stop-turn-frame/"+sessionID, func(bg context.Context) {
 		waitCtx, cancelWait := context.WithTimeout(bg, stoppingFrameWait)
 		defer cancelWait()
-		if !awaitRunEnd(waitCtx, ag, sessionID, handling) {
+		if !awaitRunEnd(waitCtx, waitAgent, sessionID, done, handling) {
 			logging.Warn("bridge: stopped run did not end; no stopped frame sent",
 				"session", sessionID, "request_id", requestID)
 			return
@@ -169,7 +183,14 @@ func (s *Service) StopTurn(ctx context.Context, peer bridge.PeerRef, requestID s
 // call that was handling the run (handling, nil for none) has returned, which
 // is after it closed the run's progress card. It reports false when ctx ends
 // first.
-func awaitRunEnd(ctx context.Context, ag agent.Service, sessionID string, handling <-chan struct{}) bool {
+func awaitRunEnd(ctx context.Context, ag agent.Service, sessionID string, done, handling <-chan struct{}) bool {
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return false
+		}
+	}
 	tick := time.NewTicker(stopPollInterval)
 	defer tick.Stop()
 	for ag != nil && ag.IsSessionBusy(sessionID) {

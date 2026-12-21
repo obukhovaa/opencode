@@ -256,6 +256,14 @@ func (p *runProgress) snapshot() progressFlush {
 		p.finished = true
 	}
 	f := progressFlush{text: p.headerLocked(), final: p.final != "", state: p.stateLocked()}
+	if p.final == progressStatusStopped {
+		// Retain the counts, but a stop must not emit a failure line or
+		// describe an earlier tool error as the reason the run ended.
+		f.state.LastFailedTool = ""
+		f.state.LastFailureReason = ""
+		p.pendingFailures = nil
+		return f
+	}
 	if p.lastFailure != "" {
 		f.text += "\n" + p.lastFailure
 	}
@@ -310,7 +318,7 @@ func (p *runProgress) headerLocked() string {
 	case progressStatusOK:
 		return "✓ Done · " + calls + failed + " · " + elapsed
 	case progressStatusStopped:
-		return "■ Stopped · " + calls + failed + " · " + elapsed
+		return "■ Stopped · " + calls + " · " + elapsed
 	case progressStatusError:
 		line := "✗ Run failed · " + calls + failed + " · " + elapsed
 		if p.runErrorReason != "" {

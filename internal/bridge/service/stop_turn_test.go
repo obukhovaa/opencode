@@ -24,6 +24,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/llm/provider"
 	"github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/message"
+	"github.com/opencode-ai/opencode/internal/permission"
 	"github.com/opencode-ai/opencode/internal/question"
 	"github.com/opencode-ai/opencode/internal/session"
 )
@@ -697,5 +698,44 @@ func TestRunProgress_StoppedTerminalState(t *testing.T) {
 	s := f.state
 	if s.Status != bridge.RunProgressStopped || s.Running != 0 || s.CurrentTool != "" || s.ToolsDone != 1 || s.Failed != 0 || s.LastFailureReason != "" {
 		t.Fatalf("stopped state = %+v", s)
+	}
+}
+
+type reboundStore struct {
+	store.Store
+	reads int
+}
+
+func (s *reboundStore) GetBinding(context.Context, string, string, string, string) (store.Binding, error) {
+	s.reads++
+	if s.reads == 1 {
+		return store.Binding{SessionID: "old"}, nil
+	}
+	return store.Binding{SessionID: "new"}, nil
+}
+
+func TestStopTurn_PoolChecksTheSessionItStops(t *testing.T) {
+	f := newStopFixture(t, scriptedHold(make(chan struct{}, 1)))
+	f.svc.poolMode = true
+	f.svc.app.Permissions = permission.NewPermissionService()
+	f.svc.app.Permissions.MarkInteractiveSession("new")
+	f.svc.store = &reboundStore{Store: f.svc.store}
+	box := inbox.New(0)
+	f.svc.questionRouter = &QuestionRouter{svc: f.svc, inbox: box}
+	box.Push("old", nil, inbox.Item{Text: "keep me"})
+	_, err := f.svc.StopTurn(context.Background(), f.peer, "rebind")
+	if !errors.Is(err, ErrNoBinding) || box.Len("old") != 1 {
+		t.Fatalf("stop touched unowned session, err=%v, remaining=%d", err, box.Len("old"))
+	}
+}
+
+func TestStoppedProgressDoesNotPublishPendingFailure(t *testing.T) {
+	p := newRunProgress()
+	p.toolStarted("c1", "bash", "build")
+	p.toolDone("c1", "bash", "", true, "failed earlier")
+	p.finish(progressStatusStopped)
+	f := p.snapshot()
+	if f.state.LastFailedTool != "" || f.state.LastFailureReason != "" || len(f.failureTexts) != 0 || strings.Contains(f.text, "failed") {
+		t.Fatalf("stopped card leaked a failure: %+v", f)
 	}
 }

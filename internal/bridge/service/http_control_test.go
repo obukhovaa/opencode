@@ -54,8 +54,14 @@ func TestRouterControl_StopTurn(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil || got.Outcome != "stopped" || got.DroppedMessageIDs == nil {
 			t.Fatalf("answer = %s (%v)", body, err)
 		}
-		if stopped, _, ok := f.relay.stoppedFrame(); !ok || stopped.requestID != "r-1" && stopped.requestID != "r-2" {
-			t.Fatalf("stopped frame = %+v (found %v)", stopped, ok)
+		var matches int
+		for _, frame := range f.relay.log() {
+			if frame.kind == "stopped" && frame.requestID == "r-2" && frame.outcome == "stopped" {
+				matches++
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("expected one stopped frame for r-2, got %+v", f.relay.log())
 		}
 	})
 }

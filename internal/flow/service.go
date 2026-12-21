@@ -1233,7 +1233,7 @@ func (s *service) runStep(
 				runOpts.CompactionThreshold = step.Compact.Threshold
 			}
 			var runErr error
-			result, runErr = s.runStepTurns(ctx, step, agentSvc, sess.ID, attemptPrompt, runOpts)
+			result, runErr = s.runStepTurns(ctx, step, agentSvc, sess.ID, attemptPrompt, runOpts, nil)
 			if runErr != nil {
 				lastErr = runErr
 				continue

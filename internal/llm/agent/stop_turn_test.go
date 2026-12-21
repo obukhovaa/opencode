@@ -162,7 +162,7 @@ func TestCancelWithCause_StopMidStream(t *testing.T) {
 		t.Fatalf("Cause = %v, TurnStopped = %v, want ErrTurnStopped", ev.Cause, ev.TurnStopped())
 	}
 	waitSessionIdle(t, sess)
-	if _, ok := sessionRunCancels.Load(sess); ok {
+	if cancel, done := a.CurrentRun(sess); cancel != nil || done != nil {
 		t.Fatal("the run's cause-cancel stayed registered after it ended")
 	}
 	if got := finishOf(lastAssistant(t, a, sess)); got != message.FinishReasonCanceled {
@@ -436,4 +436,34 @@ func TestCancelWithCause_ToolIgnoringItsContextDoesNotHoldTheStop(t *testing.T) 
 		t.Fatalf("terminal event = %+v (cause %v), want a stopped turn", ev, ev.Cause)
 	}
 	waitSessionIdle(t, sess)
+}
+
+func TestStoppedRunHandleCannotCancelSuccessor(t *testing.T) {
+	const id = "turn-successor"
+	firstCtx, firstCancel := context.WithCancelCause(context.Background())
+	defer firstCancel(nil)
+	if !acquireSessionSlot(id, &runSlot{cancel: firstCancel, done: make(chan struct{})}) {
+		t.Fatal("first admission")
+	}
+	cancel, done := (&agent{}).CurrentRun(id)
+	releaseSessionSlot(id)
+	nextCtx, nextCancel := context.WithCancelCause(context.Background())
+	defer nextCancel(nil)
+	if !acquireSessionSlot(id, &runSlot{cancel: nextCancel, done: make(chan struct{})}) {
+		t.Fatal("second admission")
+	}
+	defer releaseSessionSlot(id)
+	cancel(ErrTurnStopped)
+	if !errors.Is(context.Cause(firstCtx), ErrTurnStopped) || nextCtx.Err() != nil {
+		t.Fatal("stop did not target exactly the first turn")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("stop waited for the successor")
+	}
+	(&agent{}).Cancel(id)
+	if !errors.Is(context.Cause(nextCtx), context.Canceled) {
+		t.Fatal("plain cross-instance cancel failed")
+	}
 }

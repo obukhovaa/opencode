@@ -7,4 +7,4 @@
 - [x] 1.5 `runStep`: a stopped turn of an interactive step waits on the inbox and runs again
 - [x] 1.6 Tests: stop mid-stream, during a tool call (sequential, parallel, MCP, a tool ignoring its ctx), queues dropped with ids, pending question, `stopping` then the frame, plain `/stop` unchanged, the route's answers and auth, the interactive step (survives, cause pinned, flow cancel and shutdown still fail or leave it)
 - [x] 1.7 `docs/bridge.md`, `docs/flows.md`
-- [ ] 1.8 Once approved with CI green: push to the fork and open the upstream PR (`piano-agent-debug` "Contributing an OpenCode runtime change")
+- [x] 1.8 Push the branch and open [upstream PR #162](https://github.com/obukhovaa/opencode/pull/162)

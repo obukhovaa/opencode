@@ -620,9 +620,12 @@ func (a *agent) Cancel(sessionID string) {
 		// through the global slot's holder; the owning goroutine's deferred
 		// cleanup releases both ledger entries. The cron sentinel is not a
 		// CancelFunc, so it is naturally skipped.
-		if cancel, ok := val.(context.CancelFunc); ok {
+		switch holder := val.(type) {
+		case *runSlot:
 			logging.InfoPersist(fmt.Sprintf("Cross-instance cancellation initiated for session: %s", sessionID))
-			cancel()
+			holder.cancel(nil)
+		case context.CancelFunc:
+			holder()
 		}
 	}
 
@@ -651,12 +654,11 @@ var _ CauseCanceller = (*agent)(nil)
 // before anything else cancels it, so a stop and a later cancel landing in
 // the same window cannot swap causes: the first one wins. A session whose
 // slot is not held by a Run (idle, or the cron sentinel) has no run to give
-// a cause to and is left to Cancel's own rules.
+// a cause to and is left alone.
 func (a *agent) CancelWithCause(sessionID string, cause error) {
-	if cancelRun, ok := sessionRunCancels.Load(sessionID); ok {
-		cancelRun.(func(error))(cause)
+	if cancelRun, _ := a.CurrentRun(sessionID); cancelRun != nil {
+		cancelRun(cause)
 	}
-	a.Cancel(sessionID)
 }
 
 func (a *agent) IsBusy() bool {
@@ -940,12 +942,11 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 	// instance while auto-resume/cron/bridge consult the primary one, and
 	// that false-negative let a second Run interleave the session's message
 	// log (GENAI-239).
-	if !acquireSessionSlot(sessionID, cancel) {
+	if !acquireSessionSlot(sessionID, &runSlot{cancel: cancelWith, done: make(chan struct{})}) {
 		cancel()
 		return nil, ErrSessionBusy
 	}
 	a.activeRequests.Store(sessionID, cancel)
-	sessionRunCancels.Store(sessionID, cancelWith)
 	go func() {
 		logging.Info("Agent started", "sessionID", sessionID, "agent", a.AgentID(), "nonInteractive", opts.NonInteractive)
 		now := time.Now()
@@ -962,7 +963,6 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 		// afterRelease starts it.
 		var afterRelease func()
 		defer func() { releaseSessionSlotThen(sessionID, afterRelease) }()
-		defer sessionRunCancels.Delete(sessionID)
 		defer a.activeRequests.Delete(sessionID)
 		defer cancel()
 		defer logging.RecoverPanic("agent.Run", func() {

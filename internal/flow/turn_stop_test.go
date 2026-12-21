@@ -357,3 +357,31 @@ func TestWaitForSessionInput(t *testing.T) {
 		}
 	})
 }
+
+func TestRunStep_StopDuringStructOutputRetry(t *testing.T) {
+	for _, stopped := range []agentpkg.AgentEvent{stoppedError(), stoppedResponse("partial")} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ag, _, wait := startStopFlow(t, "stop-reprompt", interactiveStep("products", 20), ctx,
+			func(_ context.Context, call int, id, prompt string) agentpkg.AgentEvent {
+				switch call {
+				case 1:
+					return emptyEvent()
+				case 2:
+					inbox.Default().Push(id, nil, inbox.Item{ID: "fresh", Text: "continue"})
+					return stopped
+				default:
+					return structEvent(`{"products":[],"confirmed":true}`)
+				}
+			})
+		run := wait()
+		cancel()
+		ids := ag.snapshotSessionIDs()
+		if len(ids) > 0 {
+			inbox.Default().Clear(ids[0])
+		}
+		out, ok := run.completedOutput("products")
+		if !ok || !containsSubstring(out, `"confirmed":true`) || len(ids) != 3 || ids[1] != ids[2] || ag.snapshotPrompts()[2] != "" {
+			t.Fatalf("stop during retry should wait and resume from the inbox, got sessions %v, output %q, states %v", ids, out, statusesOf(run.states))
+		}
+	}
+}

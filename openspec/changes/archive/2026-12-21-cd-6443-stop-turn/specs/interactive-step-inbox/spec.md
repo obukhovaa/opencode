@@ -2,7 +2,12 @@
 
 ### Requirement: An interactive step SHALL survive a turn the person stopped
 
-A run that ends with the cancellation cause `ErrTurnStopped` (an error result, or a response finished as cancelled) on an interactive flow step SHALL NOT set the step's last error, consume an attempt, trigger a `struct_output` re-prompt, supply a prose text fallback, write a failure row or emit `flow.step.failed`. The step SHALL wait on the session inbox and start the next run on the same session when a message arrives; that run SHALL deliver the inbox at its start. A cancellation with any other cause (a flow cancel, a process shutdown, a job cancel), including one landing right after a stop, SHALL end the step as before, and a non-interactive step SHALL NOT be kept alive by a stop.
+An interactive step receiving a cancelled error or response with cause `ErrTurnStopped` SHALL wait for new inbox input, then run on the same session and drain that input at startup. It SHALL NOT set its last error, consume an attempt, re-prompt for `struct_output`, use partial prose, write a failure row or emit `flow.step.failed`. Other cancellations and non-interactive steps SHALL keep their existing behaviour.
+
+#### Scenario: Stop during the structured output re-prompt
+
+- **WHEN** a reviewer stops the recovery turn after an empty response
+- **THEN** the step waits for input and resumes without another re-prompt or a fallback to the interrupted response
 
 #### Scenario: Stop, then a message
 
