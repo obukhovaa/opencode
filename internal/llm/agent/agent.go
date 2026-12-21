@@ -178,6 +178,8 @@ type AgentEvent struct {
 // be added here rather than as new positional parameters on Run/RunWith so
 // existing call sites stay terse.
 type RunOptions struct {
+	// InputParts preserves ordered parts when a free-chat batch shares one turn.
+	InputParts []message.ContentPart
 	// DeliveryMessageID lets a durable inbox recover the same stored user input.
 	DeliveryMessageID string
 	// InputStored releases an inbound's in-memory reservation once persisted.
@@ -980,6 +982,10 @@ func (a *agent) RunWith(ctx context.Context, sessionID string, content string, m
 			close(events)
 		})
 		attachmentParts := message.AttachmentParts(attachments...)
+		if opts.InputParts != nil {
+			attachmentParts = opts.InputParts
+			content = ""
+		}
 
 		genCtx = context.WithValue(genCtx, tools.NonInteractiveContextKey, opts.NonInteractive)
 		result := a.processGeneration(genCtx, sessionID, content, maxTurnsOverride, attachmentParts, opts)
@@ -2790,6 +2796,9 @@ out:
 			return assistantMsg, &msg, fmt.Errorf("store question file follow-up: %w", err)
 		}
 		msg.FollowUpMessages = append(msg.FollowUpMessages, follow)
+		if f.Stored != nil {
+			f.Stored()
+		}
 	}
 	return assistantMsg, &msg, nil
 }

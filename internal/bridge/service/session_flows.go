@@ -82,7 +82,17 @@ func (s *Service) routeSessionFlowInput(ctx context.Context, conversation string
 	messages := make([]app.FlowSteeringMessage, 0, max(1, len(in.Messages)))
 	if len(in.Messages) > 0 {
 		for _, m := range in.Messages {
-			messages = append(messages, app.FlowSteeringMessage{ID: m.ID, Text: PrependAttributionIfMultiPeer(in.Peer, m.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin})
+			child := batchItemInbound(in, m)
+			item := app.FlowSteeringMessage{ID: m.ID, Text: PrependAttributionIfMultiPeer(in.Peer, m.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin}
+			if len(m.Attachments) > 0 {
+				sum := sha256.Sum256([]byte(m.ID))
+				item.ID = "att-" + hex.EncodeToString(sum[:])
+				item.SourceID = m.ID
+				item.SourceDigest = attachmentContentDigest(child)
+				item.Attachments = translateAttachments(m.Attachments)
+				item.AttachmentDigest = followUpDigestWithoutText(m.Attachments)
+			}
+			messages = append(messages, item)
 		}
 	} else {
 		m := app.FlowSteeringMessage{Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin}
@@ -92,6 +102,8 @@ func (s *Service) routeSessionFlowInput(ctx context.Context, conversation string
 			if in.MessageID != "" {
 				sum := sha256.Sum256([]byte(in.MessageID))
 				m.ID = "att-" + hex.EncodeToString(sum[:])
+				m.SourceID = in.MessageID
+				m.SourceDigest = attachmentContentDigest(in)
 			} else {
 				m.ID = "att-" + in.AttachmentReceiptID
 				if in.AttachmentReceiptID == "" {
@@ -240,7 +252,12 @@ func (s *Service) deliverSessionFlowEvent(ctx context.Context, event app.FlowRun
 			for _, m := range event.Messages {
 				var sender bridge.PeerRef
 				if json.Unmarshal(m.Origin, &sender) == nil && sender.Channel == peer.Channel && sender.Identity == peer.Identity && sender.PeerID == peer.PeerID && m.ID != "" {
-					ids = append(ids, m.ID)
+					id := m.ID
+					if m.SourceID != "" {
+						id = m.SourceID
+						s.delivered.addDigest(s.RemoteJobID(), sender, m.SourceDigest, id)
+					}
+					ids = append(ids, id)
 				}
 			}
 			if len(ids) == 0 {

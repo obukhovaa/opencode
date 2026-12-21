@@ -22,7 +22,11 @@ func inboundFollowUp(in bridge.Inbound) *question.FollowUp {
 	if len(in.Attachments) == 0 {
 		return nil
 	}
-	f := &question.FollowUp{Text: answerFileFollowUp, Release: in.ReleaseAttachments}
+	origin, _ := json.Marshal(in.Peer)
+	f := &question.FollowUp{Text: answerFileFollowUp, Release: in.ReleaseAttachments, Stored: in.AttachmentDelivered, SourceID: in.MessageID, Origin: origin}
+	if in.MessageID != "" {
+		f.SourceDigest = digestIdentity([]string{in.Text, followUpDigestWithoutText(in.Attachments)})
+	}
 	for _, a := range in.Attachments {
 		name := a.FileName
 		if name == "" && a.FilePath != "" {
@@ -85,7 +89,11 @@ func durableFileFollowUp(record flowrun.Question, f *question.FollowUp) []flowru
 	raw, _ := json.Marshal([]string{record.ID, digest})
 	sum := sha256.Sum256(raw)
 	id := "answer-files-" + hex.EncodeToString(sum[:])
-	steering := app.FlowSteeringMessage{ID: id, Text: f.Text, Attachments: followUpAttachments(f), AttachmentDigest: digest, FollowUp: true, TargetSessionID: record.SessionID, TargetStepID: record.StepID}
+	steering := app.FlowSteeringMessage{SourceID: f.SourceID, SourceDigest: f.SourceDigest, Origin: f.Origin, ID: id, Text: f.Text, Attachments: followUpAttachments(f), AttachmentDigest: digest, FollowUp: true, TargetSessionID: record.SessionID, TargetStepID: record.StepID}
 	payload, _ := json.Marshal(steering)
 	return []flowrun.Inbox{{ID: id, RunID: record.RunID, Payload: payload}}
+}
+
+func followUpDigestWithoutText(files []bridge.Attachment) string {
+	return message.AttachmentDigest(translateAttachments(files))
 }

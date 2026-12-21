@@ -73,7 +73,7 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, msg)
 		return
 	}
-	replay, full := s.admitAttachment(r.Context(), &in)
+	replay, full := s.prepareAttachmentInput(r.Context(), &in)
 	if replay {
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 		return
@@ -88,12 +88,6 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 			in.AttachmentFailed()
 		}
 	}()
-	reservation, ok := s.reserveAttachments(in.Attachments)
-	if !ok {
-		writeInboundSaturated(w)
-		return
-	}
-	in.AttachmentReservation = reservation
 	defer func() {
 		if !handedOff {
 			in.ReleaseAttachments()
@@ -152,15 +146,12 @@ func validateInboundBody(in bridge.Inbound) string {
 		return "request-bound question reply must carry text or attachments"
 	}
 	if len(in.Messages) > 0 {
-		if in.MessageID != "" {
-			return "messageId cannot accompany messages"
-		}
 		if in.Text != "" || len(in.Attachments) > 0 {
 			return "inbound must carry either messages or text/attachments, not both"
 		}
 		for i, m := range in.Messages {
-			if m.ID == "" || m.Text == "" {
-				return fmt.Sprintf("messages[%d] must carry a non-empty id and text", i)
+			if m.ID == "" || m.Text == "" && len(m.Attachments) == 0 {
+				return fmt.Sprintf("messages[%d] must carry a non-empty id and text or attachments", i)
 			}
 		}
 		return ""

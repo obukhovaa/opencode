@@ -76,7 +76,9 @@ func TestAttachmentInboundValidation(t *testing.T) {
 	require.Empty(t, validateInboundBody(in))
 	in.Attachments = nil
 	require.NotEmpty(t, validateInboundBody(in))
-	in = bridge.Inbound{MessageID: "id", Messages: []bridge.InboundMessage{{ID: "a", Text: "b"}}}
+	in = bridge.Inbound{Messages: []bridge.InboundMessage{{ID: "a", Attachments: fileInbound("").Attachments}}}
+	require.Empty(t, validateInboundBody(in))
+	in.Messages[0].Attachments = nil
 	require.NotEmpty(t, validateInboundBody(in))
 }
 

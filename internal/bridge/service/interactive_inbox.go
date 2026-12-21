@@ -32,7 +32,7 @@ type deliveredIDs struct {
 
 type peerDelivered struct {
 	jobID string
-	ids   map[string]struct{}
+	ids   map[string]string
 	order []string
 }
 
@@ -48,6 +48,19 @@ func (d *deliveredIDs) has(peer bridge.PeerRef, id string) bool {
 }
 
 func (d *deliveredIDs) add(jobID string, peer bridge.PeerRef, ids ...string) {
+	d.addDigest(jobID, peer, "", ids...)
+}
+func (d *deliveredIDs) hasContent(peer bridge.PeerRef, id, digest string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := d.peers[jobPeerKey(peer)]
+	if p == nil {
+		return false
+	}
+	v, ok := p.ids[id]
+	return ok && v == digest
+}
+func (d *deliveredIDs) addDigest(jobID string, peer bridge.PeerRef, digest string, ids ...string) {
 	if len(ids) == 0 {
 		return
 	}
@@ -59,15 +72,14 @@ func (d *deliveredIDs) add(jobID string, peer bridge.PeerRef, ids ...string) {
 	key := jobPeerKey(peer)
 	p := d.peers[key]
 	if p == nil || p.jobID != jobID {
-		p = &peerDelivered{jobID: jobID, ids: make(map[string]struct{})}
+		p = &peerDelivered{jobID: jobID, ids: make(map[string]string)}
 		d.peers[key] = p
 	}
 	for _, id := range ids {
-		if _, ok := p.ids[id]; ok {
-			continue
+		if _, ok := p.ids[id]; !ok {
+			p.order = append(p.order, id)
 		}
-		p.ids[id] = struct{}{}
-		p.order = append(p.order, id)
+		p.ids[id] = digest
 	}
 	for len(p.order) > deliveredIDsPerPeerCap {
 		delete(p.ids, p.order[0])
@@ -123,6 +135,10 @@ func (s *Service) sessionPeerCount(ctx context.Context, sessionID string) int {
 // question router. Otherwise the fresh messages are joined into one prompt
 // for the session's dispatcher, as a single text inbound would be.
 func (s *Service) dispatchBatch(ctx context.Context, sessionID string, in bridge.Inbound) {
+	if batchHasAttachments(in) {
+		s.dispatchFileBatch(ctx, sessionID, in)
+		return
+	}
 	if s.questionRouter != nil && s.app != nil && s.app.Permissions != nil &&
 		s.app.Permissions.IsInteractiveSession(sessionID) {
 		s.questionRouter.EnqueueBatch(ctx, sessionID, in)
@@ -172,25 +188,30 @@ func (r *QuestionRouter) EnqueueBatch(ctx context.Context, sessionID string, in 
 	seen := make(map[string]bool, len(in.Messages))
 	fresh := make([]inbox.Item, 0, len(in.Messages))
 	for _, m := range in.Messages {
-		if seen[m.ID] {
+		single := batchItemInbound(in, m)
+		key := m.ID
+		if len(single.Attachments) > 0 {
+			key += ":" + attachmentContentDigest(single)
+		}
+		if seen[key] {
+			single.ReleaseAttachments()
 			continue
 		}
-		seen[m.ID] = true
+		seen[key] = true
 		id := m.ID
 		// Check pending before delivered: a drain can move the id into the
 		// delivered cache and release its reservation between these checks.
 		if box.AnyPending(sessionID, func(it inbox.Item) bool {
-			return it.ID == id && jobPeerKey(itemInbound(it).Peer) == jobPeerKey(in.Peer)
+			return it.ID == id && jobPeerKey(itemInbound(it).Peer) == jobPeerKey(in.Peer) && (len(single.Attachments) == 0 || attachmentContentDigest(itemInbound(it)) == attachmentContentDigest(single))
 		}) {
+			single.ReleaseAttachments()
 			continue
 		}
-		if r.svc.delivered.has(in.Peer, m.ID) {
+		if r.svc.itemWasDelivered(single) {
+			single.ReleaseAttachments()
 			repeats = append(repeats, m.ID)
 			continue
 		}
-		single := in
-		single.Messages = nil
-		single.Text = m.Text
 		fresh = append(fresh, inboxItem(m.ID, single, peerCount))
 	}
 	if len(fresh) > 0 {
@@ -223,12 +244,22 @@ func (s *Service) onInboxDelivered(sessionID string, items []inbox.Item) {
 	var ids []string
 	jobID := s.RemoteJobID()
 	for _, it := range items {
-		if it.ID == "" {
+		in := itemInbound(it)
+		id := it.ID
+		if id == "" {
+			id = in.MessageID
+		}
+		if id == "" {
 			continue
 		}
-		ids = append(ids, it.ID)
-		s.delivered.add(jobID, itemInbound(it).Peer, it.ID)
+		ids = append(ids, id)
+		if len(in.Attachments) > 0 {
+			s.delivered.addDigest(jobID, in.Peer, attachmentContentDigest(in), id)
+		} else {
+			s.delivered.add(jobID, in.Peer, id)
+		}
 	}
+
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()

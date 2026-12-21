@@ -41,6 +41,8 @@ var ErrFlowInput = errors.New("invalid flow request")
 const flowLeaseTTL = 45 * time.Second
 
 type FlowSteeringMessage struct {
+	SourceID           string               `json:"sourceId,omitempty"`
+	SourceDigest       string               `json:"sourceDigest,omitempty"`
 	Attachments        []message.Attachment `json:"attachments,omitempty"`
 	AttachmentDigest   string               `json:"attachmentDigest,omitempty"`
 	FollowUp           bool                 `json:"followUp,omitempty"`

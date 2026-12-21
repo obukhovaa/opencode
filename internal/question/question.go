@@ -71,9 +71,13 @@ type Service interface {
 
 // FollowUp travels with a successful answer, never through a separate queue.
 type FollowUp struct {
-	Text        string
-	Attachments []inbox.Attachment
-	Release     func()
+	Stored       func()
+	SourceID     string
+	SourceDigest string
+	Origin       []byte
+	Text         string
+	Attachments  []inbox.Attachment
+	Release      func()
 }
 
 type answerResult struct {

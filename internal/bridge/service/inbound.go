@@ -80,6 +80,13 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 		return
 	}
 
+	if in.MessageID != "" && len(in.Attachments) > 0 {
+		if s.delivered.hasContent(in.Peer, in.MessageID, attachmentContentDigest(in)) {
+			s.sendDeliveryAcks(ctx, binding.SessionID, []string{in.MessageID})
+			return
+		}
+		in.AttachmentDelivered = s.attachmentDelivery(binding.SessionID, in)
+	}
 	if s.routeRequestQuestionReply(ctx, binding.SessionID, in) {
 		in.AttachmentReservation = nil
 		return
@@ -92,6 +99,7 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 			return
 		}
 		s.dispatchBatch(ctx, binding.SessionID, in)
+		in.AttachmentReservation = nil
 		return
 	}
 

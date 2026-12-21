@@ -506,6 +506,22 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 	partsSub := d.svc.app.Messages.SubscribeParts(partsCtx)
 
 	atts := translateAttachments(in.Attachments)
+	var batchParts []message.ContentPart
+	if batchHasAttachments(in) {
+		for _, m := range in.Messages {
+			atts = append(atts, translateAttachments(m.Attachments)...)
+			if m.Text != "" {
+				batchParts = append(batchParts, message.TextContent{Text: PrependAttributionIfMultiPeer(in.Peer, m.Text, d.svc.sessionPeerCount(ctx, d.sessionID))})
+			}
+			batchParts = append(batchParts, message.AttachmentParts(translateAttachments(m.Attachments)...)...)
+		}
+	}
+	inputStored := func() {
+		in.ReleaseAttachments()
+		if in.AttachmentDelivered != nil {
+			in.AttachmentDelivered()
+		}
+	}
 
 	// Attribute this turn's traces to the message author, so a daemon
 	// shared by several people records who each request came from.
@@ -582,8 +598,8 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 		}
 		var err error
 		runStartMs = time.Now().UnixMilli()
-		if len(atts) > 0 {
-			runCh, err = ag.RunWith(runCtx, d.sessionID, in.Text, 0, agent.RunOptions{InputStored: in.ReleaseAttachments}, atts...)
+		if len(atts) > 0 || batchParts != nil {
+			runCh, err = ag.RunWith(runCtx, d.sessionID, in.Text, 0, agent.RunOptions{InputStored: inputStored, InputParts: batchParts}, atts...)
 		} else {
 			runCh, err = ag.Run(runCtx, d.sessionID, in.Text, 0)
 		}
@@ -595,7 +611,7 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 			// resolved to "▶ Processing…" — that would contradict the failure
 			// reply sent immediately after. Leave the "⏳ queued" text in place.
 			logging.Warn("bridge: agent.Run failed", "session", d.sessionID, "reason", "run_start_failed")
-			if len(in.Attachments) > 0 {
+			if len(in.Attachments) > 0 || batchHasAttachments(in) {
 				d.svc.rejectAcceptedInput(ctx, d.sessionID, in)
 				return
 			}

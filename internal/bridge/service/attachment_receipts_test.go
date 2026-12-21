@@ -20,10 +20,20 @@ import (
 func fileInbound(id string) bridge.Inbound {
 	return bridge.Inbound{Peer: bridge.PeerRef{Channel: "external", Identity: "test", PeerID: "peer"}, MessageID: id, Text: "caption", Attachments: []bridge.Attachment{{FileName: "a.pdf", MimeType: "application/pdf", Content: []byte("pdf")}}}
 }
+
+func fileWire(in bridge.Inbound) bridge.Inbound {
+	if in.MessageID != "" && in.QuestionRequestID == "" {
+		in.Messages = []bridge.InboundMessage{{ID: in.MessageID, Text: in.Text, Attachments: in.Attachments}}
+		in.Text = ""
+		in.Attachments = nil
+	}
+	return in
+}
+
 func TestAttachmentReceiptCapacityHonorsFirstRetry(t *testing.T) {
 	s, _ := newOrchestratorForTest(t)
 	send := func(in bridge.Inbound) int {
-		b, e := json.Marshal(in)
+		b, e := json.Marshal(fileWire(in))
 		require.NoError(t, e)
 		w := httptest.NewRecorder()
 		s.handleInbound(w, httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(b)))
@@ -168,7 +178,7 @@ func TestAttachmentReservationHTTPRefusalsRelease(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s, _ := newOrchestratorForTest(t)
 			in := fileInbound("id")
-			body, e := json.Marshal(in)
+			body, e := json.Marshal(fileWire(in))
 			require.NoError(t, e)
 			request := httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(body))
 			s.inboundCh = make(chan bridge.Inbound)
@@ -220,7 +230,7 @@ func TestAttachmentProvisionalReceiptNeverAcknowledgesFailedAdmission(t *testing
 	s.poolMode = true
 	blocked := &blockedOwnershipStore{Store: s.store, entered: make(chan struct{}), release: make(chan struct{})}
 	s.store = blocked
-	body, e := json.Marshal(fileInbound("same"))
+	body, e := json.Marshal(fileWire(fileInbound("same")))
 	require.NoError(t, e)
 	send := func(ctx context.Context, done chan int) {
 		w := httptest.NewRecorder()

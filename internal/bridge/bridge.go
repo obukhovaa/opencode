@@ -127,7 +127,9 @@ type Inbound struct {
 	// AttachmentReservation follows the in-memory bytes between owners. The
 	// concrete reservation is private to the service and releases at most once.
 	AttachmentReservation interface{ Release() } `json:"-"`
-	MessageID             string                 `json:"messageId,omitempty"`
+	MessageID             string                 `json:"-"` // Original messages[].id after internal normalization.
+	AttachmentDelivered   func()                 `json:"-"`
+	BatchSize             int                    `json:"-"`
 
 	// DaemonAdmissionReserved transfers the adapter or HTTP handler's reservation to
 	// the consumer before acknowledging an inbound with 202.
@@ -141,7 +143,7 @@ type Inbound struct {
 	// Messages is a batch of messages, each with a sender-assigned id, sent
 	// in place of Text and Attachments (POST /router/inbound rejects a body
 	// that carries both). On an interactive session the batch enters the
-	// session's inbox as one unit, never answers a question, and every id is
+	// session's inbox as one unit; a one-item file batch may answer a question. Every id is
 	// acknowledged once it reaches the agent (DeliveryAcker).
 	Messages []InboundMessage `json:"messages,omitempty"`
 	// AuthorID is the platform-reported author of the message (used in
@@ -186,8 +188,11 @@ type InboundMessage struct {
 	// ID is the sender's id for the message, echoed back in the delivery
 	// acknowledgement. Required.
 	ID string `json:"id"`
-	// Text is the message body. Required.
-	Text string `json:"text"`
+	// Text or attachments (or both) supply the item content.
+	Text        string       `json:"text,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	Input       *Inbound     `json:"-"` // Per-item admission and reservation ownership.
+	Replay      bool         `json:"-"`
 }
 
 // HeartbeatTurn carries what the dispatcher needs to run a heartbeat turn
