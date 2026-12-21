@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Check the daemon's effective providers and admission lease with the built binary.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 binary="${1:-}"
 if [ -z "$binary" ]; then
@@ -32,6 +33,7 @@ def exercise(provider):
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_CONFIG_HOME": str(home),
                "RUN_AS_DAEMON": "true", "ANTHROPIC_API_KEY": "fixture-key",
                "OPENCODE_SERVER_PASSWORD": "fixture-password"}
+        env.update({k: os.environ[k] for k in ("OPENCODE_SESSION_PROVIDER_TYPE", "OPENCODE_MYSQL_DSN") if k in os.environ})
         config = {
             "providers": {"bedrock": {"apiKey": "fixture-key", "baseURL": "http://127.0.0.1:1/bedrock"}},
             "agents": {"coder": {"model": "bedrock.eu-claude-opus-5-5"}},
@@ -84,7 +86,7 @@ def exercise(provider):
                 assert status == 200 and providers["connected"] == [provider], providers
                 assert [p["id"] for p in providers["all"]] == [provider]
                 assert call("POST", "/agent/model/select", {
-                    "providerID": "vertexai", "modelID": "vertexai.claude-sonnet-4-6",
+                    "providerID": "vertexai", "modelID": "vertexai.claude-sonnet-5-5",
                 })[0] == 400
                 assert call("GET", "/daemon/idle", authenticated=False)[0] == 401
                 assert call("GET", "/daemon/idle") == (200, {"idle": True, "guard": "lease"})

@@ -12,6 +12,7 @@
 # No real provider is contacted.
 #
 # Usage:  ./scripts/test/serve_sigterm.sh [path-to-binary]
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
@@ -68,7 +69,7 @@ mkdir -p "$WORKDIR/.agents/flows" "$SANDBOX/home"
 cat >"$WORKDIR/.opencode.json" <<EOF
 {
   "providers": {"anthropic": {"apiKey": "test", "baseURL": "http://127.0.0.1:$HANG_PORT"}},
-  "agents": {"coder": {"model": "claude-5-sonnet", "maxTokens": 1000}}
+  "agents": {"coder": {"model": "claude-5.5-sonnet", "maxTokens": 1000}}
 }
 EOF
 cat >"$WORKDIR/.agents/flows/sigterm-probe.yaml" <<'EOF'
@@ -128,18 +129,21 @@ else
         log_fail "SIGTERM mid-step exits 143" "exit $EXIT_CODE"
         sed 's/^/    /' "$SANDBOX/server.log" | tail -40
     fi
-    DB=$(find "$WORKDIR" "$SANDBOX/home" -name '*.db' 2>/dev/null | head -1)
-    STATUS=$(python3 - "$DB" <<'EOF'
+    # The runner checks the same row via docker exec after a MySQL run.
+    if [[ "$OPENCODE_SESSION_PROVIDER_TYPE" == sqlite ]]; then
+        DB=$(find "$WORKDIR" "$SANDBOX/home" -name '*.db' 2>/dev/null | head -1)
+        STATUS=$(python3 - "$DB" <<'EOF'
 import sqlite3, sys
 rows = sqlite3.connect(sys.argv[1]).execute(
     "select status from flow_states where step_id = 'probe'").fetchall()
 print(",".join(r[0] for r in rows))
 EOF
-)
-    if [ "$STATUS" = "running" ]; then
-        log_pass "interrupted step row stays running"
-    else
-        log_fail "interrupted step row stays running" "status '$STATUS' in $DB"
+        )
+        if [ "$STATUS" = "running" ]; then
+            log_pass "interrupted step row stays running"
+        else
+            log_fail "interrupted step row stays running" "status '$STATUS' in $DB"
+        fi
     fi
 fi
 

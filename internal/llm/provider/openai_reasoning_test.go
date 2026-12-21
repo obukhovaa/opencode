@@ -12,11 +12,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/pressly/goose/v3"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
 	"github.com/opencode-ai/opencode/internal/db"
+	"github.com/opencode-ai/opencode/internal/db/dbtest"
 	"github.com/opencode-ai/opencode/internal/llm/models"
 	"github.com/opencode-ai/opencode/internal/message"
 )
@@ -24,29 +25,25 @@ import (
 func restartReasoningHistory(t *testing.T, history []message.Message) []message.Message {
 	t.Helper()
 	ctx := context.Background()
-	sqlite := db.NewSQLiteProvider(t.TempDir())
-	database, err := sqlite.Connect()
+	provider, database := dbtest.Open(t)
+	q := db.NewQuerier(database)
+	id := uuid.NewString()
+	_, err := q.CreateSession(ctx, db.CreateSessionParams{ID: id, Title: "reasoning replay"})
 	require.NoError(t, err)
-	goose.SetBaseFS(db.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.Up(database, "migrations/sqlite"))
-	q := db.New(database)
-	_, err = q.CreateSession(ctx, db.CreateSessionParams{ID: "reasoning", Title: "reasoning replay"})
-	require.NoError(t, err)
-	svc := message.NewService(db.NewQuerier(database), database)
+	svc := message.NewService(q, database)
 	for i, msg := range history {
-		saved, err := svc.Create(ctx, "reasoning", message.CreateMessageParams{Role: msg.Role, Model: msg.Model, Parts: msg.Parts, Seq: int64(i + 1)})
+		saved, err := svc.Create(ctx, id, message.CreateMessageParams{Role: msg.Role, Model: msg.Model, Parts: msg.Parts, Seq: int64(i + 1)})
 		require.NoError(t, err)
 		require.NoError(t, svc.Update(ctx, saved))
 	}
 	svc.Shutdown()
 	require.NoError(t, database.Close())
-	database, err = sqlite.Connect()
+	database, err = provider.Connect()
 	require.NoError(t, err)
 	defer database.Close()
 	svc = message.NewService(db.NewQuerier(database), database)
 	defer svc.Shutdown()
-	loaded, err := svc.List(ctx, "reasoning")
+	loaded, err := svc.List(ctx, id)
 	require.NoError(t, err)
 	return loaded
 }

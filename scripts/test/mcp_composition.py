@@ -18,7 +18,7 @@ import urllib.request
 HERE = Path(__file__).resolve()
 ROOT = HERE.parents[2]
 FIXTURES = ROOT / "internal/llm/tools/testdata/mcp_compose_workflows.json"
-MODEL = "claude-sonnet-4-6"
+MODEL = "claude-sonnet-5-5"
 PROMPT = "Read the fixture facts and return the requested identifiers, states and nulls."
 TOOLS = ["fixture_" + name for name in ("list", "detail", "status", "nested", "rows")]
 
@@ -239,7 +239,7 @@ def run(binary, work, provider, fixture, mode, label):
             "generations": {"enabled": True, "logInput": ["*"], "logOutput": ["*"]},
             "redaction": {"enabled": False},
         }, "contextPaths": [],
-        "agents": {"coder": {"model": "claude-4.6-sonnet", "maxTokens": 1024, "maxTurns": 8,
+        "agents": {"coder": {"model": "claude-5.5-sonnet", "maxTokens": 1024, "maxTurns": 8,
                               "prompt": "You read deterministic local fixture facts.",
                               "allowTools": allow, "parallelToolUse": True}},
         "providers": {"anthropic": {"apiKey": "fixture-not-a-real-key",
@@ -264,6 +264,7 @@ def run(binary, work, provider, fixture, mode, label):
     (work / ".opencode.json").write_text(dump(config))
     env = {"PATH": os.environ["PATH"], "HOME": str(work / "home"), "XDG_CONFIG_HOME": str(work / "home/.config"),
            "TMPDIR": str(work / "tmp"), "LANG": "C.UTF-8", "ANTHROPIC_API_KEY": "fixture-not-a-real-key"}
+    env.update({k: os.environ[k] for k in ("OPENCODE_SESSION_PROVIDER_TYPE", "OPENCODE_MYSQL_DSN") if k in os.environ})
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     with open(artifacts / "server.log", "wb") as log, open(artifacts / "events.txt", "wb") as events:

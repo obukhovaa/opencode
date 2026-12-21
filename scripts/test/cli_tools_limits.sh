@@ -12,6 +12,7 @@
 # own field beats the config default; the environment beats the config
 # block; `tools list --json` reports the resolved defaults with their source;
 # an invalid knob is a warning (next layer applies) and fails --strict.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -53,6 +54,7 @@ printf '#!/bin/sh\nsleep 2\necho done\n' > "$WS/bin/nap_long.sh"
 chmod +x "$WS/bin/"*.sh
 cat > "$WS/.opencode.json" <<JSON
 {
+  "providers": {"anthropic": {"apiKey": "fixture", "baseURL": "http://127.0.0.1:1"}},
   "cliTools": {"timeout": "1s", "maxOutputBytes": 1024},
   "agents": {"explorer": {"tools": {"spew": true, "nap": true, "nap_long": true}}}
 }

@@ -12,6 +12,7 @@
 # terminal genuinely exists and the assertion has teeth.
 #
 # Usage:  ./scripts/test/shell_isolation.sh
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── colours / helpers ────────────────────────────────────────────────

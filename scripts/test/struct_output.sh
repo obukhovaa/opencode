@@ -21,6 +21,7 @@
 # drive the real runtime code paths (processGeneration and flow.Service.runStep).
 #
 # Usage: ./scripts/test/struct_output.sh
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'

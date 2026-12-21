@@ -41,6 +41,7 @@ Thumbs.db
 # Local environment variables
 .env
 .env.local
+.envrc
 
 .opencode/
 

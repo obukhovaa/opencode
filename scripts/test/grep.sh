@@ -8,11 +8,12 @@
 # Usage:  ./scripts/test/grep.sh [path-to-binary]
 #   If a binary path is given it is used as-is; otherwise a fresh build is done.
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── config ───────────────────────────────────────────────────────────
 TIMEOUT="3m"
-MODEL="${OPENCODE_TEST_MODEL:-vertexai.claude-sonnet-4-6}"
+MODEL="$OPENCODE_TEST_MODEL"
 
 # ── colours / helpers ────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
@@ -22,47 +23,12 @@ log_pass() { PASS=$((PASS + 1)); printf "${GREEN}PASS${NC}  %s\n" "$1"; }
 log_fail() { FAIL=$((FAIL + 1)); printf "${RED}FAIL${NC}  %s  (%s)\n" "$1" "$2"; }
 log_skip() { SKIP=$((SKIP + 1)); printf "${YELLOW}SKIP${NC}  %s  (%s)\n" "$1" "$2"; }
 
-cleanup() {
-    rm -rf "$FIXTURE_DIR"
-    if [ "$BUILT_BINARY" = true ] && [ -f "$BIN" ]; then
-        rm -f "$BIN"
-    fi
-}
-
-# ── build / locate binary ───────────────────────────────────────────
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+BIN="$1"
 FIXTURE_DIR="$(mktemp -d)"
-BUILT_BINARY=false
-
-if [ "${1:-}" != "" ]; then
-    BIN="$1"
-    if [ ! -x "$BIN" ]; then
-        echo "Binary not found or not executable: $BIN" >&2
-        exit 1
-    fi
-else
-    BIN="$(mktemp)"
-    echo "Building opencode …"
-    (cd "$ROOT" && go build -o "$BIN" .) || { echo "Build failed"; exit 1; }
-    BUILT_BINARY=true
-fi
-
-trap cleanup EXIT
+trap 'rm -rf "$FIXTURE_DIR"' EXIT
 
 # ── fixtures ─────────────────────────────────────────────────────────
 mkdir -p "$FIXTURE_DIR/src" "$FIXTURE_DIR/lib" "$FIXTURE_DIR/node_modules/pkg"
-
-cat > "$FIXTURE_DIR/.opencode.json" << CFGEOF
-{
-  "agents": {
-    "coder": {
-      "model": "$MODEL",
-      "maxTokens": 16000,
-      "maxTurns": 5
-    }
-  }
-}
-CFGEOF
 
 cat > "$FIXTURE_DIR/src/main.go" << 'EOF'
 package main

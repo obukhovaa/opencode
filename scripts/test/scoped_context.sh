@@ -28,6 +28,7 @@
 #
 # Usage: ./scripts/test/scoped_context.sh
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
@@ -153,6 +154,7 @@ printf '# Root rules\n\nROOT-MARKER: root instructions.\n' > "$SB/AGENTS.md"
 printf '# Runtime rules\n\nRUNTIME-MARKER: runtime instructions.\n' > "$SB/AGENTS.runtime.md"
 cat > "$SB/.opencode.json" << 'EOF'
 {
+  "providers": {"anthropic": {"apiKey": "fixture", "baseURL": "http://127.0.0.1:1"}},
   "agents": {
     "coder": {
       "context": {

@@ -20,7 +20,7 @@ SCOPE ?= minor
         test-bin test-it test test-it-debug test-debug init-test lint \
         schema schema-check \
         dev-build  dev dev-stop build-docker run-docker release version \
-        test-e2e test-mysql test-mysql-up test-mysql-down
+        test-e2e test-e2e-offline test-e2e-live test-mysql test-mysql-up test-mysql-down
 
 # Main targets
 init: clean init-hooks
@@ -128,11 +128,13 @@ lint:
 	go vet ./...
 
 test-e2e:
-	@for script in scripts/test/*.sh; do \
-		[ -x "$$script" ] || continue; \
-		echo "── $$(basename $$script) ──"; \
-		bash "$$script" || exit 1; \
-	done
+	@python3 -I scripts/e2e/run.py
+
+test-e2e-offline:
+	@python3 -I scripts/e2e/run.py --offline
+
+test-e2e-live:
+	@python3 -I scripts/e2e/run.py --live
 
 # MySQL integration tests. Boots a throwaway MySQL 8 on host port 3307,
 # waits for it to become healthy, runs all tests built with the

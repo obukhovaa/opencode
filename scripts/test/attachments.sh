@@ -22,17 +22,17 @@
 # red PNG (~100 bytes) and a valid single-page PDF (~600 bytes) containing a
 # codeword that does not appear anywhere in the prompt.
 #
-# Requires real provider credentials (default model is vertexai — ambient
-# gcloud ADC), plus curl, jq, python3. The model must support attachments.
+# Requires the live E2E provider (see .agents/skills/e2e-setup), curl, jq and python3.
 #
 # Usage:  ./scripts/test/attachments.sh [path-to-binary]
 #   If a binary path is given it is used as-is; otherwise a fresh build is done.
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── config ───────────────────────────────────────────────────────────
 TIMEOUT="3m"
-MODEL="${OPENCODE_TEST_MODEL:-vertexai.claude-sonnet-4-6}"
+MODEL="$OPENCODE_TEST_MODEL"
 PDF_CODEWORD="ZEBRA-PLUTO-4271"
 FILE_CODEWORD="AURORA-HADDOCK-9931"
 
@@ -52,24 +52,9 @@ for cmd in curl jq python3; do
     fi
 done
 
-# ── build / locate binary ───────────────────────────────────────────
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+BIN="$1"
 WORKDIR="$(mktemp -d)"
-BUILT_BINARY=false
 SERVER_PID=""
-
-if [ "${1:-}" != "" ]; then
-    BIN="$1"
-    if [ ! -x "$BIN" ]; then
-        echo "Binary not found or not executable: $BIN" >&2
-        exit 1
-    fi
-else
-    BIN="$(mktemp)"
-    echo "Building opencode …"
-    (cd "$ROOT" && go build -o "$BIN" .) || { echo "Build failed"; exit 1; }
-    BUILT_BINARY=true
-fi
 
 cleanup() {
     if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
@@ -77,24 +62,8 @@ cleanup() {
         wait "$SERVER_PID" 2>/dev/null || true
     fi
     rm -rf "$WORKDIR"
-    if [ "$BUILT_BINARY" = true ] && [ -f "$BIN" ]; then
-        rm -f "$BIN"
-    fi
 }
 trap cleanup EXIT
-
-# ── project config ───────────────────────────────────────────────────
-cat > "$WORKDIR/.opencode.json" << CFGEOF
-{
-  "agents": {
-    "coder": {
-      "model": "$MODEL",
-      "maxTokens": 16000,
-      "maxTurns": 5
-    }
-  }
-}
-CFGEOF
 
 # ── fixtures (stdlib-only python3) ───────────────────────────────────
 python3 - "$WORKDIR" "$PDF_CODEWORD" << 'PYEOF'

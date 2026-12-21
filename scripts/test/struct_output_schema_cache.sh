@@ -32,6 +32,7 @@
 #                       envelope, and the round-tripped step document.
 #
 # Usage: ./scripts/test/struct_output_schema_cache.sh
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'

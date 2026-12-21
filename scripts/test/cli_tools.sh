@@ -5,6 +5,7 @@
 # (echo-backed), a structured manifest, a broken manifest and a shadowed one,
 # then asserts `opencode tools list --json`, `--strict` failure, and a
 # `opencode tools serve` JSON-RPC round trip including a policy rejection.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -34,7 +35,10 @@ mkdir -p "$WS/.agents/tools" "$WS/.opencode/tools" "$WS/.git" "$WS/sub"
 export HOME="$WORKDIR/home" # keep the real ~/.agents/tools out of the run
 mkdir -p "$HOME"
 cat > "$WS/.opencode.json" <<JSON
-{"agents": {"explorer": {"tools": {"say": true}, "deferredTools": {"say": true}}}}
+{
+  "providers": {"anthropic": {"apiKey": "fixture", "baseURL": "http://127.0.0.1:1"}},
+  "agents": {"explorer": {"tools": {"say": true}, "deferredTools": {"say": true}}}
+}
 JSON
 cat > "$WS/.opencode/tools/say.yaml" <<YAML
 name: say

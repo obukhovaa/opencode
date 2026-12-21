@@ -6,6 +6,7 @@
 # Usage:  ./scripts/test/acp.sh [path-to-binary]
 #   If a binary path is given it is used as-is; otherwise a fresh build is done.
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── colours / helpers ────────────────────────────────────────────────
@@ -60,9 +61,10 @@ trap cleanup EXIT
 # ── minimal project config ──────────────────────────────────────────
 cat > "$WORKDIR/.opencode.json" << 'EOF'
 {
+  "providers": {"anthropic": {"apiKey": "fixture", "baseURL": "http://127.0.0.1:1"}},
   "agents": {
     "coder": {
-      "model": "anthropic.claude-sonnet-4-6",
+      "model": "claude-5.5-sonnet",
       "maxTokens": 1000
     }
   }

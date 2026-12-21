@@ -1,0 +1,22 @@
+{
+  "providers": {
+    "bedrock": {
+      "baseURL": "${LLM_PROVIDER_API_URL}",
+      "apiKey": "${LLM_PROVIDER_API_KEY}"
+    }
+  },
+  "agents": {
+    "coder": {
+      "model": "${OPENCODE_TEST_MODEL}",
+      "maxTokens": 16000,
+      "maxTurns": 5,
+      "allowTools": ["read", "grep", "ls", "struct_output"]
+    },
+    "descriptor": {"model": "${OPENCODE_TEST_MODEL}", "maxTokens": 80},
+    "summarizer": {"model": "${OPENCODE_TEST_MODEL}"}
+  },
+  "toolEnv": {"deny": ["LLM_PROVIDER_API_KEY"]},
+  "sessionProvider": {"type": "${OPENCODE_SESSION_PROVIDER_TYPE:-sqlite}"},
+  "memory": {"enabled": false},
+  "disableLSPDownload": true
+}

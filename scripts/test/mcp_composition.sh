@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Real binary, local scripted Anthropic API and MCP transport; no live model.
 # Usage: mcp_composition.sh [binary]. Set MCP_COMPOSITION_ARTIFACT_DIR to retain captures.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SANDBOX="$(mktemp -d)"

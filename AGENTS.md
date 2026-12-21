@@ -4,7 +4,7 @@
 - **Build**: `./scripts/snapshot` (uses goreleaser)
 - **Test**: `go test ./...` (all packages) or `go test ./internal/llm/agent` (single package)
 - **Final check**: run `make test` when work is done to run final checks, including all tests and fromatters
-- **E2E tests**: `make test-e2e` runs every `scripts/test/*.sh` against a freshly-built binary or in-process driver. Each script is self-contained (mktemp sandbox, no external services). Add a new script there when adding a feature whose runtime behavior isn't fully exercised by unit tests (cross-process integration, viper round-trip, etc.).
+- **E2E tests** run in a private home per script. `make test-e2e` includes live provider calls. Session storage tests run on SQLite and disposable Docker MySQL by default. Select one with `E2E_DB=sqlite` or `E2E_DB=mysql`. Use `make test-e2e-offline` for local fixtures and `make test-e2e-live` for the live subset. Follow [e2e-setup](.agents/skills/e2e-setup/SKILL.md) for credentials and test overrides. Add an executable `scripts/test/*.sh` sourcing `scripts/e2e/enter.sh` for runtime behavior unit tests cannot cover.
 - **Generate schema**: `go run cmd/schema/main.go > opencode-schema.json`
 - **Generate mocks**: `go generate ./...` (generates mocks for interfaces)
 - **Database migrations**: Uses sqlc for SQL code generation from `internal/db/sql/`

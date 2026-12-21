@@ -21,6 +21,7 @@
 # opencode binary. We always build our own driver to keep this script
 # self-contained and aligned with rtk.sh's convention.
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── colours / helpers ────────────────────────────────────────────────

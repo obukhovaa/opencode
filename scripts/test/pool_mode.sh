@@ -17,6 +17,7 @@
 #
 # Usage:  ./scripts/test/pool_mode.sh [path-to-binary]
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── colours / helpers ────────────────────────────────────────────────
@@ -95,7 +96,7 @@ cat > "$POD_CWD/.opencode.json" << 'EOF'
   },
   "agents": {
     "coder": {
-      "model": "anthropic.claude-sonnet-4-6",
+      "model": "claude-5.5-sonnet",
       "maxTokens": 1000
     }
   }

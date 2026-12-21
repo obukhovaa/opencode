@@ -8,15 +8,12 @@
 # wires the message service, task registry, and tool helpers against a
 # temp sandbox.
 #
-# The script overrides HOME + XDG_CONFIG_HOME for the same reason
-# hooks.sh does: the developer's real `~/.opencode.json` would otherwise
-# deep-merge into the driver's loaded config (notably
-# `sessionProvider.type: "mysql"`) and the driver would try to run
-# MySQL queries against an in-process SQLite. We isolate the run by
-# pointing the driver's home at the sandbox.
+# The driver uses the same session provider and migrations as the CLI.
+# The E2E runner owns the temporary database.
 #
 # Usage: ./scripts/test/background.sh [opencode-binary]
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
