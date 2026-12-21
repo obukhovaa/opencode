@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"sync"
 	"testing"
@@ -98,4 +99,31 @@ VALUES (?, ?, ?, ?, ?, ?, NULL, strftime('%s','now'), strftime('%s','now'))
 ON CONFLICT (project_id, channel, identity_id, peer_id) DO UPDATE SET
   session_id = excluded.session_id, mention_handle = excluded.mention_handle,
   mention_consumed_at = NULL, updated_at = strftime('%s','now')`, args...)
+}
+
+// A failing query parameter lets database/sql return a *sql.Row carrying a
+// retryable read error after the autocommit write has already succeeded.
+type readTimeout struct{}
+
+func (readTimeout) Value() (driver.Value, error) {
+	return nil, &mysql.MySQLError{Number: 1205, Message: "read timeout"}
+}
+
+type failedReadback struct{ sqliteUpsertShim }
+
+func (s failedReadback) QueryRowContext(ctx context.Context, _ string, _ ...any) *sql.Row {
+	return s.DB.QueryRowContext(ctx, "SELECT ?", readTimeout{})
+}
+
+func TestMySQLUpsertBindingNeverReplaysCommittedWrite(t *testing.T) {
+	_, conn := newTestStore(t)
+	f := &failingDBTX{DBTX: failedReadback{sqliteUpsertShim{conn}}}
+	store := &mysqlStore{queries: mysqldb.New(f), db: conn}
+	_, err := store.UpsertBinding(context.Background(), Binding{
+		ProjectID: "p", Channel: "slack", IdentityID: "i", PeerID: "peer",
+	})
+	var me *mysql.MySQLError
+	if !errors.As(err, &me) || me.Number != 1205 || f.execN != 1 {
+		t.Fatalf("want read timeout after one write, got %v after %d writes", err, f.execN)
+	}
 }
