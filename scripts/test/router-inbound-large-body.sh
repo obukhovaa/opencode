@@ -21,13 +21,21 @@ for _ in $(seq 1 60); do
   sleep 0.25
 done
 python3 - "$PORT" <<'PY'
-import base64,json,sys,urllib.request,urllib.error
-url='http://127.0.0.1:'+sys.argv[1]
+import base64,json,sys,http.client
+
 def send(path,body):
-    req=urllib.request.Request(url+path,data=body,headers={'Content-Type':'application/json'})
+    connection=http.client.HTTPConnection('127.0.0.1',int(sys.argv[1]),timeout=30)
     try:
-        with urllib.request.urlopen(req,timeout=30) as r:return r.status,json.load(r)
-    except urllib.error.HTTPError as r:return r.code,json.load(r)
+        try:
+            connection.request('POST',path,body,{'Content-Type':'application/json'})
+        except BrokenPipeError:
+            # A bounded server may send 413 and stop reading before the client
+            # finishes its oversized body. Read and assert that real response.
+            pass
+        response=connection.getresponse()
+        return response.status,json.load(response)
+    finally:
+        connection.close()
 raw=b'%PDF-1.7\n'+b'p'*(45*1024*1024//2-9)
 body=json.dumps({'peer':{'channel':'external','identity':'fixture','peerId':'fixture'},'messageId':'large-body-fixture','attachments':[{'fileName':'book.pdf','mimeType':'application/pdf','content':base64.b64encode(raw).decode()}]}).encode()
 assert len(body)>30*1024*1024
