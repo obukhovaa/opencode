@@ -694,10 +694,10 @@ func (s *service) RunWithOptions(ctx context.Context, sessionPrefix string, flow
 						return
 					}
 				}
-				stepCtx := ctx
+				stepCtx := context.WithValue(ctx, stepEntryKey{}, StepEntry{SessionID: sessID, Iteration: w.iteration})
 				if opts.BeforeStep != nil {
 					var hookErr error
-					stepCtx, hookErr = opts.BeforeStep(ctx, &w.step, w.args)
+					stepCtx, hookErr = opts.BeforeStep(stepCtx, &w.step, w.args)
 					if hookErr != nil {
 						s.ensureStepEntryRow(ctx, f, w.step, sessID, rootSessionID, w.args, w.iteration, w.prevStep)
 						s.handleStepError(ctx, w.step, sessID, rootSessionID, f.ID, w.args, w.iteration, hookErr, &wg, agentEvents, flowStates, nextSteps, f)
@@ -1181,6 +1181,7 @@ func (s *service) runStep(
 	// happened to end, which is the question they actually mean to ask.
 	var exhausted *turnsExhaustedError
 	exhaustedAttempts := 0
+	inputAttempts := stepInputAttempts{delivery: stepDeliveryFromContext(ctx)}
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		// The prompt a retry re-sends. Identical to the first attempt's
 		// except after a turn exhaustion, where re-sending it verbatim is
@@ -1233,8 +1234,9 @@ func (s *service) runStep(
 			if step.Compact != nil && step.Compact.Threshold > 0 {
 				runOpts.CompactionThreshold = step.Compact.Threshold
 			}
+			attachments := inputAttempts.prepare(&runOpts)
 			var runErr error
-			result, runErr = s.runStepTurns(ctx, step, agentSvc, sess.ID, attemptPrompt, runOpts, nil)
+			result, runErr = s.runStepTurns(ctx, step, agentSvc, sess.ID, attemptPrompt, runOpts, nil, attachments...)
 			if runErr != nil {
 				lastErr = runErr
 				continue

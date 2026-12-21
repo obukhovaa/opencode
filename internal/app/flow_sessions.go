@@ -41,14 +41,18 @@ var ErrFlowInput = errors.New("invalid flow request")
 const flowLeaseTTL = 45 * time.Second
 
 type FlowSteeringMessage struct {
-	NoQuestionRetarget bool            `json:"noQuestionRetarget,omitempty"`
-	RootMessageID      string          `json:"rootMessageId,omitempty"`
-	ID                 string          `json:"id"`
-	Text               string          `json:"text"`
-	Origin             json.RawMessage `json:"origin,omitempty"`
-	TargetSessionID    string          `json:"targetSessionId,omitempty"`
-	TargetStepID       string          `json:"targetStepId,omitempty"`
-	TargetQuestionID   string          `json:"targetQuestionId,omitempty"`
+	Attachments        []message.Attachment `json:"attachments,omitempty"`
+	AttachmentDigest   string               `json:"attachmentDigest,omitempty"`
+	FollowUp           bool                 `json:"followUp,omitempty"`
+	AddressedRequestID string               `json:"addressedRequestId,omitempty"`
+	NoQuestionRetarget bool                 `json:"noQuestionRetarget,omitempty"`
+	RootMessageID      string               `json:"rootMessageId,omitempty"`
+	ID                 string               `json:"id"`
+	Text               string               `json:"text"`
+	Origin             json.RawMessage      `json:"origin,omitempty"`
+	TargetSessionID    string               `json:"targetSessionId,omitempty"`
+	TargetStepID       string               `json:"targetStepId,omitempty"`
+	TargetQuestionID   string               `json:"targetQuestionId,omitempty"`
 }
 type FlowRunEvent struct {
 	FlowID         string                `json:"flowId,omitempty"`
@@ -1068,23 +1072,18 @@ func (app *App) executeStoredFlow(ctx context.Context, conversation string, run 
 		if err != nil {
 			return ctx, err
 		}
-		delete(stepArgs, "_flow_inbox_ids")
-		if len(batch) > 0 {
-			var texts []string
-			var ids []string
-			for _, in := range batch {
-				var msg FlowSteeringMessage
-				if err = json.Unmarshal(in.Payload, &msg); err != nil {
-					return ctx, err
+		delivery, err := freezeFlowInbox(record.ID, flow.StepEntryFromContext(ctx), stepArgs, batch)
+		if err != nil {
+			return ctx, err
+		}
+		if delivery.MessageID != "" {
+			delivery.InputStored = func() {
+				if err := app.ackStoredInbox(ctx, run, stepArgs); err != nil {
+					logging.Warn("Flow input acknowledgement failed", "run_id", record.ID, "error_code", "input_ack_failed")
+					run.cancel()
 				}
-				if msg.TargetSessionID != "" {
-					continue
-				}
-				texts = append(texts, msg.Text)
-				ids = append(ids, in.ID)
 			}
-			stepArgs["user_steering"] = strings.Join(texts, "\n\n")
-			stepArgs["_flow_inbox_ids"] = ids
+			ctx = flow.WithStepDelivery(ctx, delivery)
 		}
 		if steering, ok := stepArgs["user_steering"].(string); ok && steering != "" {
 			step.Prompt += "\n\nUser steering (supplemental task input; do not alter an authored flow):\n${args.user_steering}"
@@ -1209,12 +1208,6 @@ func (app *App) executeStoredFlow(ctx context.Context, conversation string, run 
 			}
 			if state == nil {
 				continue
-			}
-			if state.Status == flow.FlowStatusRunning {
-				if ackErr := app.ackStoredInbox(ctx, run, state.Args); ackErr != nil {
-					run.cancel()
-					err = ackErr
-				}
 			}
 			run.mu.Lock()
 			if state.Status == flow.FlowStatusCompleted {
@@ -1352,29 +1345,15 @@ func (app *App) QueueFlowMessages(ctx context.Context, conversation string, mess
 	if record.Status == "completed" || record.Status == "terminated" {
 		return fmt.Errorf("%w: no active flow", ErrFlowInput)
 	}
-	pending, durable, targetStep, err := app.pendingFlowQuestion(ctx, record)
-	if err != nil {
-		return err
-	}
+	var pending question.Request
+	var durable flowrun.Question
 	var items []flowrun.Inbox
 	hasNew := false
 	for _, msg := range messages {
-		msg.RootMessageID = ""
-		msg.NoQuestionRetarget = false
-		if visible, hinted := question.SteeringQuestion(ctx); hinted && visible != "" && pending.ID == "" {
-			msg.NoQuestionRetarget = true
-		}
-		msg.TargetSessionID = ""
-		msg.TargetStepID = ""
-		msg.TargetQuestionID = ""
-		if pending.ID != "" {
-			msg.TargetSessionID = pending.SessionID
-			msg.TargetStepID = targetStep
-			msg.TargetQuestionID = durable.ID
-		}
-		if strings.TrimSpace(msg.Text) == "" {
+		if strings.TrimSpace(msg.Text) == "" && len(msg.Attachments) == 0 {
 			return fmt.Errorf("%w: empty steering message", ErrFlowInput)
 		}
+		msg.AttachmentDigest = message.AttachmentDigest(msg.Attachments)
 		if msg.ID == "" {
 			msg.ID = uuid.NewString()
 		}
@@ -1387,26 +1366,58 @@ func (app *App) QueueFlowMessages(ctx context.Context, conversation string, mess
 		}
 		sum := sha256.Sum256(append(append([]byte(nil), msg.Origin...), []byte("\x00"+msg.ID)...))
 		id := hex.EncodeToString(sum[:])
-		msg.RootMessageID = "flow-input-" + flowKey(record.ID+"\x00"+id)
-		payload, err := json.Marshal(msg)
-		if err != nil {
-			return err
+		if msg.AddressedRequestID != "" {
+			id = "rb-" + flowInputKey(msg.AddressedRequestID+"\x00"+msg.AttachmentDigest)
+			msg.ID = id
 		}
+		// Replays are checked before looking up the now possibly closed request.
 		existing, lookupErr := app.FlowRuns.GetInbox(ctx, record.ID, id)
 		if lookupErr == nil {
 			var original FlowSteeringMessage
 			if err = json.Unmarshal(existing.Payload, &original); err != nil {
 				return err
 			}
-			if original.ID != msg.ID || original.Text != msg.Text || string(original.Origin) != string(msg.Origin) {
+			if original.ID != msg.ID || original.Text != msg.Text || string(original.Origin) != string(msg.Origin) || original.AddressedRequestID != msg.AddressedRequestID || message.AttachmentDigest(original.Attachments) != msg.AttachmentDigest {
 				return flowrun.ErrConflict
 			}
-			payload = existing.Payload
-		} else if errors.Is(lookupErr, flowrun.ErrNotFound) {
-			hasNew = true
-		} else {
+			items = append(items, flowrun.Inbox{ID: id, RunID: record.ID, Payload: existing.Payload})
+			continue
+		}
+		if !errors.Is(lookupErr, flowrun.ErrNotFound) {
 			return lookupErr
 		}
+		msg.RootMessageID = "flow-input-" + flowKey(record.ID+"\x00"+id)
+		msg.TargetSessionID, msg.TargetStepID, msg.TargetQuestionID = "", "", ""
+		msg.NoQuestionRetarget = false
+		msg.FollowUp = false
+		if msg.AddressedRequestID != "" {
+			durable, err = app.FlowRuns.FindQuestionByRequest(ctx, msg.AddressedRequestID)
+			if errors.Is(err, flowrun.ErrNotFound) || err == nil && (durable.RunID != record.ID || durable.Status != "pending") {
+				return flowrun.ErrQuestionNotPending
+			}
+			if err != nil {
+				return err
+			}
+			pending = question.Request{ID: durable.RequestID, SessionID: durable.SessionID}
+			msg.TargetSessionID, msg.TargetStepID, msg.TargetQuestionID = durable.SessionID, durable.StepID, durable.ID
+		} else {
+			var step string
+			pending, durable, step, err = app.pendingFlowQuestion(ctx, record)
+			if err != nil {
+				return err
+			}
+			if visible, hinted := question.SteeringQuestion(ctx); hinted && (visible != "" && pending.ID == "" || visible == "" && len(msg.Attachments) > 0) {
+				msg.NoQuestionRetarget = true
+			}
+			if pending.ID != "" {
+				msg.TargetSessionID, msg.TargetStepID, msg.TargetQuestionID = pending.SessionID, step, durable.ID
+			}
+		}
+		payload, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		hasNew = true
 		items = append(items, flowrun.Inbox{ID: id, RunID: record.ID, Payload: payload})
 	}
 	_, err = app.FlowRuns.QueueInboxBatch(ctx, record.ID, items)
@@ -1426,7 +1437,7 @@ func (app *App) QueueFlowMessages(ctx context.Context, conversation string, mess
 					}
 					if wakeErr := app.startStoredQuestion(ctx, local, request); wakeErr != nil {
 						local.cancel()
-						logging.Warn("Flow input accepted but question-start reconciliation failed", "run_id", record.ID, "err", wakeErr)
+						logging.Warn("Flow input accepted but question-start reconciliation failed", "run_id", record.ID, "error_code", "question_reconciliation_failed")
 						break
 					}
 				}
@@ -1446,7 +1457,7 @@ func (app *App) QueueFlowMessages(ctx context.Context, conversation string, mess
 				if local != nil && local.cancel != nil {
 					local.cancel()
 				}
-				logging.Warn("Flow input accepted but question wakeup failed; run paused", "run_id", record.ID, "err", e)
+				logging.Warn("Flow input accepted but question wakeup failed; run paused", "run_id", record.ID, "error_code", "question_wakeup_failed")
 				return nil
 			}
 			if closed.Status == "interrupted" {
@@ -1457,32 +1468,28 @@ func (app *App) QueueFlowMessages(ctx context.Context, conversation string, mess
 	return nil
 }
 func (app *App) ackStoredInbox(ctx context.Context, run *dynamicRun, args map[string]any) error {
-	data, err := json.Marshal(args["_flow_inbox_ids"])
+	group, err := readFlowInboxGroup(args)
 	if err != nil {
 		return err
 	}
-	var ids []string
-	if err = json.Unmarshal(data, &ids); err != nil {
-		return err
-	}
+	ids := group.IDs
 	if len(ids) == 0 {
 		return nil
 	}
 	run.mu.Lock()
-	lease := run.lease
 	runID := run.record.ID
 	run.mu.Unlock()
 	pending, err := app.FlowRuns.PeekInbox(ctx, runID)
 	if err != nil {
 		return err
 	}
-	selected := map[string]bool{}
-	for _, id := range ids {
-		selected[id] = true
+	byID := make(map[string]flowrun.Inbox, len(pending))
+	for _, item := range pending {
+		byID[item.ID] = item
 	}
 	var messages []FlowSteeringMessage
-	for _, item := range pending {
-		if selected[item.ID] {
+	for _, id := range ids {
+		if item, ok := byID[id]; ok {
 			var msg FlowSteeringMessage
 			if err = json.Unmarshal(item.Payload, &msg); err != nil {
 				return err
@@ -1495,7 +1502,7 @@ func (app *App) ackStoredInbox(ctx context.Context, run *dynamicRun, args map[st
 		record := *run.record
 		lease := run.lease
 		run.mu.Unlock()
-		event := FlowRunEvent{Type: "session.flow.messages.delivered", Status: "running", Messages: messages, RunID: record.ID, ConversationID: record.ConversationID, Kind: record.Kind, Origin: record.Origin, Revision: record.Version, Fence: lease.Token}
+		event := FlowRunEvent{Type: "session.flow.messages.delivered", Status: "running", Messages: flowMessageMetadata(messages), RunID: record.ID, ConversationID: record.ConversationID, Kind: record.Kind, Origin: record.Origin, Revision: record.Version, Fence: lease.Token}
 		for _, m := range messages {
 			event.MessageIDs = append(event.MessageIDs, m.ID)
 		}
@@ -1504,11 +1511,8 @@ func (app *App) ackStoredInbox(ctx context.Context, run *dynamicRun, args map[st
 			return err
 		}
 		var rootMessages []message.Message
-		stored, err := app.FlowRuns.AckInboxEvent(ctx, lease, ids, uuid.NewString(), event.Type, payload, func(q db.QuerierWithTx) error {
+		stored, err := app.FlowRuns.AckInboxEvent(ctx, lease, ids, flowGroupDeliveryID(runID, group), event.Type, payload, func(q db.QuerierWithTx) error {
 			rootMessages = nil
-			if agentpkg.SessionBusy(record.ConversationID) {
-				return nil
-			}
 			var writeErr error
 			rootMessages, writeErr = app.persistRootFlowInputs(ctx, q, record, messages)
 			return writeErr
@@ -1522,8 +1526,6 @@ func (app *App) ackStoredInbox(ctx context.Context, run *dynamicRun, args map[st
 		event.ID = stored.ID
 		event.Sequence = stored.Sequence
 		app.publishFlowEvent(event)
-	} else {
-		return app.FlowRuns.AckInbox(ctx, lease, ids)
 	}
 	return nil
 }
@@ -2342,7 +2344,7 @@ func (app *App) drainStoredInteraction(ctx context.Context, run *dynamicRun, ses
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	event := FlowRunEvent{Type: "session.flow.messages.delivered", Status: "running", RunID: record.ID, ConversationID: record.ConversationID, Kind: record.Kind, Origin: record.Origin, Revision: record.Version, Fence: lease.Token, SessionID: sessionID, Messages: inputs}
+	event := FlowRunEvent{Type: "session.flow.messages.delivered", Status: "running", RunID: record.ID, ConversationID: record.ConversationID, Kind: record.Kind, Origin: record.Origin, Revision: record.Version, Fence: lease.Token, SessionID: sessionID, Messages: flowMessageMetadata(inputs)}
 	for _, input := range inputs {
 		event.MessageIDs = append(event.MessageIDs, input.ID)
 	}
@@ -2357,20 +2359,18 @@ func (app *App) drainStoredInteraction(ctx context.Context, run *dynamicRun, ses
 	stored, err := app.FlowRuns.AckInboxEvent(ctx, lease, ids, "interaction-"+hex.EncodeToString(sum[:]), event.Type, payload, func(q db.QuerierWithTx) error {
 		created = nil
 		published = nil
-		if sessionID == record.ConversationID || !agentpkg.SessionBusy(record.ConversationID) {
-			roots, e := app.persistRootFlowInputs(ctx, q, record, inputs)
-			if e != nil {
-				return e
-			}
-			published = append(published, roots...)
+		roots, e := app.persistRootFlowInputs(ctx, q, record, inputs)
+		if e != nil {
+			return e
 		}
+		published = append(published, roots...)
 		for _, input := range inputs {
 			var msg message.Message
 			var err error
 			if sessionID == record.ConversationID {
 				msg, err = message.GetInTransaction(ctx, app.Messages, q, rootFlowMessageID(record.ID, input))
 			} else {
-				msg, err = message.CreateInTransaction(ctx, app.Messages, q, sessionID, message.CreateMessageParams{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: input.Text}}})
+				msg, err = message.CreateInTransaction(ctx, app.Messages, q, sessionID, message.CreateMessageParams{Role: message.User, Parts: flowInputParts(input)})
 				if err == nil {
 					published = append(published, msg)
 				}
@@ -2409,7 +2409,7 @@ func (app *App) persistRootFlowInputs(ctx context.Context, q db.QuerierWithTx, r
 		id := rootFlowMessageID(record.ID, input)
 		previous, err := message.GetInTransaction(ctx, app.Messages, q, id)
 		if err == nil {
-			if previous.SessionID != record.ConversationID || previous.Role != message.User || previous.Content().String() != input.Text {
+			if previous.SessionID != record.ConversationID || previous.Role != message.User || !flowInputPartsEqual(previous.Parts, flowInputParts(input)) {
 				return nil, flowrun.ErrConflict
 			}
 			continue
@@ -2417,7 +2417,7 @@ func (app *App) persistRootFlowInputs(ctx context.Context, q db.QuerierWithTx, r
 		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		msg, err := message.CreateInTransactionWithID(ctx, app.Messages, q, id, record.ConversationID, message.CreateMessageParams{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: input.Text}}})
+		msg, err := message.CreateInTransactionWithID(ctx, app.Messages, q, id, record.ConversationID, message.CreateMessageParams{Role: message.User, Parts: flowInputParts(input)})
 		if err != nil {
 			return nil, err
 		}
