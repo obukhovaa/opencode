@@ -179,7 +179,7 @@ func (c *Client) Shutdown() {
 // Langfuse v4 aggregates by the attributes on each observation. Capture
 // the identity once per trace, independently of input/output logging.
 func traceIdentity(params TraceParams) []attribute.KeyValue {
-	var attrs []attribute.KeyValue
+	attrs := []attribute.KeyValue{attribute.String("langfuse.trace.name", params.Name)}
 	if params.SessionID != "" {
 		attrs = append(attrs, attribute.String("langfuse.session.id", params.SessionID))
 	}
@@ -221,25 +221,17 @@ func (c *Client) TraceStart(ctx context.Context, params TraceParams) context.Con
 	root := rootFromContext(ctx)
 	isChild := params.IsChild && root.span != nil
 	if !isChild {
-		root = rootSpan{identity: traceIdentity(params)}
-		root.observationAttrs = root.identity
+		root = rootSpan{observationAttrs: traceIdentity(params)}
 	}
 	root.isChild = isChild
 
-	var attrs []attribute.KeyValue
+	// Use a separate slice for local attributes. Nested calls can share
+	// the parent's attribution concurrently, including its trace name.
+	attrs := make([]attribute.KeyValue, 0, len(root.observationAttrs)+len(params.Metadata)+2)
+	attrs = append(attrs, root.observationAttrs...)
 	if isChild {
-		// Child spans (subagents) are observations within the parent trace.
-		// Do NOT set langfuse.trace.name — it would overwrite the parent trace's name.
-		attrs = []attribute.KeyValue{
-			attribute.String("langfuse.observation.type", "span"),
-		}
-	} else {
-		// Root spans define a new Langfuse trace.
-		attrs = []attribute.KeyValue{
-			attribute.String("langfuse.trace.name", params.Name),
-		}
+		attrs = append(attrs, attribute.String("langfuse.observation.type", "span"))
 	}
-	attrs = append(attrs, root.identity...)
 	// A child's metadata (its agent_id, session_id, model_id,
 	// parent_session_id, requester, ...) describes the subagent run, not the
 	// trace: written at trace level it would overwrite the parent's keys.

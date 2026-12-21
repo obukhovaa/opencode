@@ -3908,8 +3908,8 @@ func (a *agent) createLangfuseTrace(ctx context.Context, sess session.Session, i
 
 // createLangfuseTraceNamed is createLangfuseTrace with nameSuffix appended to
 // the trace name (agent, or agent/flow/step), kept whole when the name is
-// truncated. A child session's span sets no trace name, so the suffix does
-// not show there.
+// truncated. A nested session inherits its caller's trace name.
+// Its own name and suffix identify the observation.
 func (a *agent) createLangfuseTraceNamed(ctx context.Context, sess session.Session, nameSuffix string, input any) context.Context {
 	lf := langfuse.Get()
 	if lf == nil || !lf.Enabled() {

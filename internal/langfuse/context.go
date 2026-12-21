@@ -13,12 +13,11 @@ type contextKey string
 const rootSpanKey contextKey = "langfuse_root_span"
 
 // A nested run has its own span and observation metadata, but shares
-// attribution with the enclosing trace. Both slices are immutable once
-// the context is published, so concurrent observations can reuse them.
+// attribution with the enclosing trace. The attribute slice is immutable once
+// the context is published, so concurrent observations can reuse it.
 type rootSpan struct {
 	span             trace.Span
 	isChild          bool
-	identity         []attribute.KeyValue
 	observationAttrs []attribute.KeyValue
 }
 

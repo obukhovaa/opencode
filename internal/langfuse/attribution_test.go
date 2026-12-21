@@ -41,7 +41,7 @@ func TestObservationAttribution(t *testing.T) {
 	child := c.TraceStart(ctx, TraceParams{
 		Name: "child", IsChild: true, SessionID: "local", UserID: "other",
 		MetadataNamespace: "app",
-		Metadata:          map[string]any{"requester": "subagent"},
+		Metadata:          map[string]any{"requester": "subagent", "agent_id": "explorer"},
 	})
 	c.GenerationStart(child, GenerationParams{Name: "child-model"}).End()
 	c.TraceEnd(child)
@@ -55,6 +55,7 @@ func TestObservationAttribution(t *testing.T) {
 		attrs := attribute.NewSet(s.Attributes()...)
 		for key, want := range map[attribute.Key]string{
 			"langfuse.session.id": "conversation", "langfuse.user.id": "user", "langfuse.release": "v1",
+			"langfuse.trace.name": "turn",
 		} {
 			if v, ok := attrs.Value(key); !ok || v.AsString() != want {
 				t.Errorf("%s: %s = %v, want %q", s.Name(), key, v, want)
@@ -63,19 +64,20 @@ func TestObservationAttribution(t *testing.T) {
 		if tags, ok := attrs.Value("langfuse.trace.tags"); !ok || !slices.Equal(tags.AsStringSlice(), []string{"team:test", "flow:demo"}) {
 			t.Errorf("%s: wrong tags %v", s.Name(), tags)
 		}
-		if s.Name() != "turn" && s.Name() != "child" {
+		if s.Name() != "turn" {
 			for k, want := range map[string]string{"app.requester": "owner", "app.flow_id": "demo"} {
 				if v, ok := attrs.Value(attribute.Key("langfuse.trace.metadata." + k)); !ok || v.AsString() != want {
 					t.Errorf("%s: lost trace attribution %s", s.Name(), k)
 				}
 			}
-		}
-		if s.Name() != "turn" {
 			for _, k := range []attribute.Key{"langfuse.trace.input", "langfuse.trace.metadata.app.payload", "langfuse.trace.metadata.app.other.team"} {
 				if attrs.HasValue(k) {
 					t.Errorf("%s: copied root payload %s", s.Name(), k)
 				}
 			}
+		}
+		if s.Name() == "child" && attrs.HasValue("langfuse.trace.metadata.app.agent_id") {
+			t.Error("nested agent metadata escaped to trace scope")
 		}
 		for _, k := range []attribute.Key{"langfuse.observation.usage_details", "langfuse.observation.cost_details"} {
 			if attrs.HasValue(k) != (s.Name() == "model") {
@@ -104,14 +106,14 @@ func TestObservationAttributionIsolation(t *testing.T) {
 	c.GenerationStart(detached, GenerationParams{Name: "own-model"}).End()
 	c.TraceEnd(detached)
 	c.GenerationStart(context.Background(), GenerationParams{Name: "unbound"}).End()
-	for _, tt := range []struct{ name, session, user string }{
-		{"explicit", "first", "one"},
-		{"new-root", "second", ""},
-		{"own-model", "own", ""},
-		{"unbound", "", ""},
+	for _, tt := range []struct{ name, session, user, traceName string }{
+		{"explicit", "first", "one", "first"},
+		{"new-root", "second", "", "second"},
+		{"own-model", "own", "", "detached"},
+		{"unbound", "", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			for k, want := range map[string]string{"langfuse.session.id": tt.session, "langfuse.user.id": tt.user} {
+			for k, want := range map[string]string{"langfuse.session.id": tt.session, "langfuse.user.id": tt.user, "langfuse.trace.name": tt.traceName} {
 				got, ok := attrValue(recorder.Ended(), tt.name, k)
 				if got != want || ok != (want != "") {
 					t.Errorf("%s = %q, present %v, want %q", k, got, ok, want)
