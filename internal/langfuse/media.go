@@ -132,7 +132,7 @@ func EnsureMedia(ctx context.Context, agentID string, attachments []MediaAttachm
 				if !errors.As(err, &failure) {
 					failure = &mediaError{reason: "timeout"}
 				}
-				logging.Warn("langfuse: media unavailable", "status", failure.status, "reason", failure.reason, "media_type", a.MIMEType, "size", len(a.Data))
+				logging.Warn("langfuse: media unavailable", "status", failure.status, "reason", failure.reason, "media_type", diagnosticMediaType(a.MIMEType), "size", len(a.Data))
 			}
 		}(a, key)
 	}
@@ -270,4 +270,13 @@ func (c *mediaClient) upload(ctx context.Context, traceID string, key mediaKey, 
 		return "", patchErr
 	}
 	return registered.MediaID, nil
+}
+
+func diagnosticMediaType(value string) string {
+	switch value {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf", "text/csv":
+		return value
+	default:
+		return "other"
+	}
 }

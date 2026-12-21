@@ -402,6 +402,10 @@ func (m *MediaTelemetryConfig) UploadTimeout() time.Duration {
 	if m == nil || m.UploadTimeoutSeconds <= 0 {
 		return 15 * time.Second
 	}
+	const maxDuration = time.Duration(1<<63 - 1)
+	if int64(m.UploadTimeoutSeconds) > int64(maxDuration/time.Second) {
+		return maxDuration
+	}
 	return time.Duration(m.UploadTimeoutSeconds) * time.Second
 }
 

@@ -588,10 +588,12 @@ share a registration for the same key. A later turn reuses the ID while cached;
 after eviction or restart it registers again and skips upload when Langfuse
 already has the bytes. New inbox attachments are ensured before the next call.
 
-All uploads for a call share `uploadTimeoutSeconds` (15 by default; zero uses the
+All uploads for an agent turn share `uploadTimeoutSeconds` (15 by default; zero uses the
 default, and negative values warn and use it). Failure or timeout never fails the
 turn: telemetry keeps `[binary attachment: <mime>, <N> bytes]`, and a later turn
 tries again. Success renders `<name>: @@@langfuseMedia:type=<mime>|id=<id>|source=bytes@@@`
 (`attachment` for an unnamed file). Operational warnings include only status,
 a fixed reason code, media type and byte size; no filename, bytes, hash, presigned
 URL or upstream error text.
+
+Media upload attempts share a cumulative wait budget within one agent turn, including newly drained files. A failed file is retried on a later turn, not another model call in the same turn. Model/tool processing time does not consume this upload allowance. Positive timeout values beyond the representable duration saturate at that technical maximum rather than overflowing.

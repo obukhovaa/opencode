@@ -3173,7 +3173,7 @@
                 }
               ],
               "default": 15,
-              "description": "Total upload wait per model call, in seconds. Zero uses 15; a negative value warns and uses 15."
+              "description": "Cumulative upload wait per agent turn, in seconds. Zero uses 15; a negative value warns and uses 15. Values beyond the duration representation saturate at its maximum."
             }
           },
           "type": "object"

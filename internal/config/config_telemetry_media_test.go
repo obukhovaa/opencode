@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,24 @@ func TestConfig_TelemetryMediaDefaultsAndNegativeTimeout(t *testing.T) {
 		}
 		if m.Enabled || len(m.Agents) != 0 || m.UploadTimeout() != 15*time.Second {
 			t.Fatalf("invalid defaults: %#v", m)
+		}
+	}
+}
+
+func TestMediaTimeoutSaturatesWithoutOverflow(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("duration boundary exceeds 32-bit integer configuration")
+	}
+	const maxDuration = time.Duration(1<<63 - 1)
+	boundary := int64(maxDuration / time.Second)
+	for _, seconds := range []int64{boundary - 1, boundary, boundary + 1, 1<<63 - 1} {
+		got := (&MediaTelemetryConfig{UploadTimeoutSeconds: int(seconds)}).UploadTimeout()
+		want := maxDuration
+		if seconds <= boundary {
+			want = time.Duration(seconds) * time.Second
+		}
+		if got != want || got <= 0 {
+			t.Fatalf("seconds=%d duration=%v want=%v", seconds, got, want)
 		}
 	}
 }

@@ -1169,7 +1169,7 @@ func generateSchema() map[string]any {
 				"properties": map[string]any{
 					"enabled":              map[string]any{"type": "boolean", "default": false},
 					"agents":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Agent ID patterns, matched case-insensitively with the generation-capture wildcard matcher. Empty matches none."},
-					"uploadTimeoutSeconds": map[string]any{"type": "integer", "default": 15, "description": "Total upload wait per model call, in seconds. Zero uses 15; a negative value warns and uses 15."},
+					"uploadTimeoutSeconds": map[string]any{"type": "integer", "default": 15, "description": "Cumulative upload wait per agent turn, in seconds. Zero uses 15; a negative value warns and uses 15. Values beyond the duration representation saturate at its maximum."},
 				},
 				"additionalProperties": false,
 			},

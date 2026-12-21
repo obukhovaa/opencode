@@ -423,3 +423,16 @@ func TestMediaLeadingFailureSharedByWaiters(t *testing.T) {
 		t.Fatal("later turn did not retry")
 	}
 }
+
+func TestMediaDiagnosticTypeAllowlist(t *testing.T) {
+	for _, mime := range []string{"image/png", "application/pdf", "text/csv"} {
+		if diagnosticMediaType(mime) != mime {
+			t.Fatal("known MIME lost")
+		}
+	}
+	for _, mime := range []string{"PRIVATE_FILE_NAME", "text/csv;filename=private", "image/png\nprivate"} {
+		if diagnosticMediaType(mime) != "other" {
+			t.Fatal("untrusted MIME leaked")
+		}
+	}
+}
