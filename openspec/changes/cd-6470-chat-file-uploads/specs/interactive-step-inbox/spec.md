@@ -2,7 +2,7 @@
 
 ### Requirement: Plain-text input SHALL answer a pending question as before
 
-Plain-text non-batch input SHALL answer a pending question as today. A one-item batch carrying files SHALL follow the same answer path: typed text answers and the files follow as one item, even without free-text permission. Files without text SHALL close the question unanswered and follow as queued input. Text-only batch items SHALL retain legacy queued-input behavior in every batch size.
+Plain-text non-batch input SHALL answer as today. A one-item file batch SHALL answer with its text and follow with its files, even without free-text permission; files alone SHALL close the question unanswered and queue. Text-only batches of any size SHALL remain queued input. Callers SHALL NOT migrate text-only entries to one-item batches until a separate change first revises this answer rule.
 
 #### Scenario: Typed answer
 - **WHEN** a plain-text inbound "Approve" arrives while question Q is pending
@@ -17,6 +17,12 @@ Plain-text non-batch input SHALL answer a pending question as today. A one-item 
 - **WHEN** a one-item file batch with item id "m-1" carries text "Approve" and one PNG attachment while question Q is pending
 - **THEN** "Approve" is Q's answer and Q is not closed as unanswered
 - **AND** the next model request ends with Q's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
+
+#### Scenario: Text-only batch migration requires a separate rule change
+- **GIVEN** a caller sends non-batch text that answers a pending question
+- **WHEN** that caller plans to send the entry as a one-item text-only batch
+- **THEN** the caller must first obtain a separate change to this answer rule
+- **AND** under the current rule, a one-item text-only batch remains queued input and never answers the question
 
 ### Requirement: Queued input SHALL never answer a question
 
@@ -47,12 +53,18 @@ Multi-item batches and text-only batch items SHALL remain queued input and never
 
 ### Requirement: Each message id SHALL reach the agent at most once per run
 
-The bridge SHALL remember delivered batch items per bound run peer across steps. For text-only items, an already delivered id SHALL be skipped and acknowledged as today. For file-bearing items, replay SHALL require matching id, text digest and attachment digest; changed content SHALL route onward, with durable conflicts refused under D11. The memory MAY be lost on restart. There SHALL be no batch-level identity or receipt.
+The bridge SHALL remember delivered items per bound run peer across steps. For compatibility, text-only items SHALL keep legacy ID-only deduplication: an already delivered id is skipped and acknowledged even if its text differs. File-bearing replay SHALL match id, text digest and attachment digest; changed content SHALL route onward to D11 conflict checks. Memory MAY be lost on restart. There SHALL be no batch-level identity or receipt.
 
 #### Scenario: Re-sent batch after a lost acknowledgement
 - **GIVEN** M1 (id a) was delivered in step S1 and its acknowledgement was lost
 - **WHEN** the sender re-sends M1 during step S2 of the same run
 - **THEN** M1 is not stored again and id a is acknowledged as delivered
+
+#### Scenario: Text-only changed text retains legacy ID-only behavior
+- **GIVEN** a text-only item with id "a" was delivered for a peer in this run
+- **WHEN** the same peer sends a text-only item with id "a" and different text
+- **THEN** the item is skipped and id "a" is acknowledged under the compatibility rule
+- **AND** it is not routed to a new content-digest conflict check
 
 #### Scenario: Retry while persistence is in progress
 - **WHEN** a sender re-sends M1 after it is drained but before persistence and delivery bookkeeping finish

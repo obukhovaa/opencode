@@ -245,3 +245,19 @@ A one-item file batch SHALL use the pending-question answer or files-only closur
 #### Scenario: Multi-item batch preserves durable file ownership
 - **WHEN** a batch with item "a" carrying a PNG and item "b" carrying a CSV reaches a pending flow question
 - **THEN** the question closes unanswered and ordered steering retains each item's own files and original correlation id
+
+### Requirement: File item identity SHALL cover retained peer retry state
+
+File-bearing item ids SHALL identify one logical entry per originating peer (`channel`, `identity`, `peerId`) across its sessions and runs while retry or delivery state is retained. Retries SHALL keep that id; distinct entries SHALL use new ids. Distinct peers MAY reuse ids. Durable inbox identity SHALL include the originating peer and flow run, not the derived steering id alone. Changed payloads SHALL retain D11 conflict handling; text-only ID rules SHALL remain unchanged.
+
+#### Scenario: A peer changes session while a file receipt remains
+- **GIVEN** a file item "a" has retained retry state for peer P
+- **WHEN** P sends another logical file entry after changing session or run
+- **THEN** the new entry must use a different id
+- **AND** a retry of the original entry keeps "a" and follows the retained-state retry rules
+
+#### Scenario: Independent peer origins do not collide in durable storage
+- **GIVEN** two distinct peers each send a file item with id "a" to one flow run
+- **WHEN** the engine creates their durable inbox entries
+- **THEN** the origin-scoped storage keys are distinct even though both steering ids derive from "a"
+- **AND** an existing entry in another flow run does not collide at the durable storage layer

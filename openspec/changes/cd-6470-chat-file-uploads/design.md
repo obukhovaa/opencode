@@ -191,7 +191,9 @@ reach the agent right after it; a message with files and no text closes the ques
 A one-item batch carrying files follows exactly this rule on interactive steps and session flows:
 its item id is for retry and delivery correlation, not a reason to turn an answer into queued input.
 In-pod request-bound replies retain the existing behavior. Text-only batch items retain their legacy
-ID-only queued-input semantics in every batch size; their call, payload and answerID do not change.
+ID-only queued-input semantics in every batch size for compatibility; their call, payload and answerID do not change.
+Callers cannot migrate text-only entries to one-item batches until a separate change first revises
+this answer rule. The distinction remains based on files being present, not item count alone.
 A multi-item batch is always queued input, never an answer: close a pending question with
 `unansweredQuestionNote`, then deliver the items in order. Each item keeps its own attachments;
 free-chat flattening must not drop files or move them onto another item. C3 sends no multi-item batches.
@@ -647,10 +649,22 @@ in-pod attachment input retains the same receipt rules:
   signal is delivered. Other items retain their own receipt and reservation ownership.
 - The per-run delivered cache compares both id and content digest for file-bearing items. A changed
   text or attachment digest is not silently suppressed by the legacy ID-only cache; route it onward,
-  where the durable row check refuses a conflict. Text-only items keep ID-only rules in any batch size.
+  where the durable row check refuses a conflict. Text-only items keep ID-only rules in any batch size
+  for compatibility: reusing a delivered id with different text is still skipped, not routed to a
+  new digest conflict check.
   Delivery acknowledgements and `undelivered.messageIds` echo original item ids, never receipt ids
   or derived steering-row ids.
-- On session flows the steering message id is `att-<hex SHA-256 of the item id>` for a file-bearing batch item. The id is stored with the row, so a retry after a restart, which has lost the receipt
+- File-bearing item ids identify one logical entry per originating peer (`channel`, `identity`,
+  `peerId`) across that peer's sessions and runs while retry or delivery state is retained. A retry
+  keeps its id; a distinct entry uses a new id. Distinct peers may reuse the same id. This is a
+  retained-state requirement, not permanent or global uniqueness, and it does not change legacy
+  text-only ID rules or D11's handling of changed payloads. The peer-scoped receipt has no session
+  or flow-run discriminator; the delivered cache spans the peer's bound job across steps.
+- On session flows the steering message id is `att-<hex SHA-256 of the item id>` for a file-bearing
+  batch item. It is not the complete storage key: `QueueFlowMessages` hashes canonical origin JSON,
+  a NUL separator and the steering id; the durable inbox scopes that hash by flow run. Thus distinct
+  origins and runs do not collide merely because the intermediate steering id is equal.
+  The id is stored with the row, so a retry after a restart, which has lost the receipt
   set, still meets the same id in `GetInbox` and stores the files once, for as long as the run
   holds the row. Without an item id the id is `att-<receipt id>`, where the receipt id is a
   random id minted when the receipt is recorded; that retry identity lasts only as long as the
