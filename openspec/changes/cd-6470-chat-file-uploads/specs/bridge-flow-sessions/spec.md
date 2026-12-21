@@ -24,7 +24,7 @@ Input with attachments targets one explicit question, as "Input with attachments
 - **THEN** identifiers prevent duplicate delivery and a reply cannot settle a different replacement question
 
 #### Scenario: Steering interrupts a pending question
-- **WHEN** ordinary prose without attachments or an id-bearing batch arrives while a flow question is waiting
+- **WHEN** ordinary prose without attachments, a text-only batch or a multi-item batch arrives while a flow question is waiting
 - **THEN** the question is closed as unanswered, the same step receives the committed input, and delivery is acknowledged only after persistence
 - **AND** explicit buttons, selected option labels/numbers, request-addressed replies and explicit custom-answer submissions remain answers rather than steering
 
@@ -159,11 +159,11 @@ When steering is delivered to a step, the step's stored user message and its roo
 - **AND** A and B are each acknowledged once, with one delivery event per committed transaction
 
 #### Scenario: Retried file steering
-- **WHEN** the orchestrator forwards the same single inbound with `messageId` "m-7", text "Prices" and a CSV twice, because the first 202 was lost
+- **WHEN** the orchestrator forwards the same one-item batch with item id "m-7", text "Prices" and a CSV twice, because the first 202 was lost
 - **THEN** the step receives the CSV once
 
 #### Scenario: Retried file steering after a restart
-- **GIVEN** a single inbound with `messageId` "m-7", text "Prices" and a CSV was committed as steering and the pod then restarted before the orchestrator saw the 202
+- **GIVEN** a one-item batch with item id "m-7", text "Prices" and a CSV was committed as steering and the pod then restarted before the orchestrator saw the 202
 - **WHEN** the orchestrator forwards the same inbound again while the run still holds the row
 - **THEN** the step receives the CSV once
 
@@ -203,7 +203,7 @@ A flow event that reports delivered steering SHALL carry a metadata-only copy of
 When the engine cannot queue or commit chat input to a conversation with an active session flow, it SHALL send no error text to the peer and SHALL log only allowlisted diagnostics: status, a safe reason code, opaque correlation ids, file count, media types and sizes. An external relay peer SHALL get an `undelivered` relay frame with a fixed `reason`; a peer whose adapter cannot relay frames SHALL get only the generic copy "Something went wrong. Piano has been alerted.".
 
 #### Scenario: Steering store refuses the write
-- **WHEN** the steering store fails while queuing an external client's single inbound with `messageId` "m-42" and a PDF
+- **WHEN** the steering store fails while queuing an external client's one-item batch with `id` "m-42" and a PDF
 - **THEN** one warning is logged with the reason code, the conversation, run and message ids, a file count of 1, `application/pdf` and the PDF's size, and no error text from the store
 - **AND** the client's relay receives `{"kind": "undelivered", "undelivered": {"messageIds": ["m-42"], "reason": "flow_input_rejected"}}` and no message frame
 
@@ -219,12 +219,29 @@ When the engine cannot queue or commit chat input to a conversation with an acti
 
 ### Requirement: The `undelivered` frame SHALL list the message ids of the failed input
 
-The `messageIds` of an `undelivered` frame SHALL hold the `messageId` of a failed single inbound that carried one, and the ids of the items of a failed message batch. It SHALL be empty when the input had no id. The engine SHALL NOT define any other correlation between a failure and a message.
+The `messageIds` of an `undelivered` frame SHALL hold the `messages[].id` values of the failed batch items. It SHALL be empty when the input had no id. The engine SHALL NOT define any other correlation between a failure and a message.
 
 #### Scenario: Single inbound without an id
-- **WHEN** queuing a single inbound that carried no `messageId` fails
+- **WHEN** queuing an id-less non-batch inbound fails
 - **THEN** the frame's `messageIds` is empty
 
 #### Scenario: Batch
 - **WHEN** queuing a batch with item ids "a" and "b" fails
 - **THEN** the frame's `messageIds` is ["a", "b"]
+
+### Requirement: File batch items SHALL keep their own durable identity and ordering
+
+A one-item file batch SHALL use the pending-question answer or files-only closure behavior. Multi-item batches SHALL never answer a question; a pending question SHALL close unanswered before the ordered items follow. Each file item's steering id SHALL be `att-<hex SHA-256 of item id>`. Same-id changed text or files SHALL reach the stored-row conflict check, not be hidden by an ID-only cache. Delivery and failure signals SHALL echo original item ids.
+
+#### Scenario: Changed file item conflicts after delivery
+- **GIVEN** a file item "a" is stored and acknowledged, and its id is in the delivered cache
+- **WHEN** a one-item batch sends "a" with the same text and different file bytes
+- **THEN** the stored-row check refuses the conflict, no second file is stored, and the failure signal names "a"
+
+#### Scenario: One-item batch answers the shown flow question
+- **WHEN** the shown question accepts no free text and item "a" carries typed text and a PNG
+- **THEN** the typed text answers that question and one follow-up item carries the PNG
+
+#### Scenario: Multi-item batch preserves durable file ownership
+- **WHEN** a batch with item "a" carrying a PNG and item "b" carrying a CSV reaches a pending flow question
+- **THEN** the question closes unanswered and ordered steering retains each item's own files and original correlation id

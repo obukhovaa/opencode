@@ -23,9 +23,11 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - The inbound route bounds how many large bodies it reads and decodes at once, and the attachment
   bytes it holds in memory until they are stored, delivered or dropped. Past either bound it answers
   429 with `Retry-After`, as it already does when the queue is full.
-- A single inbound may carry an optional `messageId` (C3's chat entry id), which c2-agent forwards
-  unchanged (CD-6518, a separate track this change only consumes). The engine keys a single inbound's
-  retry receipt on it: within the receiver's existing retry scopes (the 5-minute receipt, and the
+- Each batch item carries its sole identity in `messages[].id` (C3's chat entry id), and its own
+  text and attachments. C3 sends every file message as a one-item batch; c2-agent forwards items
+  unchanged (CD-6518, a separate track). There is no top-level `messageId` or batch-level receipt.
+  The engine keys each file-bearing item's retry receipt on its id: within the receiver's existing retry scopes
+  (the 5-minute receipt, and the
   stored steering row while the run holds it) the same id is a transport retry and delivers the
   files once, a new id with
   identical text and files is a deliberate resend and is delivered again, and a different file under
@@ -38,7 +40,7 @@ gaps stop the files on the other paths or hide them from the people who debug th
   that has already settled meets that request's receipt: an identical retry is a replay and a
   reply with other text or files is a `reply_conflict`; it never reaches a newer question.
 - Typed text with files counts as the answer (Arne's decision, shared with CD-6463 and CD-6471):
-  on a pending question the text answers, with or without `questionRequestId` or `messageId`, and
+  on a pending question the text answers, for a one-item file batch or an in-pod reply with or without `questionRequestId`, and
   in a session flow too, on the request it names or the question the chat shows; text that selects
   no option is recorded as typed, even where the question takes no free text, never as an option
   and never as an unanswered closure; and the files reach
@@ -50,12 +52,13 @@ gaps stop the files on the other paths or hide them from the people who debug th
   closes as unanswered and the agent reads the files, as queued input does today. With no
   question shown, input with files closes no question. Input buffered between questions keeps its
   files.
+- Multi-item batches retain queued-input semantics, never answer a question, and preserve every item's files in order. Text-only items retain legacy ID-only semantics in all batch sizes.
 - Session-flow steering carries files on every delivery path, including steering that waits for
   the next step. Each delivery freezes its group of inbox items before it stores anything, so a
   crash before the acknowledgement, a new item arriving before recovery, or a retried step attempt
   never stores the files twice, and flow delivery events carry message
   metadata, never file bytes. The fixed refusal sentence is removed. A failure to queue chat input is logged with allowlisted diagnostics only, never raw error text, and
-  reported as an `undelivered` relay frame that lists the failed input's `messageId`; no engine
+  reported as an `undelivered` relay frame that lists the failed input's `messages[].id`; no engine
   error text reaches the chat.
 - New per-agent policy `telemetry.media`. When it allows the agent, every file in a user message is
   registered with Langfuse media, de-duplicated by (content type, SHA-256): at most once while the
@@ -78,7 +81,7 @@ gaps stop the files on the other paths or hide them from the people who debug th
 ### Modified Capabilities
 
 - `bridge-http-api`: per-route body limits with 413, the bound on concurrent body reads, the
-  inbound attachment byte budget, the optional `messageId` and the retry identity of an inbound
+  inbound attachment byte budget, per-item `messages[].id` and the retry identity of an inbound
   with files, and attachments on request-bound inbound replies.
 - `interactive-step-inbox`: typed text with files answers and the files follow the answer; files
   without text close the question unanswered; attachments on buffered input; the line naming each
@@ -105,7 +108,7 @@ gaps stop the files on the other paths or hide them from the people who debug th
   of chats through the in-pod Slack and Telegram adapters has no per-chat budget and can exceed a
   provider's request limit as files accumulate (design Risks); the engine adds no budget or
   eviction, as already settled.
-- External: the orchestrator needs no change; it already forwards `attachments` on external inbound.
+- External: CD-6518 supplies unchanged batch-item passthrough, owned separately. Uploads stay off until it lands.
   Self-hosted Langfuse must have media upload enabled; until it does, uploads fail and the
   placeholder is shown. This is tracked as an open task, not a precondition for merging.
 - Out of scope: object storage for files, using an uploaded image as a brand logo or product

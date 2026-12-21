@@ -2,7 +2,7 @@
 
 ### Requirement: Plain-text input SHALL answer a pending question as before
 
-An inbound without message ids (a typed message, a button click or a suggestion chip sent as plain text) that arrives while a question is pending SHALL answer it exactly as today, whether or not it carries attachments or a `messageId`. Its attachments SHALL follow the answer as "Files sent with an answer SHALL follow the answer" defines. An inbound with attachments and no text SHALL NOT answer a question.
+Plain-text non-batch input SHALL answer a pending question as today. A one-item batch carrying files SHALL follow the same answer path: typed text answers and the files follow as one item, even without free-text permission. Files without text SHALL close the question unanswered and follow as queued input. Text-only batch items SHALL retain legacy queued-input behavior in every batch size.
 
 #### Scenario: Typed answer
 - **WHEN** a plain-text inbound "Approve" arrives while question Q is pending
@@ -14,13 +14,13 @@ An inbound without message ids (a typed message, a button click or a suggestion 
 - **AND** the next model request ends with Q's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
 
 #### Scenario: Typed text with a file and a message id is the answer
-- **WHEN** an inbound with `messageId` "m-1" carries text "Approve" and one PNG attachment while question Q is pending
+- **WHEN** a one-item file batch with item id "m-1" carries text "Approve" and one PNG attachment while question Q is pending
 - **THEN** "Approve" is Q's answer and Q is not closed as unanswered
 - **AND** the next model request ends with Q's tool result followed by one user message holding "The user sent these files with their answer.", the line naming the PNG and the PNG
 
 ### Requirement: Queued input SHALL never answer a question
 
-Input that carries a batch item id (of a `messages` item, kept on its inbox item) SHALL never become a question's answer; a single inbound's top-level `messageId` is not such an id. When such input arrives while a question is pending, or a question is asked while it waits, the bridge SHALL close the question as unanswered, telling the agent the user has not answered and sent messages, and the input SHALL follow that result. Input with only already delivered ids SHALL NOT close a question.
+Multi-item batches and text-only batch items SHALL remain queued input and never answer a question. A pending question SHALL close as unanswered before the items follow in order, with each item's own attachments. A one-item file batch SHALL instead follow the answer rule above. Input containing only already delivered items with matching content SHALL NOT close a question.
 
 #### Scenario: Queued batch arrives while a question is pending
 - **WHEN** a batch of M1 and M2 (with ids) arrives while question Q is pending
@@ -35,14 +35,19 @@ Input that carries a batch item id (of a `messages` item, kept on its inbox item
 - **WHEN** a batch whose ids were all delivered earlier in the run arrives while Q is pending
 - **THEN** Q stays pending and the ids are acknowledged again
 
-#### Scenario: A transport message id is not a batch item id
-- **WHEN** a single inbound with top-level `messageId` "m-3" carries text "Approve" and one PNG while question Q is pending
-- **THEN** the inbound is not queued input with an id: "Approve" is Q's answer and the PNG follows it
-- **AND** Q is not closed as unanswered
+#### Scenario: One-item file batch answers a pending question
+- **WHEN** `messages: [{id: "m-3", text: "Approve", attachments: [PNG]}]` arrives while Q is pending
+- **THEN** "Approve" answers Q and one follow-up holding the PNG follows the answer
+- **AND** Q is not closed as unanswered and delivery acknowledgement echoes "m-3"
+
+#### Scenario: Multi-item file batch closes unanswered
+- **WHEN** a batch carries item "a" with text and a PNG and item "b" with a CSV while Q is pending
+- **THEN** Q closes with the unanswered note and items "a" then "b" follow with their own attachments
+- **AND** neither item's text is recorded as Q's answer
 
 ### Requirement: Each message id SHALL reach the agent at most once per run
 
-The bridge SHALL remember, per bound run peer, the batch item ids it has delivered to the agent, across the run's steps. An id delivered before SHALL be skipped and still acknowledged as delivered. The memory MAY be lost on a pod restart. A single inbound's top-level `messageId` SHALL NOT enter this memory; the inbound route's retry identity deduplicates it.
+The bridge SHALL remember delivered batch items per bound run peer across steps. For text-only items, an already delivered id SHALL be skipped and acknowledged as today. For file-bearing items, replay SHALL require matching id, text digest and attachment digest; changed content SHALL route onward, with durable conflicts refused under D11. The memory MAY be lost on restart. There SHALL be no batch-level identity or receipt.
 
 #### Scenario: Re-sent batch after a lost acknowledgement
 - **GIVEN** M1 (id a) was delivered in step S1 and its acknowledgement was lost
@@ -58,10 +63,16 @@ The bridge SHALL remember, per bound run peer, the batch item ids it has deliver
 - **WHEN** two bound peers each send a distinct message with id a to the same session
 - **THEN** both messages are queued and delivered in order, with deduplication scoped to each originating peer
 
-#### Scenario: Transport id and batch item id share a value
-- **GIVEN** a single inbound with top-level `messageId` "a", text "Approve" and one PNG answered question Q
-- **WHEN** a batch item with id "a" from the same peer arrives later in the run
-- **THEN** the batch item is delivered, because the transport id was never recorded as a delivered batch item id
+#### Scenario: File item replay across batch sizes
+- **GIVEN** file item "a" was delivered from a one-item batch
+- **WHEN** the same item and content appear in a multi-item batch from the same peer
+- **THEN** "a" is not delivered again and its id is acknowledged; new items keep their order
+
+#### Scenario: Changed file bytes bypass ID-only suppression
+- **GIVEN** file item "a" was delivered and its digest is in the delivered cache
+- **WHEN** the same peer sends item "a" with changed bytes
+- **THEN** it is not silently treated as a replay and reaches the D11 content conflict check
+
 
 ## ADDED Requirements
 
@@ -92,7 +103,7 @@ An inbound with attachments that reaches an interactive session SHALL be queued 
 - **AND** one user message holding the line naming the PDF and the PDF follows that result
 
 #### Scenario: Files without text while a question is pending, with a message id
-- **WHEN** an inbound with `messageId` "m-2" carries one PDF attachment and no text while question Q is pending
+- **WHEN** a one-item file batch with item id "m-2" carries one PDF attachment and no text while question Q is pending
 - **THEN** Q's tool result states that the user has not answered and sent messages
 - **AND** one user message holding the line naming the PDF and the PDF follows that result
 
