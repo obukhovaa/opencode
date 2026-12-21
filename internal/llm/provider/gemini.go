@@ -72,7 +72,9 @@ func (g *geminiClient) convertMessages(messages []message.Message) []*genai.Cont
 						parts = append(parts, &genai.Part{Text: v.Text})
 					}
 				case message.BinaryContent:
-					parts = append(parts, &genai.Part{InlineData: &genai.Blob{MIMEType: v.MIMEType, Data: v.Data}})
+					// Preserve D7 legacy wire parity; the IANA MIME correction is a separate change.
+					imageFormat := strings.Split(v.MIMEType, "/")
+					parts = append(parts, &genai.Part{InlineData: &genai.Blob{MIMEType: imageFormat[1], Data: v.Data}})
 				}
 			}
 			history = append(history, &genai.Content{

@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -54,8 +53,8 @@ func TestAttachmentProviderPartOrderAndNameIndependence(t *testing.T) {
 			require.Contains(t, blocks[offset].OfText.Text, "first.pdf")
 			require.Contains(t, blocks[offset+2].OfText.Text, "second.csv")
 			gm := (&geminiClient{}).convertMessages(msgs)[0].Parts
-			require.Equal(t, "application/pdf", gm[offset+1].InlineData.MIMEType)
-			require.Equal(t, "text/csv", gm[offset+3].InlineData.MIMEType)
+			require.Equal(t, "pdf", gm[offset+1].InlineData.MIMEType)
+			require.Equal(t, "csv", gm[offset+3].InlineData.MIMEType)
 		})
 	}
 }
@@ -81,10 +80,6 @@ func TestLegacyAttachmentProviderPayloadParity(t *testing.T) {
 			t.Run(provider+"/"+fixture.name, func(t *testing.T) {
 				want, err := os.ReadFile(filepath.Join("testdata", "legacy-attachments", provider+"-"+fixture.name+".json"))
 				require.NoError(t, err)
-				if provider == "gemini" {
-					// Gemini requires the complete IANA MIME type; retain every other wire field.
-					want = []byte(strings.ReplaceAll(string(want), `"mimeType": "`+strings.SplitN(fixture.mime, "/", 2)[1]+`"`, `"mimeType": "`+fixture.mime+`"`))
-				}
 				for _, name := range []string{"", "telemetry-only alternate name"} {
 					input := []message.Message{{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "legacy caption"}, message.BinaryContent{Name: name, MIMEType: fixture.mime, Data: append([]byte(nil), fixture.data...)}}}}
 					got, err := json.Marshal(render(input))
