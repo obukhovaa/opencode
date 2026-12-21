@@ -654,3 +654,10 @@ pages. Search is performed before paging, including for sessions older than the
 first page. Changing search or `--all` starts a new listing; continuation tokens
 are tied to the project, filters and current binding. External peers remain
 restricted to their own session even with `--all` or isolation disabled.
+
+### Bridge language
+
+Set `OPENCODE_BRIDGE_LOCALE=ru` on the process serving chat to use Russian
+for progress cards and the `/agent` list, including its active marker.
+Other values use English. Agent names, commands, tool IDs and error details
+are preserved. An external orchestrator controls its own button acknowledgements.
