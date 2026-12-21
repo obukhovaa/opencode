@@ -11,7 +11,7 @@ import (
 func TestActiveProfile(t *testing.T) {
 	for _, tc := range []struct{ value, want string }{
 		{"", ""},
-		{"piano", "piano"},
+		{"demo", "demo"},
 		{" home ", "home"},
 		{"bfg-2", "bfg-2"},
 		{"../evil", ""}, // path escape
@@ -31,9 +31,9 @@ func TestProfileAgentsDirName(t *testing.T) {
 	if got := ProfileAgentsDirName(); got != ".agents" {
 		t.Errorf("no profile: got %q, want .agents", got)
 	}
-	t.Setenv(ProfileEnv, "piano")
-	if got := ProfileAgentsDirName(); got != ".agents-piano" {
-		t.Errorf("piano profile: got %q, want .agents-piano", got)
+	t.Setenv(ProfileEnv, "demo")
+	if got := ProfileAgentsDirName(); got != ".agents-demo" {
+		t.Errorf("demo profile: got %q, want .agents-demo", got)
 	}
 }
 
@@ -42,15 +42,15 @@ func TestProfileConfigDirs(t *testing.T) {
 	if got := ProfileConfigDirs(); got != nil {
 		t.Fatalf("no profile: got %v, want nil", got)
 	}
-	t.Setenv(ProfileEnv, "piano")
+	t.Setenv(ProfileEnv, "demo")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	got := ProfileConfigDirs()
-	if len(got) != 1 || got[0] != filepath.Join("$HOME", ".config", "opencode-piano") {
+	if len(got) != 1 || got[0] != filepath.Join("$HOME", ".config", "opencode-demo") {
 		t.Fatalf("no XDG: got %v", got)
 	}
 	t.Setenv("XDG_CONFIG_HOME", "/xdg")
 	got = ProfileConfigDirs()
-	if len(got) != 2 || got[0] != "$XDG_CONFIG_HOME/opencode-piano" { // viper expands $VARS in paths
+	if len(got) != 2 || got[0] != "$XDG_CONFIG_HOME/opencode-demo" { // viper expands $VARS in paths
 		t.Fatalf("with XDG: got %v", got)
 	}
 }
@@ -83,13 +83,13 @@ func TestProfileSelectsProfileGlobalConfig(t *testing.T) {
 		}
 	}
 	writeFile(filepath.Join(home, ".opencode.json"), `{"maxTurns": 11}`)
-	writeFile(filepath.Join(home, ".config", "opencode-piano", ".opencode.json"), `{"maxTurns": 99}`)
+	writeFile(filepath.Join(home, ".config", "opencode-demo", ".opencode.json"), `{"maxTurns": 99}`)
 
 	if cfg := loadWithProfile(t, home, ""); cfg.MaxTurns != 11 {
 		t.Errorf("no profile: maxTurns=%d, want 11 (base config)", cfg.MaxTurns)
 	}
-	if cfg := loadWithProfile(t, home, "piano"); cfg.MaxTurns != 99 {
-		t.Errorf("piano profile: maxTurns=%d, want 99 (profile config)", cfg.MaxTurns)
+	if cfg := loadWithProfile(t, home, "demo"); cfg.MaxTurns != 99 {
+		t.Errorf("demo profile: maxTurns=%d, want 99 (profile config)", cfg.MaxTurns)
 	}
 	// profile without its own file falls back to the base global config
 	if cfg := loadWithProfile(t, home, "bfg"); cfg.MaxTurns != 11 {
@@ -99,12 +99,12 @@ func TestProfileSelectsProfileGlobalConfig(t *testing.T) {
 
 func TestUpdateCfgFileDefaultsToProfilePath(t *testing.T) {
 	home := t.TempDir()
-	cfg := loadWithProfile(t, home, "piano") // no config files anywhere
+	cfg := loadWithProfile(t, home, "demo") // no config files anywhere
 	cfg.MaxTurns = 7
 	if err := UpdateCfgFile(func(c *Config) { c.MaxTurns = 7 }); err != nil {
 		t.Fatalf("UpdateCfgFile: %v", err)
 	}
-	want := filepath.Join(home, ".config", "opencode-piano", ".opencode.json")
+	want := filepath.Join(home, ".config", "opencode-demo", ".opencode.json")
 	if _, err := os.Stat(want); err != nil {
 		t.Fatalf("profile config not written at %q: %v", want, err)
 	}

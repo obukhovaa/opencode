@@ -8,8 +8,8 @@ import (
 )
 
 // ProfileEnv selects a runtime profile per launch — like CLAUDE_CONFIG_DIR
-// selects a Claude Code profile. When set (e.g. OPENCODE_PROFILE=piano, or
-// --profile piano), the global config file and the global skills/agents/
+// selects a Claude Code profile. When set (e.g. OPENCODE_PROFILE=demo, or
+// --profile demo), the global config file and the global skills/agents/
 // flows/commands directories come from profile-scoped locations
 // (~/.config/opencode-<profile>/...), and the unprofiled shared home dirs
 // (~/.agents, ~/.claude) drop out of global discovery so profiles stay
@@ -31,7 +31,7 @@ func ActiveProfile() string {
 }
 
 // ProfileAppName is appName with the active profile suffix
-// ("opencode-piano"), or plain appName without a profile.
+// ("opencode-demo"), or plain appName without a profile.
 func ProfileAppName() string {
 	if p := ActiveProfile(); p != "" {
 		return appName + "-" + p

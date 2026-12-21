@@ -14,7 +14,7 @@ Why this exists, and why not `bash` with a permission pattern or a hand-written 
 name: snow
 description: >-
   Snowflake CLI. Query with `sql -c <connection> --format JSON -q "<sql>"`;
-  load the piano-snowflake-cli skill for conduct. Connections: dcs, logging.
+  load the warehouse-cli skill for conduct. Connections: dcs, logging.
 command: snow
 args:
   allow: ["sql *", "--help", "sql --help", "connection list*"]
@@ -266,7 +266,7 @@ args = ["tools", "serve", "--cwd", "/path/to/workspace"]
 
 # Optional: select profile-scoped tool directories and settings.
 # [mcp_servers.cli-tools.env]
-# OPENCODE_PROFILE = "piano"
+# OPENCODE_PROFILE = "demo"
 ```
 
 No OpenCode model, database or telemetry credentials are needed. A hosted CLI

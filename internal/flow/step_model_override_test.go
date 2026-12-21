@@ -25,8 +25,8 @@ func TestResolveStepAgent(t *testing.T) {
 		wantErr bool
 	}{
 		{"empty defaults to coder", Step{ID: "s"}, nil, "coder", false},
-		{"literal passes through", Step{ID: "s", Agent: "piano-developer"}, nil, "piano-developer", false},
-		{"args placeholder resolves", Step{ID: "s", Agent: "${args.impl_agent}"}, map[string]any{"impl_agent": "piano-developer"}, "piano-developer", false},
+		{"literal passes through", Step{ID: "s", Agent: "demo-developer"}, nil, "demo-developer", false},
+		{"args placeholder resolves", Step{ID: "s", Agent: "${args.impl_agent}"}, map[string]any{"impl_agent": "demo-developer"}, "demo-developer", false},
 		{"step placeholder resolves", Step{ID: "s", Agent: "agent-${step.iteration}"}, nil, "agent-3", false},
 		{"unresolved placeholder is an error", Step{ID: "s", Agent: "${args.impl_agent}"}, map[string]any{}, "", true},
 		{"resolves to empty is an error", Step{ID: "s", Agent: "${args.impl_agent}"}, map[string]any{"impl_agent": "  "}, "", true},
@@ -204,11 +204,11 @@ func TestRunStep_SubstitutesAgentFromArgs(t *testing.T) {
 			},
 		},
 	}
-	factory, states := runOverrideFlow(t, testFlow, map[string]any{"impl_agent": "piano-developer"}, newStubAgent())
+	factory, states := runOverrideFlow(t, testFlow, map[string]any{"impl_agent": "demo-developer"}, newStubAgent())
 
 	byStep := lastCallByStep(factory.snapshotNewAgentCalls())
-	if routed, ok := byStep["routed"]; !ok || routed.agentID != "piano-developer" {
-		t.Errorf("routed step agent = %+v, want piano-developer", routed)
+	if routed, ok := byStep["routed"]; !ok || routed.agentID != "demo-developer" {
+		t.Errorf("routed step agent = %+v, want demo-developer", routed)
 	}
 	if _, ok := byStep["unrouted"]; ok {
 		t.Errorf("a step whose agent placeholder is unresolved must not reach NewAgent")

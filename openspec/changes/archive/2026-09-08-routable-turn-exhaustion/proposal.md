@@ -9,7 +9,7 @@ consumes it only as an *exemption* (skip a re-prompt that has no budget to
 spend), never as a step outcome.
 
 The consequence is silent data loss on any step that leaves state on the pod.
-Piano job `c1f9c6506caed6cd` (`developer-react-on-jira`, CD-4956) is the
+A `developer-react-on-jira` job (CD-4956) is the
 worked example: the `implement` step ran 202 generations against a
 `maxTurns: 200` budget, was forced to wrap up, and reported
 

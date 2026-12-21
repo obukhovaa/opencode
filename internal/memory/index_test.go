@@ -82,9 +82,9 @@ func TestMemoryAuthoringFeedback(t *testing.T) {
 }
 
 func TestMemoryCanonicalIdentityAndAliases(t *testing.T) {
-	for _, remote := range []string{"git@GitLab.com:piano/project.git", "https://user:secret@gitlab.com/piano/project.git", "ssh://git@gitlab.com:22/piano/project/"} {
+	for _, remote := range []string{"git@GitLab.com:example/project.git", "https://user:secret@gitlab.com/example/project.git", "ssh://git@gitlab.com:22/example/project/"} {
 		id, err := CanonicalRemote(remote)
-		if err != nil || id != "git:gitlab.com/piano/project" {
+		if err != nil || id != "git:gitlab.com/example/project" {
 			t.Fatalf("%q %v", id, err)
 		}
 	}

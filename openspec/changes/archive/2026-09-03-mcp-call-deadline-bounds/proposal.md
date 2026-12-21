@@ -1,9 +1,7 @@
 ## Why
 
 An MCP server that starts but never answers wedges a tool call **forever**, and the
-wedge propagates all the way up to the flow job. Observed in production (Piano
-`ai-agents` prod-euc1, opencode `v0.16.3`, job `eb4854de1a99d68d`, tracked as
-GENAI-270): a `developer-react-on-jira` `implement` step ran 2h13m with **1h50m of
+wedge propagates all the way up to the flow job. Observed in a production deployment of opencode `v0.16.3` (GENAI-270): a `developer-react-on-jira` `implement` step ran 2h13m with **1h50m of
 total silence** on a step whose work was already finished — its MR was open and its
 `struct_output` had been accepted.
 
@@ -48,7 +46,7 @@ sole deadline source", with the deadline coming from `Step.Timeout` or
 In the observed incident **neither source was configured** — no flow step declared a
 `timeout`, and the env var was unset in the pod — so `stepCtx` fell through to "parent
 ctx unwrapped" and the drain had no deadline at all. That is a deployment gap in the
-Piano workspace and Helm chart, not an opencode defect, and it is out of scope here.
+shared workspace and Helm chart, not an opencode defect, and it is out of scope here.
 This change fixes the defect that made an unbounded drain fatal rather than merely
 theoretical: a tool call that can never complete.
 
@@ -109,8 +107,8 @@ theoretical: a tool call that can never complete.
 - Docs: `docs/mcp.md` (or the MCP section of `AGENTS.md`) gains the deadline table for
   the three MCP wait points; `docs/background-tasks.md` notes the drain progress log.
 
-**Out of scope, tracked elsewhere (GENAI-270 follow-ups on the Piano side)**
+**Out of scope, tracked elsewhere (GENAI-270 follow-ups on the deployment side)**
 
 - Setting `OPENCODE_NON_INTERACTIVE_TASK_WAIT_TIMEOUT` in the c2-agent Helm chart, and
-  declaring per-step `timeout` values in the `piano-developer` shared flows, so the
+  declaring per-step `timeout` values in the `demo-developer` shared flows, so the
   drain has a deadline source at all.

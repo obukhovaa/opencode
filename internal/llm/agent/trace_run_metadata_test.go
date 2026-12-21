@@ -121,25 +121,25 @@ func spanMetadata(t *testing.T, recorder *tracetest.SpanRecorder, span trace.Spa
 func TestStartRunTraceStampsMaxTurns(t *testing.T) {
 	loadConfigIn(t, ".")
 	recorder := setLangfuseClient(t, true)
-	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "piano"}
+	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "demo"}
 
 	a := &agent{agentID: "coder", provider: &stubProvider{}}
 
 	t.Run("root trace", func(t *testing.T) {
 		span := trace.SpanFromContext(a.startRunTrace(context.Background(), session.Session{ID: "s1"}, nil, 42))
-		if got := spanMetadata(t, recorder, span, "langfuse.trace.metadata.")["piano.max_turns"]; got != "42" {
-			t.Errorf("piano.max_turns = %q, want 42", got)
+		if got := spanMetadata(t, recorder, span, "langfuse.trace.metadata.")["demo.max_turns"]; got != "42" {
+			t.Errorf("demo.max_turns = %q, want 42", got)
 		}
 	})
 	t.Run("child trace", func(t *testing.T) {
 		// A subagent run nests in its caller's trace, so its ctx carries it.
 		parentCtx := a.startRunTrace(context.Background(), session.Session{ID: "s1"}, nil, 42)
 		span := trace.SpanFromContext(a.startRunTrace(parentCtx, session.Session{ID: "s2", ParentSessionID: "s1"}, nil, 7))
-		if got, ok := spanMetadata(t, recorder, span, "langfuse.trace.metadata.")["piano.max_turns"]; ok {
-			t.Errorf("child wrote trace-level piano.max_turns = %q; it would overwrite the parent's", got)
+		if got, ok := spanMetadata(t, recorder, span, "langfuse.trace.metadata.")["demo.max_turns"]; ok {
+			t.Errorf("child wrote trace-level demo.max_turns = %q; it would overwrite the parent's", got)
 		}
-		if got := spanMetadata(t, recorder, span, "langfuse.observation.metadata.")["piano.max_turns"]; got != "7" {
-			t.Errorf("child observation piano.max_turns = %q, want 7", got)
+		if got := spanMetadata(t, recorder, span, "langfuse.observation.metadata.")["demo.max_turns"]; got != "7" {
+			t.Errorf("child observation demo.max_turns = %q, want 7", got)
 		}
 	})
 }
@@ -162,7 +162,7 @@ func (p *spanRecordingProvider) StreamResponse(ctx context.Context, msgs []messa
 func TestProcessGenerationStampsRunMetadata(t *testing.T) {
 	loadConfigIn(t, ".")
 	recorder := setLangfuseClient(t, true)
-	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "piano"}
+	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "demo"}
 
 	tests := []struct {
 		name     string
@@ -174,7 +174,7 @@ func TestProcessGenerationStampsRunMetadata(t *testing.T) {
 			name:     "model ends its own turn",
 			maxTurns: 10,
 			respond:  func(int, bool) *provider.ProviderResponse { return endTurn() },
-			want:     map[string]string{"piano.max_turns": "10", "piano.turns_used": "1", "piano.finish_reason": "end_turn"},
+			want:     map[string]string{"demo.max_turns": "10", "demo.turns_used": "1", "demo.finish_reason": "end_turn"},
 		},
 		{
 			// One budgeted turn, then the forced wrap-up: both are model
@@ -187,7 +187,7 @@ func TestProcessGenerationStampsRunMetadata(t *testing.T) {
 				}
 				return structOutputCall(fmt.Sprintf("call-%d", call), `{}`)
 			},
-			want: map[string]string{"piano.max_turns": "1", "piano.turns_used": "2", "piano.finish_reason": "turns_exhausted"},
+			want: map[string]string{"demo.max_turns": "1", "demo.turns_used": "2", "demo.finish_reason": "turns_exhausted"},
 		},
 	}
 	for _, tt := range tests {
@@ -220,7 +220,7 @@ func TestProcessGenerationStampsRunMetadata(t *testing.T) {
 func TestProcessGenerationStampsAnInterruptedBackgroundWait(t *testing.T) {
 	loadConfigIn(t, ".")
 	recorder := setLangfuseClient(t, true)
-	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "piano"}
+	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "demo"}
 
 	tests := []struct {
 		name string
@@ -267,11 +267,11 @@ func TestProcessGenerationStampsAnInterruptedBackgroundWait(t *testing.T) {
 				t.Fatalf("processGeneration error = %v; this path returns the pre-wait result", res.Error)
 			}
 			md := spanMetadata(t, recorder, p.span, "langfuse.trace.metadata.")
-			if got := md["piano.finish_reason"]; got != tt.want {
-				t.Errorf("piano.finish_reason = %q, want %q", got, tt.want)
+			if got := md["demo.finish_reason"]; got != tt.want {
+				t.Errorf("demo.finish_reason = %q, want %q", got, tt.want)
 			}
-			if got := md["piano.turns_used"]; got != "1" {
-				t.Errorf("piano.turns_used = %q, want 1", got)
+			if got := md["demo.turns_used"]; got != "1" {
+				t.Errorf("demo.turns_used = %q, want 1", got)
 			}
 		})
 	}
@@ -295,7 +295,7 @@ func (p *panickingProvider) StreamResponse(ctx context.Context, _ []message.Mess
 func TestProcessGenerationStampsAPanicAsError(t *testing.T) {
 	loadConfigIn(t, ".")
 	recorder := setLangfuseClient(t, true)
-	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "piano"}
+	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "demo"}
 	withFreshTaskRegistry(t)
 
 	p := &panickingProvider{scriptedProvider: &scriptedProvider{}}
@@ -315,11 +315,11 @@ func TestProcessGenerationStampsAPanicAsError(t *testing.T) {
 		t.Fatal("provider never saw a trace span")
 	}
 	md := spanMetadata(t, recorder, p.span, "langfuse.trace.metadata.")
-	if got := md["piano.finish_reason"]; got != "error" {
-		t.Errorf("piano.finish_reason = %q, want error", got)
+	if got := md["demo.finish_reason"]; got != "error" {
+		t.Errorf("demo.finish_reason = %q, want error", got)
 	}
-	if got := md["piano.turns_used"]; got != "1" {
-		t.Errorf("piano.turns_used = %q, want 1", got)
+	if got := md["demo.turns_used"]; got != "1" {
+		t.Errorf("demo.turns_used = %q, want 1", got)
 	}
 }
 
@@ -336,7 +336,7 @@ func maxTokensStop() *provider.ProviderResponse {
 func TestProcessGenerationStampsMaxTokens(t *testing.T) {
 	loadConfigIn(t, ".")
 	recorder := setLangfuseClient(t, true)
-	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "piano"}
+	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "demo"}
 
 	t.Run("terminal truncation", func(t *testing.T) {
 		withFreshTaskRegistry(t)
@@ -350,11 +350,11 @@ func TestProcessGenerationStampsMaxTokens(t *testing.T) {
 			t.Fatalf("processGeneration error: %v", res.Error)
 		}
 		md := spanMetadata(t, recorder, p.span, "langfuse.trace.metadata.")
-		if got := md["piano.finish_reason"]; got != "max_tokens" {
-			t.Errorf("piano.finish_reason = %q, want max_tokens", got)
+		if got := md["demo.finish_reason"]; got != "max_tokens" {
+			t.Errorf("demo.finish_reason = %q, want max_tokens", got)
 		}
-		if got := md["piano.turns_used"]; got != "1" {
-			t.Errorf("piano.turns_used = %q, want 1", got)
+		if got := md["demo.turns_used"]; got != "1" {
+			t.Errorf("demo.turns_used = %q, want 1", got)
 		}
 	})
 
@@ -389,11 +389,11 @@ func TestProcessGenerationStampsMaxTokens(t *testing.T) {
 			t.Fatalf("provider calls = %d, want 2 (the re-entry after the wait)", got)
 		}
 		md := spanMetadata(t, recorder, p.span, "langfuse.trace.metadata.")
-		if got := md["piano.finish_reason"]; got != "end_turn" {
-			t.Errorf("piano.finish_reason = %q, want end_turn", got)
+		if got := md["demo.finish_reason"]; got != "end_turn" {
+			t.Errorf("demo.finish_reason = %q, want end_turn", got)
 		}
-		if got := md["piano.turns_used"]; got != "2" {
-			t.Errorf("piano.turns_used = %q, want 2", got)
+		if got := md["demo.turns_used"]; got != "2" {
+			t.Errorf("demo.turns_used = %q, want 2", got)
 		}
 	})
 }
@@ -413,7 +413,7 @@ func (p modelProvider) Model() models.Model { return models.Model{ID: p.id} }
 func TestChildTraceKeepsTheParentTracesMetadata(t *testing.T) {
 	loadConfigIn(t, ".")
 	recorder := setLangfuseClient(t, true)
-	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "piano"}
+	config.Get().Telemetry = &config.TelemetryConfig{MetadataNamespace: "demo"}
 
 	parent := &agent{agentID: "coder", provider: modelProvider{&scriptedProvider{}, "model-a"}}
 	child := &agent{agentID: "explorer", provider: modelProvider{&scriptedProvider{}, "model-b"}}
@@ -428,14 +428,14 @@ func TestChildTraceKeepsTheParentTracesMetadata(t *testing.T) {
 	}
 
 	wantParent := map[string]string{
-		"piano.agent_id":   "coder",
-		"piano.session_id": "parent-session",
-		"piano.model_id":   "model-a",
-		"piano.requester":  "alice@example.com",
+		"demo.agent_id":   "coder",
+		"demo.session_id": "parent-session",
+		"demo.model_id":   "model-a",
+		"demo.requester":  "alice@example.com",
 	}
 	// Only the parent's allowlisted attribution may be repeated at trace
 	// scope. Bob belongs to the child observation and must never replace Alice.
-	if got := spanMetadata(t, recorder, childSpan, "langfuse.trace.metadata."); len(got) != 1 || got["piano.requester"] != wantParent["piano.requester"] {
+	if got := spanMetadata(t, recorder, childSpan, "langfuse.trace.metadata."); len(got) != 1 || got["demo.requester"] != wantParent["demo.requester"] {
 		t.Errorf("child trace metadata = %v, want only the parent's requester", got)
 	}
 	parentMD := spanMetadata(t, recorder, parentSpan, "langfuse.trace.metadata.")
@@ -446,11 +446,11 @@ func TestChildTraceKeepsTheParentTracesMetadata(t *testing.T) {
 	}
 	childMD := spanMetadata(t, recorder, childSpan, "langfuse.observation.metadata.")
 	for k, want := range map[string]string{
-		"piano.agent_id":          "explorer",
-		"piano.session_id":        "child-session",
-		"piano.model_id":          "model-b",
-		"piano.parent_session_id": "parent-session",
-		"piano.requester":         "bob@example.com",
+		"demo.agent_id":          "explorer",
+		"demo.session_id":        "child-session",
+		"demo.model_id":          "model-b",
+		"demo.parent_session_id": "parent-session",
+		"demo.requester":         "bob@example.com",
 	} {
 		if got := childMD[k]; got != want {
 			t.Errorf("child observation %s = %q, want %q", k, got, want)

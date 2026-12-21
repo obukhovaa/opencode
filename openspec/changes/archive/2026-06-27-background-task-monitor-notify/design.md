@@ -2,7 +2,7 @@
 
 Opencode currently runs every tool synchronously. `bash` returns to the agent only after the shell process exits (or the 600s timeout fires). The `task` tool spawns a subagent and blocks on `result := <-done` (`internal/llm/agent/agent-tool.go:171`). `agent.Run` rejects concurrent invocations on the same session (`ErrSessionBusy`), so even if a tool wanted to fire-and-forget, the parent agent couldn't keep working in parallel. The only path that asynchronously inserts new content into a session today is the cron scheduler, which writes a synthetic Assistant(ToolCall)+Tool(ToolResult) pair via `messages.CreatePair` (`internal/cron/scheduler.go:325 writeSyntheticMessages`) and relies on the existing session-busy-lock to atomically commit it.
 
-Claude Code shipped — and then iterated through several deprecations of — a notification pattern for the same problem space. Their final shape (visible in `/Users/nouwa/Development/open-source-fork/claude-code-source-code/src/`):
+Claude Code shipped — and then iterated through several deprecations of — a notification pattern for the same problem space. Their final shape (visible in `../claude-code-source-code/src/`):
 
 - `BashTool` with `run_in_background: true` returns immediately with a `task_id` and an output-file path; on completion, a `<task-notification>` XML block is injected into the next user prompt.
 - A separate feature-gated `MonitorTool` spawns a subprocess and streams per-line events as notifications.

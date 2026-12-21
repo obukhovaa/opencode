@@ -8,6 +8,6 @@
 
 ## Downstream delivery
 
-Publish OpenCode 0.31.4 through the normal release checks. C2's companion change upgrades its three generated/runtime pins and strengthens `TestSessionFlowOpenCodeIntegration`; it requires no production orchestrator routing change. Verify again with the published binary, obtain Piano Developer Agent review, and release the C2 patch. Redeploy affected idle C3/Neo daemons through CI and verify their runtime, adapters and preserved persistent data.
+Publish OpenCode 0.31.4 through the normal release checks. C2's companion change upgrades its three generated/runtime pins and strengthens `TestSessionFlowOpenCodeIntegration`; it requires no production orchestrator routing change. Verify again with the published binary, obtain a workspace maintainer review, and release the C2 patch. Redeploy affected idle C3/Neo daemons through CI and verify their runtime, adapters and preserved persistent data.
 
 The reported business run was subsequently terminated. Deployment must not automatically restart it.

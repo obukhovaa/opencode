@@ -71,9 +71,9 @@ func TestLoadToolsScopeAndPrecedence(t *testing.T) {
 func TestLoadToolsProfile(t *testing.T) {
 	home := toolsConfigHome(t)
 	writeToolsConfig(t, home, `{"cliTools":{"timeout":"11s"}}`)
-	writeToolsConfig(t, filepath.Join(home, ".config", "opencode-piano"), `{"cliTools":{"timeout":"22s"}}`)
+	writeToolsConfig(t, filepath.Join(home, ".config", "opencode-demo"), `{"cliTools":{"timeout":"22s"}}`)
 	ws := t.TempDir()
-	for _, tt := range []struct{ profile, timeout string }{{"", "11s"}, {"piano", "22s"}, {"missing", "11s"}} {
+	for _, tt := range []struct{ profile, timeout string }{{"", "11s"}, {"demo", "22s"}, {"missing", "11s"}} {
 		t.Run(tt.profile, func(t *testing.T) {
 			t.Setenv(ProfileEnv, tt.profile)
 			c, err := LoadTools(ws)

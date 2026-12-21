@@ -25,8 +25,8 @@ flow:
       prompt: |
         You are researching Claude Code features to port to OpenCode.
 
-        **Claude Code source:** `/Users/nouwa/Development/open-source-fork/claude-code-source-code`
-        **OpenCode codebase:** `/Users/nouwa/Development/open-source-fork/opencode`
+        **Claude Code source:** `../claude-code-source-code` (sibling checkout relative to the OpenCode repository root)
+        **OpenCode codebase:** `.`
         **Feature tracking file:** `docs/claude-features.md` (in the OpenCode repo)
 
         **All context / args:**

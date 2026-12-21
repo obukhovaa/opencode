@@ -19,4 +19,4 @@ Production traces show that projection substantially reduces single-read respons
 
 ## Impact
 
-OpenCode configuration and schema, MCP registration and dispatch, telemetry, documentation, and regression fixtures. The existing workspace allowlist continues to work. A Piano Developer workspace rollout is a separate release-time change.
+OpenCode configuration and schema, MCP registration and dispatch, telemetry, documentation, and regression fixtures. The existing workspace allowlist continues to work. A developer workspace rollout is a separate release-time change.

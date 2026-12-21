@@ -4,7 +4,7 @@ The no-poll contract (`background-tasks`, `bash-background-mode`) promises that 
 non-interactive agent never has to `sleep`: background work is tracked, the turn is held
 open until it finishes, and a foreground `sleep` is redirected to that wait. In Langfuse
 trace `81aca169553f1c1d5f983ac6a665b742`
-(`piano-developer/developer-review-apply-changes/apply-fixes`, v0.18.5) every one of those
+(`demo-developer/developer-review-apply-changes/apply-fixes`, v0.18.5) every one of those
 guarantees failed silently and the agent burned 120s of wall clock on `sleep 120`.
 
 Three defects compounded. Each is independently sufficient to defeat the redirect:
@@ -18,8 +18,8 @@ Three defects compounded. Each is independently sufficient to defeat the redirec
    wrapper's two echo lines instead of the build output.
 2. **Task visibility is scoped to the exact session.** `PendingForSession` filters on
    `t.SessionID != sessionID` (`internal/task/registry.go:113`). The gradle task was
-   registered by a `piano-coder` **subagent**; the `sleep 120` was issued by the
-   `piano-developer` **parent**, which could not see its own child's work.
+   registered by a `demo-coder` **subagent**; the `sleep 120` was issued by the
+   `demo-developer` **parent**, which could not see its own child's work.
 3. **The wait regex only matches `sleep N[; echo …]`.** The actual command —
    `sleep 120; grep -nE … | head -20; echo "---tail---"; tail -5 …` — fails `pureWaitRe`
    (`bash_wait.go:21`). Even with 1–2 fixed, this shape would still sleep.

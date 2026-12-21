@@ -60,7 +60,7 @@ func (q *shownQuestionTool) shownMessages() []string {
 	return out
 }
 
-// guardFixture is a Piano AI-shaped agent: a lookup tool and a question tool
+// guardFixture is a chat assistant agent: a lookup tool and a question tool
 // whose Run calls count the questions that reached the user.
 type guardFixture struct {
 	a        *agent

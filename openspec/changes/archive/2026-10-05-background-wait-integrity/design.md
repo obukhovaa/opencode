@@ -7,11 +7,11 @@ The session column is which agent's registry the task landed in — it is the cr
 
 | Time (UTC) | Session | Event |
 |---|---|---|
-| 09:30:04 | parent → `piano-coder` #1 | subagent span opens (29.7s) |
+| 09:30:04 | parent → `demo-coder` #1 | subagent span opens (29.7s) |
 | 09:30:31.366 | coder #1 | `bash run_in_background:true` → `nohup … ./gradlew … &` → `shell_43PXMJMQ…` |
 | 09:30:31 | coder #1 | **task already terminal**: `state=completed finished=09:30:31Z exit=0` |
 | 09:30:34 | — | coder #1 returns after 3s. gradle still running. |
-| 09:30:42 | parent → `piano-coder` #2 | subagent span opens (58.6s) |
+| 09:30:42 | parent → `demo-coder` #2 | subagent span opens (58.6s) |
 | 09:31:05 | coder #2 | `tasklist{state:all}` → the completed shell task (poll #1) |
 | 09:31:34.154 | coder #2 | `monitor` #1 `tail -F /tmp/tmp.cMcghk` → `monitor_GUU6VTD4…` |
 | 09:31:36.908 | coder #2 | `tasklist{state:running}` → only the monitor (poll #2) |

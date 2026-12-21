@@ -1,6 +1,6 @@
 ## Context
 
-The review lane's complexity gate (piano-developer) picks one model per tier. GENAI-375 turns the standard tier into a pool that the gate passes to the `review-code` step as JSON, plus a shadow rate. The harness picks deterministically per MR, records the pick in args so the prompt and later steps can read it, and optionally routes a shadow copy of the review to a second model whose findings are judged but never posted. The interface below is fixed with piano-developer and c2-agent; see proposal.md for the motivation.
+The review lane's complexity gate (demo-developer) picks one model per tier. GENAI-375 turns the standard tier into a pool that the gate passes to the `review-code` step as JSON, plus a shadow rate. The harness picks deterministically per MR, records the pick in args so the prompt and later steps can read it, and optionally routes a shadow copy of the review to a second model whose findings are judged but never posted. The interface below is fixed with demo-developer and c2-agent; see proposal.md for the motivation.
 
 ## Interface contract (fixed)
 
@@ -78,8 +78,8 @@ A top-level array of Bedrock model definitions with every pricing and capability
 ## Risks / Trade-offs
 
 - [GPT tool calls may not work over Chat Completions on Bedrock] → entries marked pending; probe script and `bedrock_live` test; weight 0 until verified.
-- [Pool models other than Claude have no EU profile] → pools are review-lane only (client code, no client data), enforced in piano-developer; the harness itself is lane-agnostic.
-- [A shadow review could post] → `denyTools` on the shadow step plus the dispatch guard; piano-developer's scoreboard checks for leaked markers.
+- [Pool models other than Claude have no EU profile] → pools are review-lane only (client code, no client data), enforced in demo-developer; the harness itself is lane-agnostic.
+- [A shadow review could post] → `denyTools` on the shadow step plus the dispatch guard; demo-developer's scoreboard checks for leaked markers.
 - [GPT-6.1 context window and Terra effort levels are not confirmed on the Bedrock cards] → values chosen conservatively and documented in `docs/providers.md`; revisit after the probe.
 - [Custom models mutate the global catalog] → registration happens once per load, before agents are built; `Reset` restores the built-in catalog for tests.
 - [A best-effort failure is easy to miss] → it is still a `failed` state and `flow.step.failed` event, flagged `bestEffort: true`.

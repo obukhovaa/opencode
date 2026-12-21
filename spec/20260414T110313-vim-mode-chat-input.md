@@ -27,7 +27,7 @@ The chat editor (`internal/tui/components/chat/editor.go`) uses the standard bub
 
 ### Claude Code Reference Implementation
 
-Source: `/Users/nouwa/Development/open-source-fork/claude-code-source-code/src/vim/`
+Source: `../claude-code-source-code/src/vim/`
 
 | File | Purpose |
 |------|---------|
@@ -407,8 +407,8 @@ When the app-level handler `break`s, the key flows down to the chat page → edi
 
 ## References
 
-- Claude Code vim implementation: `/Users/nouwa/Development/open-source-fork/claude-code-source-code/src/vim/`
-- Claude Code vim hook: `/Users/nouwa/Development/open-source-fork/claude-code-source-code/src/hooks/useVimInput.ts`
+- Claude Code vim implementation: `../claude-code-source-code/src/vim/`
+- Claude Code vim hook: `../claude-code-source-code/src/hooks/useVimInput.ts`
 - OpenCode editor: `internal/tui/components/chat/editor.go`
 - OpenCode status bar: `internal/tui/components/core/status.go`
 - OpenCode config: `internal/config/config.go`

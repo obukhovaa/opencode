@@ -50,6 +50,6 @@
 
 ## 8. Downstream follow-ups (outside this repository, tracked in GENAI-411)
 
-- [ ] 8.1 piano-developer MR: `.agents/tools/snow.yaml`, `snow_dcs.yaml`, `snow_logging.yaml`; `.gitignore` re-include; CI `yaml-configs-parse` + `opencode tools list --strict` job; `piano-snowflake-explorer` / `piano-incident-investigator` switched to the tools with `bash` withheld; `.agents/mcp/servers.json` `cli-tools` entry (`opencode tools serve`) and `docs/LOCAL-MCP.md`; `sync_claude_agents.py` mapping of granted CLI tools to `mcpServers: [cli-tools]`; `piano-snowflake-cli` skill updated to name the tools.
+- [ ] 8.1 demo-developer MR: `.agents/tools/snow.yaml`, `snow_dcs.yaml`, `snow_logging.yaml`; `.gitignore` re-include; CI `yaml-configs-parse` + `opencode tools list --strict` job; `data-explorer` / `demo-incident-investigator` switched to the tools with `bash` withheld; `.agents/mcp/servers.json` `cli-tools` entry (`opencode tools serve`) and `docs/LOCAL-MCP.md`; `sync_claude_agents.py` mapping of granted CLI tools to `mcpServers: [cli-tools]`; `warehouse-cli` skill updated to name the tools.
 - [ ] 8.2 c2-agent: bump the opencode pin to the release carrying this change.
 - [ ] 8.3 scenario-builder: follow-up to !180 replacing `"snow *": allow` bash maps with the structured tools once 7.2 is live.

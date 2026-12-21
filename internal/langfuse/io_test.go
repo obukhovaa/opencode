@@ -89,19 +89,19 @@ func TestSetTraceMetadata(t *testing.T) {
 			// A child nests in the calling run's trace, so start one.
 			parent := c.TraceStart(context.Background(), TraceParams{Name: "parent"})
 			ctx := c.TraceStart(parent, TraceParams{Name: "run", IsChild: tt.isChild})
-			SetTraceMetadata(ctx, map[string]any{"piano.turns_used": 3, "piano.finish_reason": "end_turn"})
+			SetTraceMetadata(ctx, map[string]any{"demo.turns_used": 3, "demo.finish_reason": "end_turn"})
 			c.TraceEnd(ctx)
 			c.TraceEnd(parent)
 
 			spans := sr.Ended()
-			if got, ok := attrValue(spans, "run", tt.want+"piano.turns_used"); !ok || got != "3" {
-				t.Errorf("%spiano.turns_used = %q, ok=%v", tt.want, got, ok)
+			if got, ok := attrValue(spans, "run", tt.want+"demo.turns_used"); !ok || got != "3" {
+				t.Errorf("%sdemo.turns_used = %q, ok=%v", tt.want, got, ok)
 			}
-			if got, ok := attrValue(spans, "run", tt.want+"piano.finish_reason"); !ok || got != "end_turn" {
-				t.Errorf("%spiano.finish_reason = %q, ok=%v", tt.want, got, ok)
+			if got, ok := attrValue(spans, "run", tt.want+"demo.finish_reason"); !ok || got != "end_turn" {
+				t.Errorf("%sdemo.finish_reason = %q, ok=%v", tt.want, got, ok)
 			}
-			if _, ok := attrValue(spans, "run", tt.absent+"piano.turns_used"); ok {
-				t.Errorf("%spiano.turns_used set; want it absent", tt.absent)
+			if _, ok := attrValue(spans, "run", tt.absent+"demo.turns_used"); ok {
+				t.Errorf("%sdemo.turns_used set; want it absent", tt.absent)
 			}
 		})
 	}
@@ -115,17 +115,17 @@ func TestChildTraceMetadataDoesNotOverwriteTheParents(t *testing.T) {
 	c, sr := newTestClient()
 
 	parentMeta := map[string]any{
-		"piano.agent_id":   "coder",
-		"piano.session_id": "parent-session",
-		"piano.model_id":   "model-a",
-		"piano.requester":  "alice@example.com",
+		"demo.agent_id":   "coder",
+		"demo.session_id": "parent-session",
+		"demo.model_id":   "model-a",
+		"demo.requester":  "alice@example.com",
 	}
 	childMeta := map[string]any{
-		"piano.agent_id":          "explorer",
-		"piano.session_id":        "child-session",
-		"piano.model_id":          "model-b",
-		"piano.parent_session_id": "parent-session",
-		"piano.requester":         "bob@example.com",
+		"demo.agent_id":          "explorer",
+		"demo.session_id":        "child-session",
+		"demo.model_id":          "model-b",
+		"demo.parent_session_id": "parent-session",
+		"demo.requester":         "bob@example.com",
 	}
 	parentCtx := c.TraceStart(context.Background(), TraceParams{Name: "parent", Metadata: parentMeta})
 	childCtx := c.TraceStart(parentCtx, TraceParams{Name: "child", Metadata: childMeta, IsChild: true})
@@ -172,9 +172,9 @@ func TestDetachedChildTraceIsItsOwnRoot(t *testing.T) {
 	c.TraceEnd(parent)
 	ctx := c.TraceStart(context.Background(), TraceParams{
 		Name: "async-subagent", Input: "task prompt", IsChild: true,
-		Metadata: map[string]any{"piano.agent_id": "explorer"},
+		Metadata: map[string]any{"demo.agent_id": "explorer"},
 	})
-	SetTraceMetadata(ctx, map[string]any{"piano.turns_used": 2})
+	SetTraceMetadata(ctx, map[string]any{"demo.turns_used": 2})
 	c.TraceEnd(ctx)
 
 	spans := sr.Ended()
@@ -182,10 +182,10 @@ func TestDetachedChildTraceIsItsOwnRoot(t *testing.T) {
 		t.Fatal("a detached child must start a trace of its own")
 	}
 	for key, want := range map[string]string{
-		"langfuse.trace.name":                      "async-subagent",
-		"langfuse.trace.input":                     "task prompt",
-		"langfuse.trace.metadata.piano.agent_id":   "explorer",
-		"langfuse.trace.metadata.piano.turns_used": "2",
+		"langfuse.trace.name":                     "async-subagent",
+		"langfuse.trace.input":                    "task prompt",
+		"langfuse.trace.metadata.demo.agent_id":   "explorer",
+		"langfuse.trace.metadata.demo.turns_used": "2",
 	} {
 		if got, ok := attrValue(spans, "async-subagent", key); !ok || got != want {
 			t.Errorf("%s = %q (ok=%v), want %q", key, got, ok, want)

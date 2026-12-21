@@ -18,7 +18,7 @@ const structOutputSentinel = "You MUST use the struct_output tool"
 
 // TestStructuredOutputPromptGating pins the fix for the silent-strand bug: a
 // NON-interactive flow step that declares an `output.schema`, but runs on an
-// agent type WITHOUT a static schema (the piano-developer / coder shape),
+// agent type WITHOUT a static schema (the demo-developer / coder shape),
 // must still receive the struct_output instruction in its system prompt.
 //
 // The per-step schema is injected onto the factory's per-call AgentInfo copy,
@@ -31,7 +31,7 @@ func TestStructuredOutputPromptGating(t *testing.T) {
 	_, err := config.Load(tmpDir, false)
 	require.NoError(t, err)
 	cfg := config.Get()
-	// A schemaless general agent — the piano-developer / coder shape: a
+	// A schemaless general agent — the demo-developer / coder shape: a
 	// custom prompt, no static output schema, default (allow) tools so the
 	// struct_output tool is enabled.
 	cfg.Agents["flow-dev"] = config.Agent{
