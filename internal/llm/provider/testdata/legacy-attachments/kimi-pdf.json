@@ -1,0 +1,15 @@
+[
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "legacy caption"
+      },
+      {
+        "type": "text",
+        "text": "[Attachment of unsupported media type \"application/pdf\" omitted (8 bytes)]"
+      }
+    ]
+  }
+]

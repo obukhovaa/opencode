@@ -268,7 +268,7 @@
   record the value in the MR description; flag it if below 64 MiB.
 - [x] 7.4 Add `scripts/test/router-inbound-large-body.sh`: a freshly built binary with the bridge on
   accepts a 30 MiB external inbound and answers 413 for 41 MiB.
-- [ ] 7.5 Run `make test` and `./scripts/check_hidden_chars.sh`.
+- [x] 7.5 Run `make test` and `./scripts/check_hidden_chars.sh`.
 
 ## 8. Self-hosted Langfuse media storage (open task, routed by the C3 Chief of Staff)
 
@@ -289,7 +289,7 @@
 - [x] 9.3 No engine work for the per-chat file budget: Evolution owns and enforces it (CD-6463 D3).
   Arne set it at 20 MiB in total for all files of one chat, kept as a setting; the engine's
   per-message and memory limits do not refer to it and stay as they are.
-- [ ] 9.4 Confirm the `undelivered` relay frame fields (D10), including that `messageIds` carries
+- [x] 9.4 Confirm the `undelivered` relay frame fields (D10), including that `messageIds` carries
   the `messageId` of a single inbound, with the chat backend track (CD-6463), which renders
   "Something went wrong. Piano has been alerted.".
 - [x] 9.5 Before release, check that the cross-track contract's "Typed text plus files on a pending
@@ -329,4 +329,6 @@
 
 The engine implementation and local scenario tests cover sections 1–6. Cross-track tasks 9.1, 9.2 and 9.5 are static source/specification checks: Evolution `64cc89ff5183c44f1e962d937f10ec039f187254`, c2-agent `1e6cc0852c99c8a8e5a01b0bb8fbc0850375c9e7`, and approved engine spec `aa0521ec07a07d3ee72e8e1c1594f52bb3d87a2a`. The c2 forwarding budget is two 5-second HTTP attempts plus a 500-ms delay, excluding serialization, scheduling, lookup and caller retries. The pending-question shared bullet matches exactly (SHA-256 `b1efb0d66389896ae5a3d8ab6bbb46da793ec0934f67a3ee364d09bb52054ce4`). These checks do not assert downstream runtime implementation.
 
-External tasks remain open: 7.3 database packet-size evidence (CoS; no database access); 8.1 storage enablement and 8.2 deployment opt-in (CoS; OFF); 9.4 confirmation of the complete nested failure envelope/reason (CoS; partial semantic agreement only); 9.6 message-id passthrough (CoS; rollout prerequisite); and 10.1–10.6 live application proofs (CoS/PDA, after downstream runtime and rollout prerequisites). They do not block opening the engine implementation PR under the recorded ownership disposition. No live tenant or deployment changes were made.
+External tasks remain open: 7.3 database packet-size evidence (CoS; no database access); 8.1 storage enablement and 8.2 deployment opt-in (CoS; OFF); 9.6 message-id passthrough (CoS; rollout prerequisite); and 10.1–10.6 live application proofs (CoS/PDA, after downstream runtime and rollout prerequisites). They do not block opening the engine implementation PR under the recorded ownership disposition. No live tenant or deployment changes were made.
+
+Task 9.4 was confirmed by the cross-track owner on 2026-12-21 (CD-6463 comment 982133): the exact D10 nested `undelivered`/`messageIds`/`reason` envelope is accepted. Evolution D5 and “What the engine must do” item 7 correlate the message id; Evolution intentionally ignores the reason and uses generic engine-failure diagnostics. This is contract confirmation, not a downstream runtime test.

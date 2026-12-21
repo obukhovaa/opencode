@@ -201,6 +201,20 @@ func (s *blockedOwnershipStore) GetBinding(ctx context.Context, p, c, i, id stri
 	}
 	return store.Binding{}, store.ErrNotFound
 }
+
+// Done is evaluated when the duplicate reaches the provisional-receipt select.
+// This observes the existing context boundary without a production test hook.
+type receiptWaitContext struct {
+	context.Context
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *receiptWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return c.Context.Done()
+}
+
 func TestAttachmentProvisionalReceiptNeverAcknowledgesFailedAdmission(t *testing.T) {
 	s, _ := newOrchestratorForTest(t)
 	s.poolMode = true
@@ -208,19 +222,25 @@ func TestAttachmentProvisionalReceiptNeverAcknowledgesFailedAdmission(t *testing
 	s.store = blocked
 	body, e := json.Marshal(fileInbound("same"))
 	require.NoError(t, e)
-	send := func(done chan int) {
+	send := func(ctx context.Context, done chan int) {
 		w := httptest.NewRecorder()
-		s.handleInbound(w, httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(body)))
+		s.handleInbound(w, httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(body)).WithContext(ctx))
 		done <- w.Code
 	}
 	first, second := make(chan int, 1), make(chan int, 1)
-	go send(first)
+	go send(context.Background(), first)
 	<-blocked.entered
-	go send(second)
+	waiting := &receiptWaitContext{Context: context.Background(), entered: make(chan struct{})}
+	go send(waiting, second)
+	select {
+	case <-waiting.entered:
+	case <-time.After(time.Second):
+		t.Fatal("duplicate did not reach provisional receipt wait")
+	}
 	select {
 	case code := <-second:
 		t.Fatalf("provisional receipt answered before ownership outcome: %d", code)
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 	close(blocked.release)
 	require.Equal(t, 500, <-first)

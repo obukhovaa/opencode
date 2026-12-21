@@ -1,0 +1,19 @@
+[
+  {
+    "content": "",
+    "role": "system"
+  },
+  {
+    "content": [
+      {
+        "text": "legacy caption",
+        "type": "text"
+      },
+      {
+        "text": "[Attached file]\na,b\n1,2",
+        "type": "text"
+      }
+    ],
+    "role": "user"
+  }
+]
