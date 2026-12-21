@@ -1163,6 +1163,16 @@ func generateSchema() map[string]any {
 				},
 				"additionalProperties": false,
 			},
+			"media": map[string]any{
+				"type":        "object",
+				"description": "Opt-in attachment uploads to Langfuse media. Requires enabled tracing and generation input capture for the agent; media bytes are not text-redacted.",
+				"properties": map[string]any{
+					"enabled":              map[string]any{"type": "boolean", "default": false},
+					"agents":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Agent ID patterns, matched case-insensitively with the generation-capture wildcard matcher. Empty matches none."},
+					"uploadTimeoutSeconds": map[string]any{"type": "integer", "default": 15, "description": "Total upload wait per model call, in seconds. Zero uses 15; a negative value warns and uses 15."},
+				},
+				"additionalProperties": false,
+			},
 			"generations": map[string]any{
 				"type":        "object",
 				"description": "Controls whether LLM request/response payloads are logged to the telemetry backend — the prompt sent to the model (system prompt + message history), the completion it returned, and the trace-level input/output of an agent turn. Disabled by default; when enabled is false nothing is captured regardless of logInput/logOutput.",

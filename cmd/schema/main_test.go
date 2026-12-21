@@ -382,3 +382,23 @@ func TestSchemaEnvironmentReferences(t *testing.T) {
 		}
 	}
 }
+
+// The operator's opt-in must remain both expressible and disabled by default.
+func TestTelemetryMediaSchema(t *testing.T) {
+	doc := loadSchema(t)
+	telemetry := doc["properties"].(map[string]any)["telemetry"].(map[string]any)["properties"].(map[string]any)
+	media := telemetry["media"].(map[string]any)
+	if media["additionalProperties"] != false {
+		t.Fatal("media must reject misspelled fields")
+	}
+	props := media["properties"].(map[string]any)
+	if props["enabled"].(map[string]any)["default"] != false {
+		t.Fatal("media must default off")
+	}
+	if props["agents"].(map[string]any)["items"].(map[string]any)["type"] != "string" {
+		t.Fatal("agent patterns must be strings")
+	}
+	if props["uploadTimeoutSeconds"].(map[string]any)["anyOf"].([]any)[0].(map[string]any)["type"] != "integer" {
+		t.Fatal("timeout must use integral seconds")
+	}
+}

@@ -389,6 +389,22 @@ type ToolTelemetryConfig = CaptureTelemetryConfig
 // far the largest payload OpenCode handles, so capturing them is opt-in.
 type GenerationTelemetryConfig = CaptureTelemetryConfig
 
+// MediaTelemetryConfig opts selected agents into storing complete attachment bytes
+// in Langfuse. Text redaction does not apply to those bytes.
+type MediaTelemetryConfig struct {
+	Enabled              bool     `json:"enabled,omitempty"`
+	Agents               []string `json:"agents,omitempty"`
+	UploadTimeoutSeconds int      `json:"uploadTimeoutSeconds,omitempty"`
+}
+
+// UploadTimeout bounds all media uploads for a model call together.
+func (m *MediaTelemetryConfig) UploadTimeout() time.Duration {
+	if m == nil || m.UploadTimeoutSeconds <= 0 {
+		return 15 * time.Second
+	}
+	return time.Duration(m.UploadTimeoutSeconds) * time.Second
+}
+
 // RedactionRule is an operator-supplied redaction detector.
 //
 // Declared as an array element rather than a map entry on purpose: viper
@@ -429,6 +445,7 @@ func (r *RedactionConfig) IsEnabled() bool {
 
 // TelemetryConfig defines telemetry configuration for identifying requests.
 type TelemetryConfig struct {
+	Media             *MediaTelemetryConfig      `json:"media,omitempty"`
 	UserID            string                     `json:"userId,omitempty"`
 	Tags              []string                   `json:"tags,omitempty"`
 	DefaultTags       []string                   `json:"defaultTags,omitempty"`
@@ -1887,6 +1904,10 @@ func validateRedactionConfig(rc *RedactionConfig) error {
 func validateTelemetryConfig(telemetry *TelemetryConfig) error {
 	if telemetry == nil {
 		return nil
+	}
+	if media := telemetry.Media; media != nil && media.UploadTimeoutSeconds < 0 {
+		logging.Warn("telemetry.media: negative upload timeout; using default")
+		media.UploadTimeoutSeconds = 0
 	}
 	supported := map[string]bool{}
 	for _, s := range SupportedDefaultTags {
