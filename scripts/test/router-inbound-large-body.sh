@@ -11,7 +11,7 @@ cleanup() {
 trap cleanup EXIT
 if [[ -n "${1:-}" ]]; then BIN="$1"; else BIN="$FIXTURE_DIR/opencode"; (cd "$REPO_DIR" && go build -o "$BIN" .); fi
 cat > "$FIXTURE_DIR/.opencode.json" <<'JSON'
-{"providers":{"anthropic":{"apiKey":"fixture","baseURL":"http://127.0.0.1:1"}},"router":{"questionMode":"interactive"},"agents":{"coder":{"model":"claude-5.5-sonnet","maxTokens":1000}}}
+{"providers":{"anthropic":{"apiKey":"fixture","baseURL":"http://127.0.0.1:1"}},"router":{"questionMode":"interactive","channels":{"external":{"enabled":true,"consumers":[{"id":"fixture","enabled":true,"relayUrl":"http://127.0.0.1:1","relayCredential":"fixture"}]}}},"agents":{"coder":{"model":"claude-5.5-sonnet","maxTokens":1000}}}
 JSON
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 (cd "$FIXTURE_DIR" && exec "$BIN" serve --hostname 127.0.0.1 --port "$PORT") >"$FIXTURE_DIR/server.log" 2>&1 &
@@ -33,7 +33,9 @@ def send(path,body):
             # finishes its oversized body. Read and assert that real response.
             pass
         response=connection.getresponse()
-        return response.status,json.load(response)
+        raw=response.read()
+        try: return response.status,json.loads(raw)
+        except ValueError: raise AssertionError((response.status,raw[:100]))
     finally:
         connection.close()
 raw=b'%PDF-1.7\n'+b'p'*(45*1024*1024//2-9)
