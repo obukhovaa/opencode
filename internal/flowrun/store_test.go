@@ -89,6 +89,8 @@ func leaseRun(t *testing.T, s *Store, r Run) Lease {
 }
 func TestStoreSQLite(t *testing.T) { runStoreSuite(t, sqliteStore) }
 func runStoreSuite(t *testing.T, setup func(*testing.T) *Store) {
+	t.Run("atomic answer followup", func(t *testing.T) { testAnswerFollowup(t, setup) })
+	t.Run("addressed inbox replay", func(t *testing.T) { testAddressedInboxReplay(t, setup) })
 	ctx := context.Background()
 	t.Run("idempotent admission and sequential conversations", func(t *testing.T) {
 		s := setup(t)
