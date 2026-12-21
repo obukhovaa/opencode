@@ -65,13 +65,15 @@ func (g *geminiClient) convertMessages(messages []message.Message) []*genai.Cont
 		switch msg.Role {
 		case message.User:
 			var parts []*genai.Part
-			parts = append(parts, &genai.Part{Text: msg.Content().String()})
-			for _, binaryContent := range msg.BinaryContent() {
-				imageFormat := strings.Split(binaryContent.MIMEType, "/")
-				parts = append(parts, &genai.Part{InlineData: &genai.Blob{
-					MIMEType: imageFormat[1],
-					Data:     binaryContent.Data,
-				}})
+			for _, part := range msg.Parts {
+				switch v := part.(type) {
+				case message.TextContent:
+					if strings.TrimSpace(v.Text) != "" {
+						parts = append(parts, &genai.Part{Text: v.Text})
+					}
+				case message.BinaryContent:
+					parts = append(parts, &genai.Part{InlineData: &genai.Blob{MIMEType: v.MIMEType, Data: v.Data}})
+				}
 			}
 			history = append(history, &genai.Content{
 				Parts: parts,

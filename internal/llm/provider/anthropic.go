@@ -281,14 +281,15 @@ func (a *anthropicClient) convertMessages(messages []message.Message, declared m
 		switch msg.Role {
 		case message.User:
 			var contentBlocks []anthropic.ContentBlockParamUnion
-			// The API rejects empty text blocks ("String should have at
-			// least 1 character") — a caption-less bridge attachment
-			// produces exactly that, so only emit text when present.
-			if text := msg.Content().String(); strings.TrimSpace(text) != "" {
-				contentBlocks = append(contentBlocks, anthropic.NewTextBlock(text))
-			}
-			for _, binaryContent := range msg.BinaryContent() {
-				contentBlocks = append(contentBlocks, convertBinaryContent(binaryContent, a.supportsDocumentBlocks()))
+			for _, part := range msg.Parts {
+				switch v := part.(type) {
+				case message.TextContent:
+					if strings.TrimSpace(v.Text) != "" {
+						contentBlocks = append(contentBlocks, anthropic.NewTextBlock(v.Text))
+					}
+				case message.BinaryContent:
+					contentBlocks = append(contentBlocks, convertBinaryContent(v, a.supportsDocumentBlocks()))
+				}
 			}
 			if len(contentBlocks) == 0 {
 				logging.Warn("Skipping user message with no renderable content",

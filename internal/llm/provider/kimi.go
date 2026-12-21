@@ -140,14 +140,17 @@ func (a *anthropicClient) kimiTokenMessages(messages []message.Message) []kimiTo
 			}
 		case message.User:
 			parts := make([]kimiTokenContent, 0, 1+len(msg.BinaryContent()))
-			if text := msg.Content().String(); strings.TrimSpace(text) != "" {
-				parts = append(parts, kimiTextContent(text))
-			}
-			for _, image := range msg.ImageURLContent() {
-				parts = append(parts, kimiTokenContent{Type: "image_url", ImageURL: &kimiTokenImageURL{URL: image.URL}})
-			}
-			for _, binary := range msg.BinaryContent() {
-				parts = append(parts, kimiBinaryContent(binary))
+			for _, part := range msg.Parts {
+				switch v := part.(type) {
+				case message.TextContent:
+					if strings.TrimSpace(v.Text) != "" {
+						parts = append(parts, kimiTextContent(v.Text))
+					}
+				case message.ImageURLContent:
+					parts = append(parts, kimiTokenContent{Type: "image_url", ImageURL: &kimiTokenImageURL{URL: v.URL}})
+				case message.BinaryContent:
+					parts = append(parts, kimiBinaryContent(v))
+				}
 			}
 			if len(parts) == 0 {
 				continue
