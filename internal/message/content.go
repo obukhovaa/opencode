@@ -123,6 +123,7 @@ func (iuc ImageURLContent) String() string {
 func (ImageURLContent) isPart() {}
 
 type BinaryContent struct {
+	Name     string
 	Path     string
 	MIMEType string
 	Data     []byte
