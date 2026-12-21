@@ -227,9 +227,10 @@ func (s *Service) dispatchFileBatch(ctx context.Context, sessionID string, in br
 		}
 	}
 	in.Text = strings.Join(texts, "\n\n")
+	deliveryInput := in // Immutable capture: the caller transfers its reservation after enqueue.
 	in.AttachmentDelivered = func() {
 		for _, m := range fresh {
-			child := batchItemInbound(in, m)
+			child := batchItemInbound(deliveryInput, m)
 			if len(child.Attachments) > 0 {
 				s.delivered.addDigest(s.RemoteJobID(), child.Peer, attachmentContentDigest(child), m.ID)
 			} else {

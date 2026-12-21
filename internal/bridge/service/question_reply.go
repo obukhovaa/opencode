@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -137,19 +138,18 @@ func (r *QuestionRouter) replyRequest(requestID string, in questionReplyInput) (
 	if filesOnly {
 		// Serialize the queue and question settlement against the agent inbox drain.
 		// A settled receipt is checked before this path, so it can never touch Q2.
-		item := inbox.Item{Attachments: in.FollowUp.Attachments, Release: in.FollowUp.Release}
+		item := inbox.Item{Attachments: in.FollowUp.Attachments, Release: in.FollowUp.Release, Failed: in.FollowUp.Failed}
 		var evicted []inbox.Item
 		if err := r.svc.app.Questions.Unanswered(requestID, unansweredQuestionNote, func() { evicted = r.boxLocked().Push(in.SessionID, r.svc.onInboxDelivered, item) }); err != nil {
 			return false, "question_not_pending"
 		}
-		for _, it := range evicted {
-			if it.Release != nil {
-				it.Release()
-			}
-		}
+		r.notifyEvicted(context.Background(), in.SessionID, evicted)
 
 	} else if err := r.replyFlowQuestion(context.Background(), requestID, answers, in.FollowUp); err != nil {
-		return false, "question_store_unavailable"
+		if errors.Is(err, errDurableQuestionStore) {
+			return false, "question_store_unavailable"
+		}
+		return false, "question_not_pending"
 	}
 	delete(r.pending, in.SessionID)
 	// Only choice labels suppress duplicate legacy clicks. A custom answer

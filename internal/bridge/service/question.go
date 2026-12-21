@@ -349,6 +349,9 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 			r.mu.Lock()
 			if !guard.active {
 				r.mu.Unlock()
+				if bufferedItem.Failed != nil {
+					bufferedItem.Failed()
+				}
 				if bufferedItem.Release != nil {
 					bufferedItem.Release()
 				}

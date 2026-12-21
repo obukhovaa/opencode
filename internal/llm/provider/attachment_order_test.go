@@ -90,3 +90,26 @@ func TestLegacyAttachmentProviderPayloadParity(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiLegacyBlankTextPayloadParity(t *testing.T) {
+	for _, text := range []string{"", " ", "\n\t"} {
+		for _, withTextPart := range []bool{false, true} {
+			if !withTextPart && text != "" {
+				continue
+			}
+			var parts []message.ContentPart
+			if withTextPart {
+				parts = append(parts, message.TextContent{Text: text})
+			}
+			got, err := json.Marshal((&geminiClient{}).convertMessages([]message.Message{{Role: message.User, Parts: parts}}))
+			require.NoError(t, err)
+			wantPart := map[string]any{}
+			if text != "" {
+				wantPart["text"] = text
+			}
+			want, err := json.Marshal([]any{map[string]any{"role": "user", "parts": []any{wantPart}}})
+			require.NoError(t, err)
+			require.JSONEq(t, string(want), string(got))
+		}
+	}
+}
