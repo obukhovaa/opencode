@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/opencode-ai/opencode/internal/app"
+	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/inbox"
 	"github.com/stretchr/testify/require"
 	"strings"
@@ -86,13 +87,23 @@ func TestAttachmentDeliveryEventsNeverEchoDerivedIDsWithoutSource(t *testing.T) 
 	s, _, ad, _ := newInboxTestService(t, false)
 	origin, err := json.Marshal(extPeer)
 	require.NoError(t, err)
-	s.sessionFlows = &testSessionFlows{}
+	controller := &testSessionFlows{}
+	s.sessionFlows = controller
 	messages := []app.FlowSteeringMessage{}
 	for _, id := range []string{"att-file", "rb-request", "answer-files-answer"} {
-		messages = append(messages, app.FlowSteeringMessage{ID: id, Origin: origin})
+		messages = append(messages, app.FlowSteeringMessage{ID: id, Origin: origin, AttachmentDigest: "stored-file-digest"})
 	}
 	messages = append(messages, app.FlowSteeringMessage{ID: "att-correlated", SourceID: "original", Origin: origin}, app.FlowSteeringMessage{ID: "legacy-text", Origin: origin})
+	legacy := bridge.Inbound{Peer: extPeer, Messages: []bridge.InboundMessage{{ID: "att-user-chosen", Text: "a"}, {ID: "rb-user", Text: "b"}, {ID: "answer-files-user", Text: "c"}}}
+	controller.run.Status = "running"
+	require.True(t, s.routeSessionFlowInput(context.Background(), "S1", legacy))
+	require.Len(t, controller.queued, 3)
+	for _, item := range controller.queued {
+		require.Empty(t, item.SourceID)
+		require.Empty(t, item.AttachmentDigest)
+	}
+	messages = append(messages, controller.queued...)
 	s.deliverSessionFlowEvent(context.Background(), app.FlowRunEvent{ID: "event", RunID: "run", ConversationID: "S1", Type: "session.flow.messages.delivered", Messages: messages})
 	require.Len(t, ad.Acks(), 1)
-	require.Equal(t, []string{"original", "legacy-text"}, ad.Acks()[0])
+	require.Equal(t, []string{"original", "legacy-text", "att-user-chosen", "rb-user", "answer-files-user"}, ad.Acks()[0])
 }

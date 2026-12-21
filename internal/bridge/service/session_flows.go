@@ -253,7 +253,8 @@ func (s *Service) deliverSessionFlowEvent(ctx context.Context, event app.FlowRun
 				var sender bridge.PeerRef
 				if json.Unmarshal(m.Origin, &sender) == nil && sender.Channel == peer.Channel && sender.Identity == peer.Identity && sender.PeerID == peer.PeerID && m.ID != "" {
 					id := m.ID
-					if m.SourceID == "" && (strings.HasPrefix(id, "att-") || strings.HasPrefix(id, "rb-") || strings.HasPrefix(id, "answer-files-")) {
+					// File provenance identifies generated rows; original text IDs have no reserved prefixes.
+					if m.SourceID == "" && (m.AttachmentDigest != "" || m.FollowUp || m.AddressedRequestID != "") {
 						continue
 					}
 					if m.SourceID != "" {
