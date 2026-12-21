@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	opencodedb "github.com/opencode-ai/opencode/internal/db"
 	mysqldb "github.com/opencode-ai/opencode/internal/db/mysql"
 )
 
@@ -21,29 +22,42 @@ type mysqlStore struct {
 	db      *sql.DB
 }
 
+// UpsertBinding runs the upsert and its read-back as one unit under
+// db.WithTxRetry: a concurrent write to the same bridge_sessions row (for
+// example a rewind arriving while the agent is mid-turn) can make InnoDB abort
+// either statement with a deadlock (1213) or lock-wait timeout (1205). The
+// upsert is idempotent (ON DUPLICATE KEY UPDATE with the same values), so
+// re-running both statements on a retryable error is safe.
 func (s *mysqlStore) UpsertBinding(ctx context.Context, b Binding) (Binding, error) {
-	_, err := s.queries.UpsertBridgeSession(ctx, mysqldb.UpsertBridgeSessionParams{
-		ProjectID:     b.ProjectID,
-		Channel:       b.Channel,
-		IdentityID:    b.IdentityID,
-		PeerID:        b.PeerID,
-		SessionID:     nullString(b.SessionID),
-		MentionHandle: nullString(b.MentionHandle),
-	})
 	key := bindingKey(b.ProjectID, b.Channel, b.IdentityID, b.PeerID)
-	if err != nil {
-		return Binding{}, errWithContext("UpsertBinding", key, err)
-	}
-	row, err := s.queries.GetBridgeSession(ctx, mysqldb.GetBridgeSessionParams{
-		ProjectID:  b.ProjectID,
-		Channel:    b.Channel,
-		IdentityID: b.IdentityID,
-		PeerID:     b.PeerID,
+	var out Binding
+	err := opencodedb.WithTxRetry(ctx, func() error {
+		if _, err := s.queries.UpsertBridgeSession(ctx, mysqldb.UpsertBridgeSessionParams{
+			ProjectID:     b.ProjectID,
+			Channel:       b.Channel,
+			IdentityID:    b.IdentityID,
+			PeerID:        b.PeerID,
+			SessionID:     nullString(b.SessionID),
+			MentionHandle: nullString(b.MentionHandle),
+		}); err != nil {
+			return errWithContext("UpsertBinding", key, err)
+		}
+		row, err := s.queries.GetBridgeSession(ctx, mysqldb.GetBridgeSessionParams{
+			ProjectID:  b.ProjectID,
+			Channel:    b.Channel,
+			IdentityID: b.IdentityID,
+			PeerID:     b.PeerID,
+		})
+		if err != nil {
+			return errWithContext("UpsertBinding/Get", key, err)
+		}
+		out = bindingFromMySQL(row)
+		return nil
 	})
 	if err != nil {
-		return Binding{}, errWithContext("UpsertBinding/Get", key, err)
+		return Binding{}, err
 	}
-	return bindingFromMySQL(row), nil
+	return out, nil
 }
 
 func (s *mysqlStore) GetBinding(ctx context.Context, projectID, channel, identityID, peerID string) (Binding, error) {
