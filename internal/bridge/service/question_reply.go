@@ -146,7 +146,7 @@ func (r *QuestionRouter) replyRequest(requestID string, in questionReplyInput) (
 		r.notifyEvicted(context.Background(), in.SessionID, evicted)
 
 	} else if err := r.replyFlowQuestion(context.Background(), requestID, answers, in.FollowUp); err != nil {
-		if errors.Is(err, errDurableQuestionStore) {
+		if in.FollowUp != nil && len(in.FollowUp.Attachments) > 0 && errors.Is(err, errDurableQuestionStore) {
 			return false, "question_store_unavailable"
 		}
 		return false, "question_not_pending"
