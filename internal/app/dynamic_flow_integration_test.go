@@ -16,6 +16,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/contextfile"
 	"github.com/opencode-ai/opencode/internal/db"
+	"github.com/opencode-ai/opencode/internal/db/dbtest"
 	"github.com/opencode-ai/opencode/internal/flow"
 	agentpkg "github.com/opencode-ai/opencode/internal/llm/agent"
 	"github.com/opencode-ai/opencode/internal/llm/tools"
@@ -23,7 +24,6 @@ import (
 	"github.com/opencode-ai/opencode/internal/permission"
 	"github.com/opencode-ai/opencode/internal/question"
 	"github.com/opencode-ai/opencode/internal/session"
-	"github.com/pressly/goose/v3"
 )
 
 type workflowRegistry struct{ registry.Registry }
@@ -118,18 +118,7 @@ func TestDynamicFlowLifecycleIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	database, err := db.NewSQLiteProvider(filepath.Join(home, "db")).Connect()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	goose.SetBaseFS(db.FS)
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.Up(database, "migrations/sqlite"); err != nil {
-		t.Fatal(err)
-	}
+	_, database := dbtest.Open(t)
 	q := db.NewQuerier(database)
 	sessions := session.NewService(q, "workflow-test")
 	messages := message.NewService(q, database)
@@ -176,7 +165,7 @@ func TestDynamicFlowLifecycleIntegration(t *testing.T) {
 	if snap.Status == "completed" {
 		t.Fatalf("cancelled flow completed: %+v", snap)
 	}
-	// Rebuild the App to exercise recovery from persisted manifest and SQLite,
+	// Rebuild the App to exercise recovery from persisted manifest and session storage,
 	// with no in-memory run or regenerated plan.
 	recovered := &App{ctx: ctx, Sessions: session.NewService(q, "workflow-test"), Messages: messages, Registry: workflowRegistry{}, PrimaryAgents: a.PrimaryAgents, PrimaryAgentKeys: a.PrimaryAgentKeys, flowQuery: q}
 	recovered.Flows = flow.NewService(recovered.Sessions, messages, q, permission.NewPermissionService(), workflowFactory{agent: actor})

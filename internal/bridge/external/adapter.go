@@ -402,6 +402,49 @@ func (a *Adapter) SendDelivered(ctx context.Context, peer bridge.PeerRef, messag
 	return nil
 }
 
+// Compile-time assertion: Adapter implements bridge.TurnStopNotifier. The
+// bridge service finds it by type assertion, so a signature drift would
+// otherwise silently stop the stopped frame.
+var _ bridge.TurnStopNotifier = (*Adapter)(nil)
+
+// SendStopped implements bridge.TurnStopNotifier. Builds a "stopped" relay
+// frame naming the stop request, its outcome and the inbound message ids it
+// dropped, so the peer can settle the turn it asked to stop. It carries no
+// text.
+func (a *Adapter) SendStopped(ctx context.Context, peer bridge.PeerRef, requestID, outcome string, droppedMessageIDs []string) error {
+	if a.disabled {
+		return a.errDisabled()
+	}
+	if requestID == "" {
+		return errors.New("bridge/external: SendStopped requires a request id")
+	}
+
+	sessionID, ok := bridge.SessionIDFromContext(ctx)
+	if !ok {
+		logging.Debug("bridge/external: SendStopped called with no sessionId on context — relaying with empty sessionId",
+			"identity", a.identityID)
+	}
+
+	frame := relayFrame{
+		JobID:     a.currentJobID(),
+		Peer:      peer,
+		SessionID: sessionID,
+		Kind:      relayKindStopped,
+		Stopped: &relayStopped{
+			RequestID:         requestID,
+			Outcome:           outcome,
+			DroppedMessageIDs: append([]string{}, droppedMessageIDs...),
+		},
+		TS: nowUnixMilli(),
+	}
+
+	if err := a.postRelay(ctx, frame); err != nil {
+		a.recordFailure(err)
+		return err
+	}
+	return nil
+}
+
 // recordFailure updates lastFailureAt / lastError without changing the
 // adapter's disabled/running status — per-send delivery failures don't
 // degrade the adapter as a whole (mirrors mattermost.Adapter.recordFailure).

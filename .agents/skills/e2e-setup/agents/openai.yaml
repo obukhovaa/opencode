@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenCode E2E Setup"
+  short_description: "Configure and run isolated OpenCode E2E tests"
+  default_prompt: "Use $e2e-setup to configure the provider and run the OpenCode E2E suite."

@@ -1,22 +1,23 @@
 package page
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
-	"github.com/opencode-ai/opencode/internal/app"
-	"github.com/opencode-ai/opencode/internal/config"
-	"github.com/opencode-ai/opencode/internal/db"
-	"github.com/opencode-ai/opencode/internal/message"
-	"github.com/opencode-ai/opencode/internal/session"
-	"github.com/opencode-ai/opencode/internal/task"
-	"github.com/opencode-ai/opencode/internal/tui/components/chat"
-	"github.com/pressly/goose/v3"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/opencode-ai/opencode/internal/app"
+	"github.com/opencode-ai/opencode/internal/config"
+	"github.com/opencode-ai/opencode/internal/db"
+	"github.com/opencode-ai/opencode/internal/db/dbtest"
+	"github.com/opencode-ai/opencode/internal/message"
+	"github.com/opencode-ai/opencode/internal/session"
 	"github.com/opencode-ai/opencode/internal/slashcmd"
+	"github.com/opencode-ai/opencode/internal/task"
+	"github.com/opencode-ai/opencode/internal/tui/components/chat"
 	"github.com/opencode-ai/opencode/internal/tui/components/dialog"
 )
 
@@ -48,18 +49,7 @@ func TestActivityLifecycleIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	database, err := db.NewSQLiteProvider(t.TempDir()).Connect()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	goose.SetBaseFS(db.FS)
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.Up(database, "migrations/sqlite"); err != nil {
-		t.Fatal(err)
-	}
+	_, database := dbtest.Open(t)
 	q := db.NewQuerier(database)
 	sessions := session.NewService(q, "activities")
 	messages := message.NewService(q, database)

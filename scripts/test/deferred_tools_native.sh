@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # deferred_tools_native.sh — live e2e for the deferred-tools NATIVE path
-# (Anthropic server-side tool search) through the real opencode binary and
-# the ambient provider config in ~/.opencode.json — the same setup the grep
-# e2e uses. No dedicated API key: it rides whatever Claude provider the
-# user already has configured (e.g. the LiteLLM proxy).
+# (Anthropic server-side tool search) using the live E2E profile.
 #
 # It defers the builtin `ls` tool for the coder agent, then asks the model
 # to list files. On the native path `ls` ships with `defer_loading: true`
@@ -15,38 +12,19 @@
 #   - the request carries `defer_loading` and the server tool-search tool
 #   - the model's answer reports the correct file listing
 #
-# SKIPs (does not fail) when ~/.opencode.json is absent so CI without the
-# proxy config stays green. Override the model with OPENCODE_TEST_MODEL
-# (must be a Claude model on anthropic/vertexai/bedrock — SupportsToolSearch).
+# Requires a Claude model supporting native tool search.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -u
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
 PASS=0; FAIL=0; SKIP=0
 log_pass() { PASS=$((PASS+1)); printf "${GREEN}PASS${NC}  %s\n" "$1"; }
 log_fail() { FAIL=$((FAIL+1)); printf "${RED}FAIL${NC}  %s (%s)\n" "$1" "${2:-}"; }
-log_skip() { SKIP=$((SKIP+1)); printf "${YELLOW}SKIP${NC}  %s (%s)\n" "$1" "$2"; }
-
-MODEL="${OPENCODE_TEST_MODEL:-vertexai.claude-sonnet-4-6}"
-
-echo "── deferred_tools_native.sh (native path, live) ──"
-if [ ! -f "$HOME/.opencode.json" ]; then
-  log_skip "native deferred-tools e2e" "no ~/.opencode.json provider config"
-  printf "Results: %d passed, %d failed, %d skipped\n" "$PASS" "$FAIL" "$SKIP"
-  exit 0
-fi
-
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+MODEL="$OPENCODE_TEST_MODEL"
+BIN="$1"
 WORKDIR="$(mktemp -d)"
 DATA="$WORKDIR/data"
-BIN="$WORKDIR/opencode"
 trap 'rm -rf "$WORKDIR"' EXIT
-
-echo "Building opencode …"
-if ! (cd "$ROOT" && go build -o "$BIN" .); then
-  log_fail "build opencode"
-  printf "Results: %d passed, %d failed, %d skipped\n" "$PASS" "$FAIL" "$SKIP"
-  exit 1
-fi
 
 FX="$WORKDIR/fx"
 mkdir -p "$FX"
@@ -56,7 +34,7 @@ cat > "$FX/.opencode.json" <<EOF
   "data": { "directory": "$DATA" },
   "agents": {
     "coder": {
-      "model": "$MODEL",
+      "allowTools": ["ls", "toolsearch"],
       "maxTokens": 8000,
       "maxTurns": 6,
       "deferredTools": { "ls": true }

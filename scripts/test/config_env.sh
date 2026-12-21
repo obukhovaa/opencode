@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Hermetic process e2e: global + project JSON -> Viper -> native Kimi HTTP
 # request -> typed config writeback, using only an in-process HTTP fixture.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"

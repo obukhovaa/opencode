@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Real SQLite + flow engine + scripted agents; no provider credentials or network.
+# Real session storage + flow engine + scripted agents; no provider credentials or network.
 # Build before isolating HOME so Go retains its normal module/build caches.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SANDBOX="$(mktemp -d)"

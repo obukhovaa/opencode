@@ -6,6 +6,7 @@
 # Usage:  ./scripts/test/serve.sh [path-to-binary]
 #   If a binary path is given it is used as-is; otherwise a fresh build is done.
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── colours / helpers ────────────────────────────────────────────────
@@ -58,9 +59,11 @@ trap cleanup EXIT
 # ── minimal project config ──────────────────────────────────────────
 cat > "$WORKDIR/.opencode.json" << 'EOF'
 {
+  "providers": {"anthropic": {"apiKey": "fixture", "baseURL": "http://127.0.0.1:1"}},
+  "router": {"questionMode": "interactive"},
   "agents": {
     "coder": {
-      "model": "anthropic.claude-sonnet-4-6",
+      "model": "claude-5.5-sonnet",
       "maxTokens": 1000
     }
   }
@@ -78,27 +81,22 @@ echo "Workdir:  $WORKDIR"
 echo ""
 
 # ── start server ────────────────────────────────────────────────────
-(cd "$WORKDIR" && OPENCODE_ENABLE_QUESTION_TOOL=1 exec "$BIN" serve --port "$PORT" --hostname 127.0.0.1) 2>"$WORKDIR/server.log" &
-SERVER_PID=$!
-
-# Wait for server to be ready (up to 15s).
 BASE="http://127.0.0.1:$PORT"
-READY=false
-for i in $(seq 1 30); do
-    if curl -sf "$BASE/global/health" >/dev/null 2>&1; then
-        READY=true
-        break
-    fi
-    sleep 0.5
-done
-
-if [ "$READY" != true ]; then
-    printf "${RED}ERROR${NC}  Server did not become ready within 15s\n"
-    echo "Server log:"
-    cat "$WORKDIR/server.log"
+start_server() {
+    (cd "$WORKDIR" && OPENCODE_ENABLE_QUESTION_TOOL=1 exec "$BIN" serve --port "$PORT" --hostname 127.0.0.1) 2>"$WORKDIR/server.log" &
+    SERVER_PID=$!
+    for _ in $(seq 1 60); do
+        if curl -sf "$BASE/global/health" >/dev/null 2>&1; then
+            return
+        fi
+        sleep 0.25
+    done
+    echo "Server did not become ready within 15s" >&2
+    cat "$WORKDIR/server.log" >&2
     exit 1
-fi
+}
 
+start_server
 log_pass "server starts and becomes ready"
 
 # ── helper: HTTP request with response capture ──────────────────────
@@ -127,7 +125,7 @@ fi
 name="GET /session (empty list)"
 resp=$(api GET /session)
 count=$(echo "$resp" | jq 'length')
-if [ "$count" -ge 0 ]; then
+if [ "$count" -eq 0 ]; then
     log_pass "$name (count=$count)"
 else
     log_fail "$name" "expected array, got: $resp"
@@ -184,6 +182,19 @@ if [ "$kept_title" = "updated title" ]; then
     log_pass "$name"
 else
     log_fail "$name" "expected title to remain 'updated title', got: $resp"
+fi
+
+# Read the persisted title in a new process with the same project and DB.
+kill -INT "$SERVER_PID"
+wait "$SERVER_PID"
+SERVER_PID=""
+start_server
+name="session survives server restart ($OPENCODE_SESSION_PROVIDER_TYPE)"
+resp=$(api GET "/session/$session_id")
+if jq -e --arg id "$session_id" '.id == $id and .title == "updated title"' <<<"$resp" >/dev/null; then
+    log_pass "$name"
+else
+    log_fail "$name" "reopened session ID or title changed"
 fi
 
 # ── 7. Session status ───────────────────────────────────────────────

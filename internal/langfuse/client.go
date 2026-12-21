@@ -176,6 +176,35 @@ func (c *Client) Shutdown() {
 	}
 }
 
+// Langfuse v4 aggregates by the attributes on each observation. Capture
+// the identity once per trace, independently of input/output logging.
+func traceIdentity(params TraceParams) []attribute.KeyValue {
+	attrs := []attribute.KeyValue{attribute.String("langfuse.trace.name", params.Name)}
+	if params.SessionID != "" {
+		attrs = append(attrs, attribute.String("langfuse.session.id", params.SessionID))
+	}
+	if params.UserID != "" {
+		attrs = append(attrs, attribute.String("langfuse.user.id", params.UserID))
+	}
+	if len(params.Tags) > 0 {
+		attrs = append(attrs, attribute.StringSlice("langfuse.trace.tags", params.Tags))
+	}
+	if params.Release != "" {
+		attrs = append(attrs, attribute.String("langfuse.release", params.Release))
+	}
+	return attrs
+}
+
+// Only forward attribution metadata. Flow arguments can contain arbitrary
+// payloads, and run outcomes or token counts belong to their original span.
+func isAttributionKey(key string) bool {
+	switch key {
+	case "requester", "team", "flow_id", "flow_step_id", "flow_step_iteration":
+		return true
+	}
+	return false
+}
+
 // TraceStart begins a root span representing a Langfuse trace.
 // The returned context carries the root span for child span creation.
 // Call TraceEnd (or EndTrace) when the agent turn completes.
@@ -189,39 +218,33 @@ func (c *Client) TraceStart(ctx context.Context, params TraceParams) context.Con
 	// detached ctx (an async subagent, an auto-resumed subagent session, its
 	// title generation) has no parent trace to nest in or write over: OTel
 	// starts a new trace for it, and it is that trace's root.
-	isChild := params.IsChild && getRootSpan(ctx) != nil
+	root := rootFromContext(ctx)
+	isChild := params.IsChild && root.span != nil
+	if !isChild {
+		root = rootSpan{observationAttrs: traceIdentity(params)}
+	}
+	root.isChild = isChild
 
-	var attrs []attribute.KeyValue
+	// Use a separate slice for local attributes. Nested calls can share
+	// the parent's attribution concurrently, including its trace name.
+	attrs := make([]attribute.KeyValue, 0, len(root.observationAttrs)+len(params.Metadata)+2)
+	attrs = append(attrs, root.observationAttrs...)
 	if isChild {
-		// Child spans (subagents) are observations within the parent trace.
-		// Do NOT set langfuse.trace.name — it would overwrite the parent trace's name.
-		attrs = []attribute.KeyValue{
-			attribute.String("langfuse.observation.type", "span"),
-		}
-	} else {
-		// Root spans define a new Langfuse trace.
-		attrs = []attribute.KeyValue{
-			attribute.String("langfuse.trace.name", params.Name),
-		}
-	}
-	if params.SessionID != "" {
-		attrs = append(attrs, attribute.String("langfuse.session.id", params.SessionID))
-	}
-	if params.UserID != "" {
-		attrs = append(attrs, attribute.String("langfuse.user.id", params.UserID))
-	}
-	if len(params.Tags) > 0 {
-		attrs = append(attrs, attribute.StringSlice("langfuse.trace.tags", params.Tags))
-	}
-	if params.Release != "" {
-		attrs = append(attrs, attribute.String("langfuse.release", params.Release))
+		attrs = append(attrs, attribute.String("langfuse.observation.type", "span"))
 	}
 	// A child's metadata (its agent_id, session_id, model_id,
 	// parent_session_id, requester, ...) describes the subagent run, not the
 	// trace: written at trace level it would overwrite the parent's keys.
 	metaPrefix := metadataPrefix(isChild)
+	if params.MetadataNamespace != "" {
+		metaPrefix += params.MetadataNamespace + "."
+	}
 	for k, v := range params.Metadata {
-		attrs = append(attrs, attribute.String(metaPrefix+k, redactString(fmt.Sprint(v))))
+		kv := attribute.String(metaPrefix+k, redactString(fmt.Sprint(v)))
+		attrs = append(attrs, kv)
+		if !isChild && isAttributionKey(k) {
+			root.observationAttrs = append(root.observationAttrs, kv)
+		}
 	}
 	if params.Input != nil {
 		// On a child trace the trace-level input belongs to the parent;
@@ -237,16 +260,31 @@ func (c *Client) TraceStart(ctx context.Context, params TraceParams) context.Con
 	if !isChild {
 		opts = append(opts, trace.WithNewRoot())
 	}
-	ctx, span := c.tracer.Start(ctx, params.Name, opts...)
-	return withRootSpan(ctx, span, isChild)
+	ctx, root.span = c.tracer.Start(ctx, params.Name, opts...)
+	return context.WithValue(ctx, rootSpanKey, root)
 }
 
 // TraceEnd ends the root trace span stored in context.
 // No-op if context has no root span.
 func (c *Client) TraceEnd(ctx context.Context) {
-	if span := getRootSpan(ctx); span != nil {
+	if span := rootFromContext(ctx).span; span != nil {
 		span.End()
 	}
+}
+
+// An explicit tool parent wins for both span ancestry and attribution.
+// Keep usage, cost and content on the observation that produced them.
+func (c *Client) startObservation(ctx context.Context, name string, parent *Span, attrs []attribute.KeyValue) *Span {
+	root := rootFromContext(ctx)
+	ancestor, attribution := root.span, root.observationAttrs
+	if parent != nil {
+		ancestor, attribution = parent.span, parent.attribution
+	}
+	if ancestor != nil {
+		ctx = trace.ContextWithSpan(ctx, ancestor)
+	}
+	_, span := c.tracer.Start(ctx, name, trace.WithAttributes(attribution...), trace.WithAttributes(attrs...))
+	return &Span{span: span, attribution: attribution}
 }
 
 // GenerationStart begins a generation observation as a child of the root trace span.
@@ -254,12 +292,6 @@ func (c *Client) TraceEnd(ctx context.Context) {
 func (c *Client) GenerationStart(ctx context.Context, params GenerationParams) *Span {
 	if !c.Enabled() {
 		return nil
-	}
-
-	// Always parent to root span so generations are siblings, not nested
-	parentCtx := ctx
-	if root := getRootSpan(ctx); root != nil {
-		parentCtx = trace.ContextWithSpan(ctx, root)
 	}
 
 	attrs := []attribute.KeyValue{
@@ -276,8 +308,7 @@ func (c *Client) GenerationStart(ctx context.Context, params GenerationParams) *
 		attrs = append(attrs, attribute.String("langfuse.observation.metadata."+k, redactString(fmt.Sprint(v))))
 	}
 
-	_, span := c.tracer.Start(parentCtx, params.Name, trace.WithAttributes(attrs...))
-	return &Span{span: span}
+	return c.startObservation(ctx, params.Name, nil, attrs)
 }
 
 // ToolStart begins a tool call observation under an explicit parent or the root trace span.
@@ -287,13 +318,6 @@ func (c *Client) ToolStart(ctx context.Context, params ToolParams) *Span {
 		return nil
 	}
 
-	parentCtx := ctx
-	if params.Parent != nil {
-		parentCtx = trace.ContextWithSpan(ctx, params.Parent.span)
-	} else if root := getRootSpan(ctx); root != nil {
-		parentCtx = trace.ContextWithSpan(ctx, root)
-	}
-
 	attrs := []attribute.KeyValue{
 		attribute.String("langfuse.observation.type", "tool"),
 	}
@@ -301,8 +325,7 @@ func (c *Client) ToolStart(ctx context.Context, params ToolParams) *Span {
 		attrs = append(attrs, attribute.String("langfuse.observation.input", payload(params.Input, maxIOSize)))
 	}
 
-	_, span := c.tracer.Start(parentCtx, params.Name, trace.WithAttributes(attrs...))
-	return &Span{span: span}
+	return c.startObservation(ctx, params.Name, params.Parent, attrs)
 }
 
 // BackgroundWaitStart records time spent waiting between model calls. It is a
@@ -310,9 +333,6 @@ func (c *Client) ToolStart(ctx context.Context, params ToolParams) *Span {
 func (c *Client) BackgroundWaitStart(ctx context.Context, params BackgroundWaitParams) *Span {
 	if !c.Enabled() {
 		return nil
-	}
-	if root := getRootSpan(ctx); root != nil {
-		ctx = trace.ContextWithSpan(ctx, root)
 	}
 	attrs := []attribute.KeyValue{
 		attribute.String("langfuse.observation.type", "span"),
@@ -323,8 +343,7 @@ func (c *Client) BackgroundWaitStart(ctx context.Context, params BackgroundWaitP
 	for _, kind := range []string{"task", "bash", "monitor"} {
 		attrs = append(attrs, attribute.Int("langfuse.observation.metadata.pending_"+kind, params.PendingKinds[kind]))
 	}
-	_, span := c.tracer.Start(ctx, "background_wait", trace.WithAttributes(attrs...))
-	return &Span{span: span}
+	return c.startObservation(ctx, "background_wait", nil, attrs)
 }
 
 // Nop returns a disabled client that discards all events.
@@ -358,7 +377,7 @@ func ShutdownGlobal() {
 // EndTrace is a convenience function that ends the root trace span in context.
 // Safe to call even when Langfuse is not initialized or context has no span.
 func EndTrace(ctx context.Context) {
-	if span := getRootSpan(ctx); span != nil {
+	if span := rootFromContext(ctx).span; span != nil {
 		span.End()
 	}
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify that the release hook cannot redirect a test's Git sandbox into the
 # repository being pushed. Use a fake build and one probe, not recursive E2Es.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 export LC_ALL=C
 
@@ -13,12 +14,14 @@ done < <(git rev-parse --local-env-vars)
 
 mkdir -p "$WORK/repo/.githooks" "$WORK/repo/scripts/test" "$WORK/bin"
 cp "$ROOT/.githooks/pre-push" "$WORK/repo/.githooks/pre-push"
+cp -R "$ROOT/scripts/e2e" "$WORK/repo/scripts/"
 git -C "$WORK/repo" init -q
 git -C "$WORK/repo" remote add origin https://example.invalid/parent.git
 
 cat > "$WORK/bin/go" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == env ]]; then exec "$REAL_GO" "$@"; fi
 [[ "$1" == build && "$2" == -o ]]
 printf '#!/usr/bin/env bash\nexit 0\n' > "$3"
 chmod +x "$3"
@@ -47,7 +50,7 @@ chmod +x "$WORK/bin/go" "$WORK/repo/scripts/test/probe.sh"
             printf 'refs/heads/main %040d refs/heads/main %040d\n' 1 0
         done
     } |
-    env PATH="$WORK/bin:$PATH" GIT_DIR="$WORK/repo/.git" \
+    env REAL_GO="$(command -v go)" PATH="$WORK/bin:$PATH" GIT_DIR="$WORK/repo/.git" \
         GIT_WORK_TREE="$WORK/repo" GIT_COMMON_DIR="$WORK/repo/.git" \
         GIT_INDEX_FILE="$WORK/repo/.git/index" \
         bash .githooks/pre-push origin https://example.invalid/parent.git)

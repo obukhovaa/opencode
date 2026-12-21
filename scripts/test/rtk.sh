@@ -16,6 +16,7 @@
 #     brew install rtk        # macOS
 #     curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 # ── colours / counters ───────────────────────────────────────────────

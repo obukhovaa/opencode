@@ -67,10 +67,18 @@ func (s *Service) cancelSession(sessionID string) cancelOutcome {
 // number of user messages dropped; a dropped heartbeat turn releases its
 // claim so the next beat can be queued.
 func (d *sessionDispatch) abortQueued() int {
+	n, _ := d.abortQueuedIDs()
+	return n
+}
+
+// abortQueuedIDs is abortQueued that also returns the ids of the message
+// batches the dropped inbounds were joined from (bridge.Inbound.MessageIDs).
+func (d *sessionDispatch) abortQueuedIDs() (int, []string) {
 	d.abortEpoch.Add(1)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	n := 0
+	var ids []string
 	count := func(in bridge.Inbound) {
 		daemonmode.Process.Done()
 		if in.Heartbeat != nil {
@@ -78,6 +86,7 @@ func (d *sessionDispatch) abortQueued() int {
 			return
 		}
 		n++
+		ids = append(ids, in.MessageIDs...)
 	}
 	for _, in := range d.overflow {
 		count(in)
@@ -85,14 +94,14 @@ func (d *sessionDispatch) abortQueued() int {
 	d.overflow = nil
 	if d.stop.Load() {
 		// close() drained and closed d.inbound under mu.
-		return n
+		return n, ids
 	}
 	for {
 		select {
 		case in := <-d.inbound:
 			count(in)
 		default:
-			return n
+			return n, ids
 		}
 	}
 }

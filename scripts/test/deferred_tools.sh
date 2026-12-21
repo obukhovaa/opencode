@@ -4,6 +4,7 @@
 # OpenAI-compatible server records each request's tools array, asserting the
 # wire contract (omission before activation, toolsearch presence,
 # append-after-prefix activation, no-deferral bypass identity).
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -u
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"sort"
 	"sync"
 
@@ -11,7 +12,7 @@ import (
 // agent.Service instance — primary agents, per-step flow agents, task
 // subagent instances — claims a session's slot here before starting a Run,
 // so the one-Run-per-session invariant holds across instances, not just
-// within one. Values are either a context.CancelFunc (a live Run's cancel)
+// within one. Values are either a *runSlot (a live Run)
 // or cronLock (the cron scheduler's synthetic-commit lock).
 //
 // Rationale: the per-instance activeRequests map used to be the only
@@ -24,7 +25,25 @@ import (
 // instance-scoped concerns (Cancel bookkeeping, IsBusy, summarize slots);
 // mutual exclusion lives here.
 var globalSessionSlots sync.Map
+
 var toolPolicyMu sync.Mutex
+
+// Publish the cancellation cause and completion signal atomically with
+// admission. Neither may follow the session ID into its next turn.
+type runSlot struct {
+	cancel context.CancelCauseFunc
+	done   chan struct{}
+}
+
+// CurrentRun returns handles for just the turn owning sessionID at lookup,
+// including when it runs on another agent. Idle and cron slots return nils.
+func (a *agent) CurrentRun(sessionID string) (context.CancelCauseFunc, <-chan struct{}) {
+	holder, _ := globalSessionSlots.Load(sessionID)
+	if run, ok := holder.(*runSlot); ok {
+		return run.cancel, run.done
+	}
+	return nil, nil
+}
 
 // SessionBusy reports whether any agent instance currently holds the
 // session's run slot (an in-flight Run or the cron scheduler's lock).
@@ -57,8 +76,11 @@ func acquireSessionSlot(sessionID string, holder any) bool {
 func releaseSessionSlot(sessionID string) { releaseSessionSlotThen(sessionID, nil) }
 
 func releaseSessionSlotThen(sessionID string, after func()) {
-	if _, held := globalSessionSlots.LoadAndDelete(sessionID); held {
+	if holder, held := globalSessionSlots.LoadAndDelete(sessionID); held {
 		defer daemonmode.Process.Done()
+		if run, ok := holder.(*runSlot); ok {
+			close(run.done)
+		}
 	}
 	// The session is free for an auto-resume but its previous admission
 	// still keeps the daemon running until the successor is admitted.

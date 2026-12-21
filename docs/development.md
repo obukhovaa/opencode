@@ -27,12 +27,40 @@ Changing a field in `.opencode.json` means regenerating the schema: `make schema
 
 ### E2E and providers
 
-Live-model E2E scripts resolve providers from the global configuration the same
-way the binary does, so before `make test-e2e` make sure a provider is
-configured and reachable: either set the credentials your selected profile's
-`${...}` references expect, or point `OPENCODE_PROFILE` at a profile that has a
-working provider (see `docs/profiles.md`). Unresolvable required references
-abort the run naming the missing variable.
+Run `make test-e2e-offline` with no provider credentials for the local
+fixtures. Run `make test-e2e-live` for the three real API scripts or
+`make test-e2e` for both groups. The release tag hook runs both groups.
+
+By default, the runner executes shared checks once and tests session storage
+on **both SQLite and MySQL**. Each live script makes real requests on each
+backend. The MySQL pass requires local Docker and uses a fresh MySQL 8.0.39
+container with tmpfs storage, a random loopback port and one database per
+script. It ignores inherited DSNs, verifies migrations and removes the
+container on success or failure. No manual database setup is required.
+
+```bash
+make test-e2e-offline E2E_DB=sqlite  # no Docker or live provider
+make test-e2e-offline E2E_DB=mysql   # disposable MySQL, no live provider
+E2E_DB=both bash scripts/test/serve.sh
+```
+
+The flow, card and paging scripts use their MySQL storage suites on the
+MySQL pass. SQLite fixtures and rendering checks remain in the SQLite pass.
+The independent `make test-mysql` integration target still uses Compose on
+port 3307.
+
+Export `LLM_PROVIDER_API_KEY` and `LLM_PROVIDER_API_URL` (the provider base
+URL including the route, such as `https://gateway.example/bedrock`) in the
+calling shell or CI job. The default `OPENCODE_TEST_MODEL` is
+`bedrock.claude-sonnet-5-5`. The full suite needs image and PDF inputs,
+thinking replay and native tool search. Missing credentials fail the live
+and full targets before the build.
+
+Each script, even when launched directly, gets a private temporary home.
+The runner ignores personal profiles, global agents and memory settings.
+Only live scripts receive credentials and a generated `e2e` profile.
+See [e2e-setup](../.agents/skills/e2e-setup/SKILL.md) for direnv, CI,
+provider selection and per-test tool overrides.
 
 ## Docker
 

@@ -1,6 +1,6 @@
 // Command background-e2e is a black-box driver that exercises the
 // background-tasks subsystem end-to-end against a sandboxed data
-// directory and an in-process SQLite session. It mirrors the pattern of
+// directory and the selected session provider. It mirrors the pattern of
 // cmd/hooks-e2e: a small Go entry point invoked from a shell test that
 // produces deterministic JSON output for the script to inspect.
 //
@@ -38,10 +38,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	_ "github.com/ncruces/go-sqlite3/driver"
-	_ "github.com/ncruces/go-sqlite3/embed"
-	"github.com/pressly/goose/v3"
 
 	agentregistry "github.com/opencode-ai/opencode/internal/agent"
 	"github.com/opencode-ai/opencode/internal/config"
@@ -189,37 +185,20 @@ func main() {
 		die(fmt.Errorf("config.Load: %w", err))
 	}
 
-	dbPath := filepath.Join(dataDir, "test.db")
-	dsn := "file:" + dbPath
-	conn, err := sql.Open("sqlite3", dsn)
+	conn, err := opencodedb.Connect()
 	if err != nil {
 		die(err)
 	}
 	defer conn.Close()
-	if _, err := conn.Exec("PRAGMA foreign_keys = ON;"); err != nil {
-		die(err)
-	}
-	goose.SetBaseFS(opencodedb.FS)
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		die(err)
-	}
-	if err := goose.Up(conn, "migrations/sqlite"); err != nil {
-		die(err)
-	}
-	if _, err := conn.Exec(`
-		INSERT INTO sessions (id, project_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at)
-		VALUES ('SESS', 'proj', 't', 0, 0, 0, 0, strftime('%s','now'), strftime('%s','now'))
-	`); err != nil {
-		die(err)
-	}
-	if _, err := conn.Exec(`
-		INSERT INTO sessions (id, project_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at)
-		VALUES ('OTHER', 'proj', 't', 0, 0, 0, 0, strftime('%s','now'), strftime('%s','now'))
-	`); err != nil {
-		die(err)
-	}
-
 	q := opencodedb.NewQuerier(conn)
+	const monitorSession = "MONITOR"
+	for _, id := range []string{"SESS", "OTHER", monitorSession} {
+		if _, err := q.CreateSession(context.Background(), opencodedb.CreateSessionParams{
+			ID: id, ProjectID: sql.NullString{String: "proj", Valid: true}, Title: id,
+		}); err != nil {
+			die(err)
+		}
+	}
 	messages := message.NewService(q, conn)
 
 	perm := permission.NewPermissionService()
@@ -334,13 +313,6 @@ func main() {
 	// Isolate this session so an earlier bash/taskstop report cannot wake
 	// this watch. Subscribe before spawn: even a fast first event must not
 	// be lost. The shell cannot exit until we explicitly release it.
-	const monitorSession = "MONITOR"
-	if _, err := conn.Exec(`
-		INSERT INTO sessions (id, project_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at)
-		VALUES ('MONITOR', 'proj', 'monitor wake', 0, 0, 0, 0, strftime('%s','now'), strftime('%s','now'))
-	`); err != nil {
-		die(err)
-	}
 	perm.AutoApproveSession(monitorSession)
 	monitorCtx := context.WithValue(ctx, tools.SessionIDContextKey, monitorSession)
 	releasePath := filepath.Join(abs, ".monitor-release")
@@ -375,7 +347,7 @@ func main() {
 				res.MonitorWakeBeforeExit = tk.State() == task.StateRunning && !tk.Notified.Load()
 			}
 			// Read once, immediately after wake. Retrying would hide a
-			// notification sent before the SQLite transaction commits.
+			// notification sent before the database transaction commits.
 			msgs, err := messages.List(monitorCtx, monitorSession)
 			if err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("monitor wake read: %v", err))

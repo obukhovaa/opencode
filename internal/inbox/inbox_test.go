@@ -134,6 +134,54 @@ func TestBox_DeliveredFiresHookUntilClear(t *testing.T) {
 	}
 }
 
+func TestBox_DropKeepsHookAndWatch(t *testing.T) {
+	b := New(0)
+	var acked []string
+	hook := func(_ string, items []Item) {
+		for _, it := range items {
+			acked = append(acked, it.ID)
+		}
+	}
+	b.Push("s", hook, Item{ID: "a", Text: "x"}, Item{ID: "b", Text: "y"})
+	b.Push("other", nil, Item{ID: "o"})
+	watch := b.Watch("s")
+
+	dropped := b.Drop("s")
+	if got := texts(dropped); !reflect.DeepEqual(got, []string{"x", "y"}) {
+		t.Fatalf("Drop returned %v", got)
+	}
+	if b.Len("s") != 0 {
+		t.Fatal("queue not empty after Drop")
+	}
+	if b.Len("other") != 1 {
+		t.Fatal("Drop touched another session")
+	}
+	b.Delivered("s", nil)
+	if len(acked) != 0 {
+		t.Fatalf("dropped input was acknowledged: %v", acked)
+	}
+	if b.Drop("s") != nil {
+		t.Fatal("Drop of an empty queue returned items")
+	}
+
+	// The watch is still the one registered before the drop, and a new push
+	// wakes it and is drained and acknowledged through the same hook.
+	b.Push("s", nil, Item{ID: "c", Text: "z"})
+	select {
+	case <-watch:
+	default:
+		t.Fatal("Push after Drop did not wake the existing watch")
+	}
+	items := b.DrainAll("s")
+	if len(items) != 1 || items[0].ID != "c" {
+		t.Fatalf("drained %v after Drop", items)
+	}
+	b.Delivered("s", items)
+	if !reflect.DeepEqual(acked, []string{"c"}) {
+		t.Fatalf("hook acked %v, want [c]", acked)
+	}
+}
+
 func TestBox_Any(t *testing.T) {
 	b := New(0)
 	b.Push("s", nil, Item{Text: "plain"}, Item{ID: "x", Text: "queued"})

@@ -22,6 +22,7 @@
 #
 # Usage: ./scripts/test/memory.sh
 
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'

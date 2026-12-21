@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # E2E: tools list/serve need no runtime credentials, but retain CLI policy.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORKDIR="$(mktemp -d)"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Local HTTP providers, SQLite restart and real shell output; no model service.
+# Local HTTP providers, session storage restart and real shell output; no model service.
+source "$(dirname "$0")/../e2e/enter.sh" || exit 1
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

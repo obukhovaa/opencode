@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	agentpkg "github.com/opencode-ai/opencode/internal/llm/agent"
-	"github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/logging"
 	"github.com/opencode-ai/opencode/internal/message"
 	"github.com/opencode-ai/opencode/internal/pubsub"
@@ -256,64 +255,18 @@ func (s *service) retryStructOutputTurn(
 	step Step,
 	onStarted func(),
 ) (agentpkg.AgentEvent, bool) {
-	// The main loop's step-scoped ctx was cancelled on its way out; derive a
-	// fresh one so the re-prompt gets a real budget. ctx already carries the
-	// flow telemetry values set in runStep.
-	base, cancel := stepCtx(ctx, step)
-	defer cancel()
-	retryCtx := context.WithValue(base, tools.StepScopedContextKey, base)
-
 	runOpts := agentpkg.RunOptions{NonInteractive: true}
 	if step.Compact != nil && step.Compact.Threshold > 0 {
 		runOpts.CompactionThreshold = step.Compact.Threshold
 	}
 
-	// The session's run slot lives in the PROCESS-GLOBAL ledger
-	// (internal/llm/agent/session_locks.go). RunWith releases it in the
-	// outermost defer of its run goroutine — which runs after the terminal
-	// event has already been delivered — so an immediate call here can still
-	// observe ErrSessionBusy from the turn we just consumed. That window is
-	// microseconds (the remaining defers are a cancel and two map deletes),
-	// which is what this short budget is sized for.
-	//
-	// Post-GENAI-239 the ledger is process-wide, so ErrSessionBusy can in
-	// principle also come from a FOREIGN holder — a cron synthetic-commit
-	// lock, a bridge-dispatched run, an auto-resume. This budget is
-	// deliberately hopeless against those (they last minutes): the right
-	// outcome there is to give up fast and leave the re-prompt unspent, which
-	// is what onStarted guarantees. The one holder that used to make this
-	// realistic — auto-resume grabbing the session between the step's run and
-	// this call — can no longer happen: tasks spawned under a step-scoped ctx
-	// are flow-owned and never auto-resume, and the ctx built below carries
-	// that same step scope.
-	var (
-		done <-chan agentpkg.AgentEvent
-		err  error
-	)
-	for attempt := 0; attempt < 6; attempt++ {
-		done, err = agentSvc.RunWith(retryCtx, sessionID, structOutputRetryPrompt(step), step.MaxTurns, runOpts)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, agentpkg.ErrSessionBusy) {
-			logging.Warn("struct_output re-prompt failed to start", "step", step.ID, "error", err)
-			return agentpkg.AgentEvent{}, false
-		}
-		select {
-		case <-ctx.Done():
-			return agentpkg.AgentEvent{}, false
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	// The re-prompt is an interactive turn too. A stop during it must wait
+	// for new input, without spending another re-prompt or using partial prose.
+	ev, err := s.runStepTurns(ctx, step, agentSvc, sessionID, structOutputRetryPrompt(step), runOpts, onStarted)
 	if err != nil {
-		logging.Warn("struct_output re-prompt still session-busy after retries", "step", step.ID)
+		logging.Warn("struct_output re-prompt failed to start", "step", step.ID, "error", err)
 		return agentpkg.AgentEvent{}, false
 	}
-	if onStarted != nil {
-		onStarted()
-	}
-
-	ev := <-done
 	if ev.Type == agentpkg.AgentEventTypeError {
 		logging.Warn("struct_output re-prompt errored", "step", step.ID, "error", ev.Error)
 		return agentpkg.AgentEvent{}, false

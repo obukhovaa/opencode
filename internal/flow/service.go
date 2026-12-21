@@ -1220,15 +1220,11 @@ func (s *service) runStep(
 			//
 			// stepCtx applies the precedence chain:
 			//   Step.Timeout > OPENCODE_NON_INTERACTIVE_TASK_WAIT_TIMEOUT > ctx unwrapped.
-			stepScopedCtx, cancelStep := stepCtx(ctx, step)
-			// Install the step-scoped ctx as a value so the async task
-			// spawn path (agent-tool-async.go) can derive detached
-			// subagent contexts from it: a subagent then survives any
-			// single turn ending but is cancelled when the step deadline
-			// elapses or the step completes (cancelStep below) — instead
-			// of running unbounded on context.Background(). See openspec
-			// flow-runtime-resume "step-scoped context" requirement.
-			runCtx := context.WithValue(stepScopedCtx, tools.StepScopedContextKey, stepScopedCtx)
+			//
+			// An interactive step whose turn the person stopped
+			// (agent.ErrTurnStopped) waits for their next message and runs
+			// again on the same session inside runStepTurns: the stop is
+			// neither a failed attempt nor a result.
 			runOpts := agentpkg.RunOptions{NonInteractive: true}
 			// Per-step compaction-threshold override. Nil / zero leaves the
 			// agent runtime on its global default (AutoCompactionThreshold).
@@ -1237,15 +1233,12 @@ func (s *service) runStep(
 			if step.Compact != nil && step.Compact.Threshold > 0 {
 				runOpts.CompactionThreshold = step.Compact.Threshold
 			}
-			done, runErr := agentSvc.RunWith(runCtx, sess.ID, attemptPrompt, step.MaxTurns, runOpts)
+			var runErr error
+			result, runErr = s.runStepTurns(ctx, step, agentSvc, sess.ID, attemptPrompt, runOpts, nil)
 			if runErr != nil {
-				cancelStep()
 				lastErr = runErr
 				continue
 			}
-
-			result = <-done
-			cancelStep()
 			if result.Type == agentpkg.AgentEventTypeError {
 				lastErr = result.Error
 				continue
