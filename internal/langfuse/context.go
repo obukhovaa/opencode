@@ -12,27 +12,19 @@ type contextKey string
 
 const rootSpanKey contextKey = "langfuse_root_span"
 
-// rootSpan holds the root trace span plus whether it is a child trace
-// (a subagent observation nested inside a parent trace; see TraceStart).
-// Trace-level attributes (langfuse.trace.*) must only be set on true roots —
-// on a child they would overwrite the parent trace's values.
+// A nested run has its own span and observation metadata, but shares
+// attribution with the enclosing trace. Both slices are immutable once
+// the context is published, so concurrent observations can reuse them.
 type rootSpan struct {
-	span    trace.Span
-	isChild bool
+	span             trace.Span
+	isChild          bool
+	identity         []attribute.KeyValue
+	observationAttrs []attribute.KeyValue
 }
 
-// withRootSpan stores the root trace span in context so child spans
-// (generations, tools) can be created as siblings under the same trace.
-func withRootSpan(ctx context.Context, span trace.Span, isChild bool) context.Context {
-	return context.WithValue(ctx, rootSpanKey, rootSpan{span: span, isChild: isChild})
-}
-
-// getRootSpan returns the root trace span from context, or nil.
-func getRootSpan(ctx context.Context) trace.Span {
-	if v, ok := ctx.Value(rootSpanKey).(rootSpan); ok {
-		return v.span
-	}
-	return nil
+func rootFromContext(ctx context.Context) rootSpan {
+	root, _ := ctx.Value(rootSpanKey).(rootSpan)
+	return root
 }
 
 // metadataPrefix is the attribute prefix for a trace's own metadata: trace
@@ -50,8 +42,8 @@ func metadataPrefix(isChild bool) string {
 // (subagent) it sets the observation output so the parent trace's own
 // output is not overwritten. No-op when context has no trace.
 func SetTraceOutput(ctx context.Context, output any) {
-	v, ok := ctx.Value(rootSpanKey).(rootSpan)
-	if !ok || v.span == nil {
+	v := rootFromContext(ctx)
+	if v.span == nil {
 		return
 	}
 	key := "langfuse.trace.output"
@@ -70,8 +62,8 @@ func SetTraceOutput(ctx context.Context, output any) {
 // overwritten. Keys are written as given — namespacing is the caller's.
 // No-op when context has no trace.
 func SetTraceMetadata(ctx context.Context, metadata map[string]any) {
-	v, ok := ctx.Value(rootSpanKey).(rootSpan)
-	if !ok || v.span == nil || len(metadata) == 0 {
+	v := rootFromContext(ctx)
+	if v.span == nil || len(metadata) == 0 {
 		return
 	}
 	prefix := metadataPrefix(v.isChild)

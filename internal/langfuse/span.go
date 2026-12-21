@@ -25,6 +25,8 @@ const maxGenIOSize = 400 * 1024
 // All methods are nil-safe — calling them on a nil Span is a no-op.
 type Span struct {
 	span trace.Span
+	// Explicit tool parents may be used with a different context.
+	attribution []attribute.KeyValue
 }
 
 // End finishes the span, recording its end time.

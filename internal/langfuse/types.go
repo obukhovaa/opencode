@@ -8,6 +8,8 @@ type TraceParams struct {
 	Tags      []string
 	Release   string
 	Metadata  map[string]any
+	// Apply the optional prefix after classifying the original metadata keys.
+	MetadataNamespace string
 	// Input is the initial input of the trace (e.g. the user message that
 	// started the agent turn). Rendered as the trace-level input in Langfuse.
 	Input any
