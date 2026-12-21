@@ -64,7 +64,7 @@ See proposal.md for the motivation. The current state the approach builds on:
 
 **Shared contract.** Keep this block identical in all three changes. CD-6463 owns the numbers; the companion changes quote them without paraphrasing.
 
-- **Shape.** On the external inbound each attachment is `{fileName, mimeType, content}`, with `content` in base64. Inside the pod it is `{filePath?, fileName, mimeType, content []byte}`. `messages` batches never carry files. c2-agent refuses attachments on request-bound answers, so every C3 file message reaches the pod as one inbound without `questionRequestId`.
+- **Shape.** On the external inbound each attachment is `{fileName, mimeType, content}`, with `content` in base64. Inside the pod it is `{filePath?, fileName, mimeType, content []byte}`. C3 sends every file message as a one-item `messages` batch, `messages: [{id, text, attachments}]`, and batch items carry attachments under the same caps. c2-agent refuses attachments on request-bound answers, so every C3 file message reaches the pod without `questionRequestId`.
 - **Types v1.** `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `text/csv`. CSV is UTF-8 only. Evolution normalises the type and refuses anything else, including a non-UTF-8 CSV (`csv_not_utf8`), before it sends.
 - **Limits.** A message carries at most 5 files and 20 MiB raw. Each image is at most 3.75 MiB and each CSV at most 256 KiB. A conversation or run has a file budget: all files in one chat together may use up to 20 MiB (Arne's decision). The value is a setting, so it can change without a code change. Evolution owns and enforces the budget and serves it to the SPA. The engine does not evict or replace old files; we revisit that only when a real session hits the provider limit. The orchestrator independently caps decoded attachment bytes at 25 MiB and the complete request body at 32 MiB; both caps apply. The 25 MiB decoded-byte cap does not imply that 25 MiB of files fit in a 32 MiB JSON body. Evolution validates the configurable message maximum against both caps, accounting for base64 expansion and the bounded JSON envelope. The default remains 20 MiB. The pod's `/router/inbound` accepts 40 MiB.
 - **File name reaches the model.** For each file, the engine puts a short text line naming it directly before the file's own part, for example `Attached file: <name> (<type>, <size>)`. Any engine note about that file comes after this line. Evolution has already cleaned the name (base name, no control characters, at most 255 bytes). The agent treats the name as data, the same as the file's content.
@@ -73,9 +73,9 @@ See proposal.md for the motivation. The current state the approach builds on:
 - **Retention.** C3 stores metadata only (`fileName`, `mimeType`, `size`). The bytes live only in session history and Langfuse, and nothing strips them.
 - **Never a silent drop, never a raw error.** The chat distinguishes confirmed delivery, authoritative refusal and unconfirmed delivery; it never infers delivery from a missing verdict. An engine failure reaches the chat only as a machine-readable failure signal, never as text. Unconfirmed delivery and engine failures use the existing generic copy, "Something went wrong. Piano has been alerted." Operational diagnostics are bounded and allowlisted: status, safe reason codes, opaque correlation ids, file count, media types and sizes; no raw bodies, file names, paths, file content or arbitrary upstream error strings. Full permitted session-history and Langfuse copies are unchanged.
 - **Typed text plus files on a pending question (Arne's decision).** Typed text with a file counts as the answer. When a person types text and attaches files in the same message, the typed text is their answer to the pending question, and the files support it and reach the agent right after it, as one follow-up item ("The user sent these files with their answer."). A message with files and no text closes the question unanswered (`unansweredQuestionNote`), and the agent reads the files. This holds whether or not the inbound carries `questionRequestId`, so it covers every C3 file message, in the Piano AI chat and in the run chat.
-- **Message identity and rollout prerequisite.** The single external inbound accepts an optional `messageId`, which c2-agent forwards unchanged to opencode under CD-6518. An absent id preserves backward-compatible behavior. The same id denotes a transport retry; a new id with identical text and files denotes a deliberate resend. The engine uses the id for retry identity and failure correlation. Chat upload settings stay OFF until CD-6518 has landed. CoS owns and gates that separate track; these three tracks do not drive or implement it.
+- **Message identity and rollout prerequisite.** The message id has one location, the batch item's `messages[].id`; there is no top-level `messageId`. It is C3's chat entry id, never `client_msg_id`; `clientMsgId` stays c2-agent's request id and never reaches the pod. c2-agent forwards batch items with their attachments unchanged to opencode under CD-6518. The engine echoes the item id in `chat.delivered` and `undelivered.messageIds`. The same id denotes a transport retry; a new id with identical text and files denotes a deliberate resend. The engine uses the id for retry identity and failure correlation. Chat upload settings stay OFF until CD-6518 has landed. CoS owns and gates that separate track; these three tracks do not drive or implement it.
 - **Evolution sender outcome after a crash.** In both chats, a recorded file message whose delivery verdict is missing after a crash has an explicit, persisted `unconfirmed` outcome. It is never inferred as delivered. A same-`client_msg_id` replay returns the recorded entry and that outcome without a second forward, entry, event or budget charge. The message keeps its single budget reservation until authoritative non-delivery is known. The client sees the existing generic failure copy and an operational failure signal fires. No byte-backed Evolution outbox is permitted.
-- **Receiver ingestion and the v1 recovery boundary.** Recovery of files already accepted into the engine inbox remains local receiver ingestion: a stored item is not stored again after a crash merely because a new inbox item arrived. This does not authorize Evolution to re-forward an unconfirmed message. Durable cross-track receipts or reconciliation across crashes and late retries in both chats are an accepted design follow-up, to be built only if the problem occurs in practice, not a v1 merge gate. Existing receiver retry identities and scopes remain; CD-6518 remains optional message-id passthrough only.
+- **Receiver ingestion and the v1 recovery boundary.** Recovery of files already accepted into the engine inbox remains local receiver ingestion: a stored item is not stored again after a crash merely because a new inbox item arrived. This does not authorize Evolution to re-forward an unconfirmed message. Durable cross-track receipts or reconciliation across crashes and late retries in both chats are an accepted design follow-up, to be built only if the problem occurs in practice, not a v1 merge gate. CD-6518 remains batch-item passthrough only.
 
 The engine's machine-readable failure signal is the `undelivered` relay frame (D10).
 
@@ -101,10 +101,10 @@ The engine's machine-readable failure signal is the `undelivered` relay frame (D
 - No removal of attachments from session history and no per-session size cap in the engine. The
   per-conversation or per-run budget is Evolution's (CD-6463 D3) and covers Evolution-mediated
   chats only (Risks).
-- No change to the orchestrator. Message batches (`messages`) still carry text only; files always
-  arrive on a single text-and-attachments inbound.
+- No orchestrator implementation in this change. CD-6518 supplies unchanged batch-item passthrough;
+  batch items carry attachments under the same caps, and C3 sends one file message per batch.
 - No change to `POST /router/questions/{requestID}/reply`. It stays text and answers only.
-- No work on the `messageId` forwarding in c2-agent (CD-6518, owned by the Chief of Staff track).
+- No work on the `messages[].id` forwarding in c2-agent (CD-6518, owned by the Chief of Staff track).
   This change consumes it; the chat upload settings stay off until it has landed.
 
 ## Decisions
@@ -178,23 +178,25 @@ attachments. Text alone, attachments alone, and both are valid.
 
 c2-agent refuses attachments on request-bound answers, so the paths with attachments on a
 request-bound reply (the request-bound cases of D4 and the request-bound part of D11) are
-reachable only from in-pod adapters such as Slack and Telegram. Every C3 file message reaches the pod as one inbound without `questionRequestId`.
+reachable only from in-pod adapters such as Slack and Telegram. Every C3 file message reaches the pod as a one-item `messages` batch without `questionRequestId`.
 
-`validateInboundBody` also refuses a top-level `messageId` together with `messages` (400). c2-agent
-rejects the same pair before forwarding, so the pod never sees it from C3; the check keeps the
-route from guessing which id a batch means.
+The wire has one identity location: `messages[].id`. There is no top-level `messageId`.
+Each batch item carries its own text and attachments, and an item is valid with text, files, or both.
+Existing body, read-slot and aggregate decoded-memory limits apply to the entire request.
 
 ### D4. Typed text answers; the files follow the answer or arrive as queued input
 
 Arne's decision (cross-track contract): typed text with files counts as the answer, and the files
 reach the agent right after it; a message with files and no text closes the question unanswered.
-This holds whether or not the inbound carries `questionRequestId`, and whether or not it carries a
-`messageId`. A single inbound's `messageId` is not a message id in the sense of an inbox item: it
-identifies the message for retries and failure reports (D10, D11) and changes no routing, so it
-never closes a question and never makes typed text queued input. Files never turn an answer into
-queued input.
+A one-item batch carrying files follows exactly this rule on interactive steps and session flows:
+its item id is for retry and delivery correlation, not a reason to turn an answer into queued input.
+In-pod request-bound replies retain the existing behavior. Text-only batch items retain their legacy
+ID-only queued-input semantics in every batch size; their call, payload and answerID do not change.
+A multi-item batch is always queued input, never an answer: close a pending question with
+`unansweredQuestionNote`, then deliver the items in order. Each item keeps its own attachments;
+free-chat flattening must not drop files or move them onto another item. C3 sends no multi-item batches.
 
-- **Interactive step, text and files, question pending** (with or without `questionRequestId`):
+- **Interactive step, text and files, question pending** (one-item file batch or in-pod reply):
   the text answers the question through the existing codec (`parseQuestionAnswers`; a
   request-bound reply addresses its request). The files are handed over with the answer as one
   follow-up holding the text "The user sent these files with their answer." and the files (hand-off
@@ -210,7 +212,7 @@ queued input.
 - **No question pending:** an inbound with files is queued input, with or without text (D5).
   `TryHandleQuestionReply` skips the `wasRecentlyAnswered` stale-click check for an inbound with
   attachments, so a file is never consumed as a repeated click.
-- **Session flows:** without files, `tryFlowQuestionReply` answers only for an option label or
+- **Session flows, one-item file batch or in-pod reply:** without files, `tryFlowQuestionReply` answers only for an option label or
   number that matches one pending question, and ordinary prose is steering, as today. With text
   and files, the typed text is the answer, as in an interactive step, with no exception. The
   target is explicit: the request `questionRequestId` names, or without one the question the
@@ -577,9 +579,8 @@ the shown question cannot be committed, D4), it:
 - reports the failure as a machine-readable signal:
   - external relay peers (the C3 chat backend) get a new relay frame
     `{"kind": "undelivered", "undelivered": {"messageIds": [...], "reason": "flow_input_rejected"}}`,
-    symmetric to `delivered`. `messageIds` lists the ids of the failed input: the `messageId` of a
-    single inbound (C3 sets it to its chat entry id on every single inbound, D11) or the ids of a
-    batch's items. It is empty for an input that had none, such as an in-pod adapter's; the engine
+    symmetric to `delivered`. `messageIds` lists the failed batch items' `messages[].id` values
+    (C3 uses its chat entry ids, D11). It is empty for an input that had none, such as an in-pod adapter's; the engine
     defines no other correlation. `reason` is a fixed code, never error text. The chat backend
     renders its own generic copy, "Something went wrong. Piano has been alerted.";
   - in-pod adapters (Slack, Telegram, Mattermost) have no chat backend to render a signal, so the
@@ -593,36 +594,35 @@ The same diagnostics rule covers the other operational warnings on this input pa
 reconciliation, question wakeup) and the media upload warnings of D8. They log a fixed reason code
 and the allowlisted fields, never the error text.
 
-### D11. Retry identity for a single inbound with attachments
+### D11. Per-item retry identity for attachments
 
-c2-agent (CD-6518, c2-agent MR !365) accepts an optional top-level `messageId` on the external
-inbound and forwards it unchanged to `/router/inbound`. C3 sets it to its chat entry id on every
-single inbound. An absent or empty id leaves the body as it is today; c2-agent rejects an id
-together with a `messages` batch, and keeps `clientMsgId` as its own dedup key without forwarding
-it. `bridge.Inbound` gains `MessageID string`. This change consumes the id and drives nothing in
-c2-agent; the chat upload settings stay off until CD-6518 has landed.
+c2-agent (CD-6518, c2-agent MR !365) forwards `messages` items unchanged, including each item's
+`id`, text and attachments. C3 sends every file message as a one-item batch, using its chat entry
+id. There is no top-level `messageId`, batch-level id or batch-level receipt. `clientMsgId` remains
+outside the pod. Every receipt, delivered-cache entry, steering row and failure correlation is
+per item. Id-less in-pod input retains its content-derived identity. Chat uploads stay off until
+CD-6518 has landed; this change does not implement c2-agent passthrough.
 
-An inbound with attachments gets a receipt that covers the orchestrator's forward retry and nothing
-longer:
+Each file-bearing batch item gets a receipt covering the orchestrator's forward retry; id-less
+in-pod attachment input retains the same receipt rules:
 
 - `attachmentDigest` = SHA-256 over the ordered list of (MIME type, SHA-256 of the decoded bytes) of
   its attachments.
-- `inboundKey` with a `messageId` = SHA-256 over the peer (`channel`, `identity`, `peerId`) and the
+- `inboundKey` with an item id (`messages[].id`) = SHA-256 over the peer (`channel`, `identity`, `peerId`) and the
   id. The same id within the window is a transport retry and is delivered once. A new id with
   identical text and files is a deliberate resend and is delivered again, however soon it follows.
   The receipt also records a digest of the text and the `attachmentDigest`; the same id with other
   content is not a replay and is routed on (on session flows the stored-row check below then
   refuses it as a conflict).
-- `inboundKey` without a `messageId` (an in-pod adapter, or a caller that sends none) = SHA-256 over
+- `inboundKey` without an item id (an in-pod adapter, or a caller that sends none) = SHA-256 over
   the peer, the peer's binding generation, the text and `attachmentDigest`. The binding generation
   is an in-memory counter per peer that `/reset` and every other deletion of the peer's binding
   advance, so a resend to a fresh session never matches a receipt of the old one. It lives in
   process memory like the receipts, so a restart clears both together.
-- Only an inbound without `questionRequestId` gets a receipt. A request-bound reply, with or
-  without a `messageId`, is deduplicated by its request id (the reply receipts and, on durable
+- Only input without `questionRequestId` gets a receipt. A request-bound reply is deduplicated by its request id (the reply receipts and, on durable
   questions, the `answerID`), so the same text and file sent to two different questions are two
   answers.
-- `handleInbound` keeps a process-wide receipt set of `inboundKey`s, at most 256 entries, each kept
+- `handleInbound` keeps a process-wide receipt set of `inboundKey`s, at most 256 per-item entries, each kept
   for `inboundReplayWindow = 5 * time.Minute` (the TTL request-bound reply receipts already use).
   Receipt admission is atomic: check an existing key first, prune expired receipts, and reserve
   a free entry before enqueueing a new key. Never evict an unexpired receipt to admit another key.
@@ -643,12 +643,16 @@ longer:
   because the same id is the same message and a new id is a deliberate resend. The receipt
   holds digests and ids only, never text or bytes. Task 9.2 confirms the orchestrator's retry span
   fits in the window.
-- A receipt whose inbound then fails to route (D10) is removed, so a resend after the `undelivered`
-  signal is delivered.
-- On session flows the steering message id is `att-<hex SHA-256 of the messageId>` when the inbound
-  has one. The id is stored with the row, so a retry after a restart, which has lost the receipt
+- A receipt whose item then fails to route (D10) is removed, so a resend after the `undelivered`
+  signal is delivered. Other items retain their own receipt and reservation ownership.
+- The per-run delivered cache compares both id and content digest for file-bearing items. A changed
+  text or attachment digest is not silently suppressed by the legacy ID-only cache; route it onward,
+  where the durable row check refuses a conflict. Text-only items keep ID-only rules in any batch size.
+  Delivery acknowledgements and `undelivered.messageIds` echo original item ids, never receipt ids
+  or derived steering-row ids.
+- On session flows the steering message id is `att-<hex SHA-256 of the item id>` for a file-bearing batch item. The id is stored with the row, so a retry after a restart, which has lost the receipt
   set, still meets the same id in `GetInbox` and stores the files once, for as long as the run
-  holds the row. Without a `messageId` the id is `att-<receipt id>`, where the receipt id is a
+  holds the row. Without an item id the id is `att-<receipt id>`, where the receipt id is a
   random id minted when the receipt is recorded; that retry identity lasts only as long as the
   process, and a retry after a restart is delivered again. A forward retry inside the window never
   reaches `QueueFlowMessages`. The `GetInbox` duplicate and conflict check compares id, text,
@@ -674,7 +678,7 @@ longer:
   attachment digest. A settled request id never answers, closes or retargets a newer question;
   without a receipt and without a live request the reply is refused as today, never routed on.
 
-Trade-offs: without a `messageId`, a person who sends the same file with the same text to the same
+Trade-offs: without an item id, a person who sends the same file with the same text to the same
 session twice within 5 minutes gets the second one dropped, unless the first answered a question
 and a newer question is pending; a files-only resend within the window is always dropped. The
 agent already holds those bytes, so nothing is lost, and C3 never takes this path because it
@@ -695,8 +699,7 @@ scopes and are not widened to cover the sender: the 5-minute, process-memory inb
 (D11), the per-request reply receipts and durable `answerID`s, and the stored steering row's id and
 content check for as long as the run holds the row. "Delivered once" for a same-id retry in this
 change means a retry inside those scopes. No durable cross-track receipt or reconciliation is built
-in v1; it is an accepted follow-up, built only if the problem occurs in practice. CD-6518 stays
-`messageId` passthrough only.
+in v1; it is an accepted follow-up, built only if the problem occurs in practice. CD-6518 remains batch-item passthrough only.
 
 ### Agent-facing text this change adds or reuses
 
@@ -732,12 +735,12 @@ later wording change is agreed with it first. None of them ever reaches the clie
 - [Orchestrator status for 413] The orchestrator may map 413 to `rejected` like 400. -> The chat
   backend validates limits before sending, so 413 means a limit drift between tracks. Task 9.2 checks
   the mapping.
-- [Same file sent twice within 5 minutes without a `messageId`] D11 drops the second copy unless
+- [Same file sent twice within 5 minutes without an item id] D11 drops the second copy unless
   it has text, the first answered a question and a newer question is pending, or the session was
   reset. -> The agent already has the file; the
-  window only has to cover the orchestrator's retry. With a `messageId`, a new id is a new message.
+  window only has to cover the orchestrator's retry. With an item id, a new id is a new message.
 - [Rollout order] The retry identity and the failure correlation of C3's chat rely on c2-agent
-  forwarding `messageId` (CD-6518). -> Chat upload settings stay off until it has landed.
+  forwarding `messages[].id` (CD-6518). -> Chat upload settings stay off until it has landed.
 
 ## Migration Plan
 
@@ -773,6 +776,6 @@ stored `FollowUp` row as ordinary steering text.
   session hits the provider limit. Arne decided the value: 20 MiB in total for all files of one chat
   together, kept as a setting. The engine's limits bound one message and the pod's memory (D1, D2),
   not the per-chat total, so they do not change.
-- **Resolved** — message identity of a single inbound. c2-agent forwards an optional `messageId`
-  (CD-6518, c2-agent MR !365); the engine keys the retry receipt and the `undelivered` frame on it
-  when present and keeps the derived key when absent (D10, D11).
+- **Resolved** — message identity lives only in each batch item's `messages[].id`. c2-agent forwards
+  batch items unchanged (CD-6518); receipts and failure correlation are per item. File-bearing items
+  use content-sensitive D11 rules; text-only items keep legacy ID-only rules (D4, D11).

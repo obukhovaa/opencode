@@ -87,17 +87,17 @@ When `stop_turn` discards dispatcher entries or items returned by `inbox.Box.Dro
 - **THEN** the stop releases only the dropped item's reservation
 - **AND** the drain releases its own item's reservation when it stores or drops the bytes, with no double release on later cleanup
 
-### Requirement: A single inbound MAY carry a `messageId`
+### Requirement: Batch items SHALL carry the sole wire message identity
 
-A single inbound MAY carry an optional top-level `messageId`, which the orchestrator forwards unchanged. An inbound without one, or with an empty one, SHALL be handled as before. An inbound that carries `messageId` and `messages` SHALL be refused with 400. The `messageId` SHALL identify the message for retries and failure reports only and SHALL NOT change how the inbound is routed.
+Each `messages` item SHALL carry its id in `id` and MAY carry attachments with text or without text. The engine SHALL apply the existing request caps to the entire batch. There SHALL be no top-level `messageId`, batch-level id or batch-level receipt. C3 file input SHALL be a one-item batch. Id-less non-batch input SHALL retain its existing behavior.
 
-#### Scenario: Inbound without an id
-- **WHEN** an inbound with text and one CSV carries no `messageId`
-- **THEN** the response is 202 and the inbound is handled as before this change
+#### Scenario: One-item file batch
+- **WHEN** C3 posts `messages: [{id: "m-1", text: "Prices", attachments: [CSV]}]`
+- **THEN** the item is admitted under the existing caps with retry and delivery identity "m-1"
 
-#### Scenario: Id beside a batch
-- **WHEN** an inbound carries `messageId` "m-1" and `messages`
-- **THEN** the response is 400 and nothing is enqueued
+#### Scenario: Multiple items own their files
+- **WHEN** a batch carries item "a" with a PNG and item "b" with a CSV
+- **THEN** each item retains its own attachments and id, in item order, under the existing request caps
 
 ### Requirement: Full inbound receipts SHALL preserve existing retry identities
 
@@ -121,25 +121,25 @@ The inbound receipt set SHALL hold at most 256 entries for five minutes. Admissi
 - **THEN** one reserves the last entry and the other gets 429 without being enqueued
 - **AND** none of the 255 live receipts is evicted
 
-### Requirement: A single inbound with attachments SHALL be delivered once per message id
+### Requirement: A file-bearing batch item SHALL be delivered once per message id
 
-For an inbound with attachments, a `messageId` and no `questionRequestId`, a second inbound from the same peer with the same id and the same content within 5 minutes SHALL be answered with 202 and not delivered again. Subject to admission, the same text and files under a new id SHALL be delivered. The same id with other text or files SHALL NOT be taken for a retry.
+For a file-bearing batch item, another item from the same peer with the same id and the same content within 5 minutes SHALL be answered with 202 and not delivered again. Subject to admission, the same text and files under a new id SHALL be delivered. The same id with other text or files SHALL NOT be taken for a retry.
 
 #### Scenario: Forward retry after a lost 202
-- **WHEN** the orchestrator posts the same inbound with `messageId` "m-7", text "Prices" and a CSV twice within a minute
+- **WHEN** the orchestrator posts the same one-item batch with item id "m-7", text "Prices" and a CSV twice within a minute
 - **THEN** both responses are 202 and the CSV reaches the session once
 
 #### Scenario: Deliberate resend
-- **WHEN** a person sends text "Prices" and a CSV with `messageId` "m-7" and, a minute later, the same text and CSV with `messageId` "m-8"
+- **WHEN** a person sends text "Prices" and a CSV with item id "m-7" and, a minute later, the same text and CSV with item id "m-8"
 - **THEN** the session receives the CSV twice
 
 #### Scenario: Same id, different file
-- **WHEN** an inbound with `messageId` "m-7", text "Prices" and a CSV is followed within a minute by one with the same id and text and a different CSV
+- **WHEN** a batch item with id "m-7", text "Prices" and a CSV is followed within a minute by one with the same id and text and a different CSV
 - **THEN** the second is not suppressed as a retry
 
 ### Requirement: An inbound with attachments and no message id SHALL keep a content-derived retry identity
 
-For attachments without `messageId` or `questionRequestId`, the engine SHALL derive retry identity from peer, binding, text and ordered (MIME type, SHA-256) of files, never `clientMsgId`. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless it has text, the first answered a question, and a question asked since then is pending. A resend after that window SHALL be delivered subject to admission.
+For attachments without `messages[].id` or `questionRequestId`, the engine SHALL derive retry identity from peer, binding, text and ordered (MIME type, SHA-256) of files, never `clientMsgId`. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless it has text, the first answered a question, and a question asked since then is pending. A resend after that window SHALL be delivered subject to admission.
 
 #### Scenario: Forward retry after a lost 202
 - **WHEN** the orchestrator posts the same inbound without an id, with text "Prices" and a CSV twice within a minute
@@ -229,4 +229,30 @@ carries `messages`, SHALL be refused with 400.
 
 #### Scenario: Request-bound batch refused
 - **WHEN** an inbound names `questionRequestId` and carries `messages`
+- **THEN** the response is 400 and nothing is enqueued
+
+## MODIFIED Requirements
+
+### Requirement: POST /router/inbound SHALL accept a batch of messages with ids
+
+`POST /router/inbound` SHALL accept a `messages` array of `{id, text?, attachments?}` items instead of top-level text or attachments. Each id SHALL be non-empty and each item SHALL have text, attachments, or both. Mixed batch/non-batch bodies and empty items SHALL receive 400. A batch SHALL enter one session in one step, without interleaving. Existing request caps SHALL cover all items together.
+
+#### Scenario: Valid batch accepted
+- **WHEN** an inbound with `messages: [{id: "a", text: "Make my discounts steeper"}, {id: "b", text: "except for Premium"}]` is posted for an owned interactive session
+- **THEN** the response is 202 and both messages enter the session's inbox in order
+
+#### Scenario: Mixed body rejected
+- **WHEN** an inbound carries both `text` and `messages`
+- **THEN** the response is 400 and nothing is enqueued
+
+#### Scenario: Empty id rejected
+- **WHEN** a `messages` entry has an empty `id`
+- **THEN** the response is 400 and nothing is enqueued
+
+#### Scenario: Files-only batch item accepted
+- **WHEN** an item has id "a", a PDF attachment and no text
+- **THEN** it is valid and enters the owning session with its file
+
+#### Scenario: Empty item rejected
+- **WHEN** an item has an id but neither text nor attachments
 - **THEN** the response is 400 and nothing is enqueued

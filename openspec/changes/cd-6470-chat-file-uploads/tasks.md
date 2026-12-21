@@ -24,13 +24,13 @@
   owned by the drain. Tests: "Stop frees the budget on a still-bound session" (queued dispatcher
   and inbox files, one release each, same byte volume accepted afterwards, old callbacks do not
   subtract new reservations) and "Stop races with an inbox drain".
-- [ ] 1.4 Change `validateInboundBody` for `questionRequestId` (D3) and add `MessageID` to
-  `bridge.Inbound` (`messageId`, optional). Tests: text, attachments and both are accepted;
-  `messages` or neither gets 400; `messageId` together with `messages` gets 400; a body without
-  `messageId` is handled exactly as before.
+- [ ] 1.4 Keep `questionRequestId` validation (D3); add attachments to each `bridge.InboundMessage`.
+  The only wire identity is `messages[].id`; remove top-level `messageId`. Each item accepts text,
+  files, or both; existing request caps cover the entire batch. Tests parse one-item and multi-item
+  batches, validate required item ids and reject empty items and request-bound batches.
 - [ ] 1.5 Add the retry identity (D11): `attachmentDigest` and the 5-minute receipt set (256
   entries, digests and ids only) in `handleInbound`, for inbounds with attachments and without
-  `questionRequestId` only. With a `messageId` the key is the peer and the id: the same id and
+  `questionRequestId` only. For each file-bearing batch item the key is the peer and its item id: the same id and
   content is a retry, a new id with identical text and files is delivered, the same id with other
   content is routed on. Without one the key is derived from the peer, the binding generation (advanced
   by `/reset` and every other deletion of the binding), the text and `attachmentDigest`; that receipt
@@ -95,7 +95,7 @@
   `parseQuestionAnswers` keeps unmatched text for input with attachments); an inbound with
   attachments and no text closes the question with `unansweredQuestionNote` and follows it as a
   queued item; skip `wasRecentlyAnswered` for an inbound with attachments when no question is
-  pending; a single inbound's `messageId` never makes it an id-bearing item. Tests: "Typed text with a file is the answer", "Typed text with a file on a question that takes no free text", "Typed text with a file and a message id is the answer", "A transport message id is not a batch item id", "Transport id and batch item id share a value", "Files without text while a question is pending, with a message id", "Question asked while text and a file
+  pending; a one-item file batch follows this answer path, while multi-item batches never answer; text-only batch behavior is unchanged. Tests: "Typed text with a file is the answer", "Typed text with a file on a question that takes no free text", "Typed text with a file and a message id is the answer", "One-item file batch answers a pending question", "File item replay across batch sizes", "Changed file bytes bypass ID-only suppression", "Multi-item file batch closes unanswered", "Files without text while a question is pending, with a message id", "Question asked while text and a file
   wait", and the scenarios of "Input with files and no answer SHALL reach the agent as queued input"
   and "Queued input with files SHALL keep every file and SHALL NOT be taken for a repeated click"
   (including "Yes, then Yes plus a PNG within 30 s").
@@ -155,10 +155,10 @@
   `flowrun.ErrConflict`; "Files-only steering replayed" (the replay of an acknowledged files-only
   delivery is idempotent on the root copy).
 - [ ] 4.2 Remove the fixed refusal in `routeSessionFlowInput`, map `in.Attachments` and set the D11
-  id: `att-<hex SHA-256 of the messageId>` when the inbound has one, else `att-<receipt id>`.
+  id: `att-<hex SHA-256 of the item id>` for each file-bearing batch item, else `att-<receipt id>`.
   Tests: no reply is sent to the peer and the step receives text plus file ("Screenshot sent while a
   flow runs"); "Retried file steering" stores the CSV once; "Retried file steering after a restart"
-  (the same `messageId`, receipt set empty, stored once); without an id a retry after a restart is
+  (the same `messages[].id`, receipt set empty, stored once); without an id a retry after a restart is
   delivered again; "Resent after the window" (the same text and file, no id, resent after the
   receipt expired, with the first row already delivered, is stored and delivered again).
 - [ ] 4.3 Make `tryFlowQuestionReply` answer from the typed text of an inbound with attachments
@@ -206,7 +206,7 @@
 - [ ] 4.5 Report a failed `QueueFlowMessages` as D10 defines: log one warning with the allowlisted
   diagnostics only (status, the reason code, conversation, run and message ids, file count, media
   types, sizes) and never the error text, remove the `"Could not queue flow input: "` reply, send
-  the `undelivered` relay frame, with the single inbound's `messageId` or the batch's item ids in
+  the `undelivered` relay frame, with each failed batch item's id in
   `messageIds`, to external peers and the generic copy to in-pod adapters. Apply the same rule to
   the accepted-input warnings in `QueueFlowMessages` that log `err` today. Tests: "Steering store
   refuses the write", "Slack peer", "Single inbound without an id", "Batch", "Sentinels stay out
@@ -261,7 +261,7 @@
   interactive steps (typed text answers and the files follow, in session flows too, also on a
   question without free text, where the text is recorded as typed; files without
   text close the question unanswered; request-bound replies), steering with files, the optional
-  `messageId` and the retry identity, the `undelivered` relay frame and its `messageIds`, the line naming each file and the part-order conversion.
+  `messages[].id` and the retry identity, the `undelivered` relay frame and its `messageIds`, the line naming each file and the part-order conversion.
 - [ ] 7.2 Update `docs/telemetry.md`: `telemetry.media`, its gate, the fallback, and that redaction
   does not cover media bytes.
 - [ ] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
@@ -285,19 +285,19 @@
   cross-track contract and the line `Attached file: <name> (<type>, <size>)` before release.
 - [ ] 9.2 Confirm how the orchestrator reports 413 and 429 from `POST /router/inbound` on external
   inbound, and that its forward retry span fits in the 5-minute window of D11; no orchestrator change
-  is expected beyond the `messageId` forwarding of CD-6518.
+  is expected beyond the batch-item passthrough of CD-6518.
 - [ ] 9.3 No engine work for the per-chat file budget: Evolution owns and enforces it (CD-6463 D3).
   Arne set it at 20 MiB in total for all files of one chat, kept as a setting; the engine's
   per-message and memory limits do not refer to it and stay as they are.
-- [ ] 9.4 Confirm the `undelivered` relay frame fields (D10), including that `messageIds` carries
-  the `messageId` of a single inbound, with the chat backend track (CD-6463), which renders
+- [x] 9.4 Confirm the `undelivered` relay frame fields (D10), including that `messageIds` carries
+  the batch item ids (`messages[].id`, C3 chat entry ids), with the chat backend track (CD-6463), which renders
   "Something went wrong. Piano has been alerted.".
 - [ ] 9.5 Before release, check that the cross-track contract's "Typed text plus files on a pending
   question" bullet reads word for word the same in CD-6463, CD-6470 and CD-6471 (Arne's decision:
   typed text with files is the answer, files follow it; files without text close the question
   unanswered).
 
-- [ ] 9.6 Rollout prerequisite: c2-agent forwarding `messageId` (CD-6518, c2-agent MR !365) belongs
+- [ ] 9.6 Rollout prerequisite: c2-agent forwarding batch items with attachments unchanged (CD-6518, c2-agent MR !365) belongs
   to the Chief of Staff's track, which this change neither drives nor implements. Before any chat
   upload setting is switched on, confirm that CD-6518 has landed; until then the settings stay off.
 - [ ] 9.7 No engine work for Evolution's sender outcome (design "Sender outcome and the receiver's
@@ -324,3 +324,10 @@
   placeholder shows and every turn still completes.
 - [ ] 10.6 After CD-6518 has landed, on a dev app: send the same file twice as two chat messages
   (both reach the agent), and retry one send with the same chat entry id (the agent gets it once).
+
+Task 9.4 contract acknowledgement: CD-6463 comment 982133, corrected by comment 982143, confirms `{kind:undelivered, undelivered:{messageIds:[...], reason:flow_input_rejected}}` with batch item ids. Evolution intentionally ignores the reason and renders its existing generic failure copy. This acknowledgement is not a downstream runtime test.
+
+Amendment checks: all file-item receipts and delivered-cache checks compare text and attachment digests;
+there is no batch-level receipt. Multi-item delivery preserves ordered per-item attachments and exactly-once
+reservation release. Tests cover a changed-content durable conflict, retry across batch sizes, one-item
+answer/files-only behavior, multi-item unanswered closure, cancellation and correlated delivery/failure.
