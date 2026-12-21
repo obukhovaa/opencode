@@ -130,7 +130,7 @@ func (s *Service) handleIdentityUpsert(channel string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req identityUpsertRequest
 		if err := readJSON(r, &req); err != nil {
-			writeAPIError(w, http.StatusBadRequest, err.Error())
+			writeBodyError(w, err)
 			return
 		}
 		req.ID = strings.TrimSpace(req.ID)

@@ -1,6 +1,6 @@
 ## 1. Router HTTP limits and validation
 
-- [ ] 1.1 Give `readJSON` a per-route limit read through `http.MaxBytesReader`; answer an
+- [x] 1.1 Give `readJSON` a per-route limit read through `http.MaxBytesReader`; answer an
   `*http.MaxBytesError` with 413 and `{error, bodyTooLarge: true, limitBytes}` (D1). Pass
   `40 << 20` from `handleInbound` and `1 << 20` from every other caller. Tests: a 30 MiB inbound
   with one PDF is accepted and the bytes arrive intact; a 41 MiB inbound gets 413 and nothing is

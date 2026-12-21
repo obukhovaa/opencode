@@ -55,15 +55,18 @@ func writeAPIError(w http.ResponseWriter, status int, message string) {
 }
 
 // readJSON decodes one JSON request body into target. Used by every
-// /router/* handler. 1 MiB cap on body size — chat-bridge requests are
-// small (tokens, peerIDs, short text). File uploads use the agent tool's
-// in-process path, not HTTP.
-func readJSON(r *http.Request, target any) error {
+// /router/* handler. Routes default to 1 MiB; inbound explicitly opts into
+// its larger envelope. Read the complete bounded body before decoding.
+func readJSON(r *http.Request, target any, limits ...int64) error {
+	limit := int64(1 << 20)
+	if len(limits) != 0 {
+		limit = limits[0]
+	}
 	if r.Body == nil {
 		return errors.New("request body is empty")
 	}
 	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, limit))
 	if err != nil {
 		return err
 	}
@@ -79,4 +82,21 @@ func readJSON(r *http.Request, target any) error {
 func logHandlerError(w http.ResponseWriter, route string, err error) {
 	logging.Warn("bridge http: "+route, "err", err)
 	writeAPIError(w, http.StatusInternalServerError, "internal error")
+}
+
+// writeBodyError never includes the uploaded body or arbitrary decoder text.
+func writeBodyError(w http.ResponseWriter, err error) {
+	if writeBodyTooLarge(w, err) {
+		return
+	}
+	writeAPIError(w, http.StatusBadRequest, "invalid request body")
+}
+
+func writeBodyTooLarge(w http.ResponseWriter, err error) bool {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "request body too large", "bodyTooLarge": true, "limitBytes": tooLarge.Limit})
+		return true
+	}
+	return false
 }

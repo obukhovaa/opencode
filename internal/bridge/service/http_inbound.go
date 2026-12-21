@@ -36,10 +36,33 @@ import (
 // Pool mode: an inbound for a session no live interactive step in this
 // process owns gets 409 {sessionNotOwned: true} and is not enqueued.
 // Retrying cannot succeed, so the orchestrator should not retry it.
+const inboundBodyLimit = 40 << 20
+
+// The sole Service in a process shares these slots across sessions. An unknown
+// length must acquire before any read; discovering a small body comes too late.
+var inboundBodySlots = make(chan struct{}, 4)
+
 func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
+	releaseSlot := func() {}
+	if r.ContentLength < 0 || r.ContentLength > 1<<20 || len(r.TransferEncoding) != 0 {
+		select {
+		case inboundBodySlots <- struct{}{}:
+			held := true
+			releaseSlot = func() {
+				if held {
+					<-inboundBodySlots
+					held = false
+				}
+			}
+			defer releaseSlot()
+		default:
+			writeInboundSaturated(w)
+			return
+		}
+	}
 	var in bridge.Inbound
-	if err := readJSON(r, &in); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+	if err := readJSON(r, &in, inboundBodyLimit); err != nil {
+		writeBodyError(w, err)
 		return
 	}
 	if in.Peer.Channel == "" || in.Peer.Identity == "" || in.Peer.PeerID == "" {
@@ -50,6 +73,7 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, msg)
 		return
 	}
+	releaseSlot()
 	if in.ReceivedAt == 0 {
 		in.ReceivedAt = time.Now().UnixMilli()
 	}
@@ -86,12 +110,7 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 		daemonmode.Process.Done()
 		// Channel full. Return a machine-readable 429 with Retry-After
 		// so the orchestrator's retry policy is actionable.
-		w.Header().Set("Retry-After", "1")
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"error":               "inbound dispatcher full",
-			"retryAfterSeconds":   1,
-			"dispatcherSaturated": true,
-		})
+		writeInboundSaturated(w)
 	}
 }
 
@@ -117,4 +136,11 @@ func validateInboundBody(in bridge.Inbound) string {
 		return "inbound must carry text, attachments or messages"
 	}
 	return ""
+}
+
+func writeInboundSaturated(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		"error": "inbound dispatcher full", "retryAfterSeconds": 1, "dispatcherSaturated": true,
+	})
 }

@@ -41,7 +41,7 @@ type sendDeliveryRow struct {
 func (s *Service) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req sendRequest
 	if err := readJSON(r, &req); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+		writeBodyError(w, err)
 		return
 	}
 	if req.AutoBind != nil {

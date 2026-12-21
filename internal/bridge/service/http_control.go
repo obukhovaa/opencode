@@ -45,6 +45,9 @@ func writeControlError(w http.ResponseWriter, status int, code string) {
 func (s *Service) handleControl(w http.ResponseWriter, r *http.Request) {
 	var req controlRequest
 	if err := readJSON(r, &req); err != nil {
+		if writeBodyTooLarge(w, err) {
+			return
+		}
 		writeControlError(w, http.StatusBadRequest, controlErrBadRequest)
 		return
 	}

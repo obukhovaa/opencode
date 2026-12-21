@@ -50,7 +50,7 @@ func (s *Service) handleGroupsGet(w http.ResponseWriter, _ *http.Request) {
 func (s *Service) handleGroupsSet(w http.ResponseWriter, r *http.Request) {
 	var req groupsRequest
 	if err := readJSON(r, &req); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+		writeBodyError(w, err)
 		return
 	}
 	if req.Channel == "" || req.IdentityID == "" {
