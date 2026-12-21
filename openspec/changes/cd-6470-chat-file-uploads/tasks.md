@@ -266,7 +266,7 @@
   does not cover media bytes.
 - [ ] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
   record the value in the MR description; flag it if below 64 MiB.
-- [ ] 7.4 Add `scripts/test/router-inbound-large-body.sh`: a freshly built binary with the bridge on
+- [x] 7.4 Add `scripts/test/router-inbound-large-body.sh`: a freshly built binary with the bridge on
   accepts a 30 MiB external inbound and answers 413 for 41 MiB.
 - [ ] 7.5 Run `make test` and `./scripts/check_hidden_chars.sh`.
 
