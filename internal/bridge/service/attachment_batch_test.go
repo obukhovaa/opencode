@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opencode-ai/opencode/internal/app"
 	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/flowrun"
+	agentpkg "github.com/opencode-ai/opencode/internal/llm/agent"
 	"github.com/opencode-ai/opencode/internal/llm/provider"
 	"github.com/opencode-ai/opencode/internal/message"
 	"github.com/opencode-ai/opencode/internal/permission"
@@ -311,4 +314,119 @@ func TestAttachmentParsedSingleItemStopReportsOriginalIDAndAllowsRetry(t *testin
 	require.Zero(t, f.relay.count("delivered"))
 	send()
 	receiveBatch(t, f.svc).DiscardAttachments()
+}
+
+func TestAttachmentBusyRequeueRetainsReceiptUntilDiscard(t *testing.T) {
+	old := busyRetryBudget
+	busyRetryBudget = 0
+	t.Cleanup(func() { busyRetryBudget = old })
+	ag := &attachmentDispatchAgent{busyRetryStubAgent: &busyRetryStubAgent{runErrors: []error{agentpkg.ErrSessionBusy}}}
+	s, _ := newDispatchTestSvc(t, ag)
+	d := newBareDispatch(s, "S1")
+	in := fileInbound("requeue")
+	in.Peer = testInbound("").Peer
+	replay, full := s.admitAttachment(context.Background(), &in)
+	require.False(t, replay)
+	require.False(t, full)
+	reservation, ok := s.reserveAttachments(in.Attachments)
+	require.True(t, ok)
+	in.AttachmentReservation = reservation
+	in.AttachmentAccepted()
+	d.handleInbound(context.Background(), in)
+	require.Len(t, s.attachmentReceipts, 1)
+	require.NotZero(t, s.attachmentBytes.Load())
+	retry := fileInbound("requeue")
+	retry.Peer = in.Peer
+	replay, full = s.admitAttachment(context.Background(), &retry)
+	require.True(t, replay)
+	require.False(t, full)
+	select {
+	case queued := <-d.inbound:
+		queued.DiscardAttachments()
+		daemonmode.Process.Done()
+	default:
+		t.Fatal("input was not requeued")
+	}
+	require.Empty(t, s.attachmentReceipts)
+	require.Zero(t, s.attachmentBytes.Load())
+}
+
+type rejectingBatchFlow struct{ *testSessionFlows }
+
+func (c rejectingBatchFlow) QueueFlowMessages(context.Context, string, []app.FlowSteeringMessage) error {
+	return flowrun.ErrConflict
+}
+
+type batchFailureAdapter struct {
+	*stubAdapter
+	ids []string
+}
+
+func (a *batchFailureAdapter) SendUndelivered(_ context.Context, _ bridge.PeerRef, ids []string) error {
+	a.ids = append(a.ids, ids...)
+	return nil
+}
+func TestAttachmentParsedBatchFailureCorrelatesOriginalItems(t *testing.T) {
+	s, _, _, _ := newInboxTestService(t, false)
+	s.sessionFlows = rejectingBatchFlow{&testSessionFlows{run: flowrun.Run{ID: "run", ConversationID: "S1", Status: "running"}}}
+	ad := &batchFailureAdapter{stubAdapter: newStubAdapter(extPeer.Channel, extPeer.Identity)}
+	s.adapters[adapterKey(extPeer.Channel, extPeer.Identity)] = ad
+	items := []bridge.InboundMessage{fileItem("a", "A", "first"), fileItem("b", "B", "second")}
+	require.Equal(t, 202, postFileBatch(t, s, items...))
+	s.dispatchInbound(context.Background(), receiveBatch(t, s))
+	require.Equal(t, []string{"a", "b"}, ad.ids)
+	require.Zero(t, s.attachmentBytes.Load())
+	require.Empty(t, s.attachmentReceipts)
+	require.Equal(t, 202, postFileBatch(t, s, items...))
+	receiveBatch(t, s).DiscardAttachments()
+}
+func TestAttachmentParsedCancellationBeforeSettlementRetainsOnlyQueuedOwner(t *testing.T) {
+	s, r, acks, _ := newInboxTestService(t, false)
+	q, _ := pendingReplyRequest(t, s)
+	r.handleNewRequest(context.Background(), q)
+	s.app.Questions = cancelBeforeUnanswered{s.app.Questions}
+	require.Equal(t, 202, postFileBatch(t, s, fileItem("cancel", "", "pdf")))
+	s.dispatchInbound(context.Background(), receiveBatch(t, s))
+	require.Empty(t, r.settledReplies)
+	require.Equal(t, 1, r.boxLocked().Len("S1"))
+	require.Empty(t, acks.Acks())
+	require.NotZero(t, s.attachmentBytes.Load())
+	r.ClearSession("S1")
+	require.Zero(t, s.attachmentBytes.Load())
+	require.Empty(t, s.attachmentReceipts)
+}
+
+type attachmentDispatchAgent struct {
+	*busyRetryStubAgent
+	panicAfterStore bool
+}
+
+func (a *attachmentDispatchAgent) RunWith(ctx context.Context, sid, text string, n int, opts agentpkg.RunOptions, atts ...message.Attachment) (<-chan agentpkg.AgentEvent, error) {
+	if a.panicAfterStore {
+		opts.InputStored()
+		panic("fixture after persistence")
+	}
+	return a.Run(ctx, sid, text, n, atts...)
+}
+func TestAttachmentPanicAfterPersistencePreservesAcceptedReceipt(t *testing.T) {
+	ag := &attachmentDispatchAgent{busyRetryStubAgent: &busyRetryStubAgent{}, panicAfterStore: true}
+	s, _ := newDispatchTestSvc(t, ag)
+	d := newBareDispatch(s, "S1")
+	in := fileInbound("stored")
+	in.Peer = testInbound("").Peer
+	replay, full := s.admitAttachment(context.Background(), &in)
+	require.False(t, replay)
+	require.False(t, full)
+	reservation, ok := s.reserveAttachments(in.Attachments)
+	require.True(t, ok)
+	in.AttachmentReservation = reservation
+	in.AttachmentAccepted()
+	d.handleInbound(context.Background(), in)
+	require.Len(t, s.attachmentReceipts, 1)
+	require.Zero(t, s.attachmentBytes.Load())
+	retry := fileInbound("stored")
+	retry.Peer = in.Peer
+	replay, full = s.admitAttachment(context.Background(), &retry)
+	require.True(t, replay)
+	require.False(t, full)
 }

@@ -435,9 +435,6 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Error("bridge: handleInbound panic", "session", d.sessionID, "reason", "input_owner_panic")
-			if in.AttachmentFailed != nil {
-				in.AttachmentFailed()
-			}
 		}
 	}()
 
@@ -652,6 +649,7 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 				"session", d.sessionID)
 			d.pushInbound(in)
 			in.AttachmentReservation = nil
+			in.AttachmentFailed = nil
 			return
 		}
 		// Check / send / update the queued-ack. Heartbeat turns get none.
