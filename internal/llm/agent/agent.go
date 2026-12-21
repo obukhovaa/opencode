@@ -176,6 +176,11 @@ type AgentEvent struct {
 // be added here rather than as new positional parameters on Run/RunWith so
 // existing call sites stay terse.
 type RunOptions struct {
+	// DeliveryMessageID lets a durable inbox recover the same stored user input.
+	DeliveryMessageID string
+	// InputStored releases an inbound reservation once its input is persisted.
+	InputStored func()
+
 	// NonInteractive marks the calling context as a one-shot (flow step,
 	// headless CLI, ACP one-shot). When true, processGeneration holds the
 	// turn open at the end of each agentic cycle until pending background
