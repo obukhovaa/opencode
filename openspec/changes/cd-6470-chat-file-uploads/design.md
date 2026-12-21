@@ -611,6 +611,14 @@ longer:
   answers.
 - `handleInbound` keeps a process-wide receipt set of `inboundKey`s, at most 256 entries, each kept
   for `inboundReplayWindow = 5 * time.Minute` (the TTL request-bound reply receipts already use).
+  Receipt admission is atomic: check an existing key first, prune expired receipts, and reserve
+  a free entry before enqueueing a new key. Never evict an unexpired receipt to admit another key.
+  When all 256 entries are live, a new key gets the existing 429 saturation response with
+  `Retry-After: 1` and `dispatcherSaturated: true`, without enqueueing it or minting a steering row
+  id. Existing keys still follow their replay, conflict and later-question rules below; capacity
+  alone never rejects a replay. A new key can enter once an entry expires or a failed route removes
+  its receipt. Concurrent admissions cannot exceed 256 entries. This is the inbound receipt set,
+  not the separate request-bound reply receipt set.
   A matching inbound within the window answers 202 and is not enqueued, so an orchestrator forward
   retry after a lost 202 delivers the files once. For a key derived without an id, each receipt
   also records the request id of the question its inbound answered, if any. A match within the

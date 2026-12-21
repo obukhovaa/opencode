@@ -74,9 +74,31 @@ A single inbound MAY carry an optional top-level `messageId`, which the orchestr
 - **WHEN** an inbound carries `messageId` "m-1" and `messages`
 - **THEN** the response is 400 and nothing is enqueued
 
+### Requirement: Full inbound receipts SHALL preserve existing retry identities
+
+The inbound receipt set SHALL hold at most 256 entries for five minutes. Admission SHALL check existing keys first and atomically reserve capacity for a new key before enqueueing it. It SHALL NOT evict an unexpired receipt to admit another key. With no free entry, a new key SHALL receive 429, `Retry-After: 1` and `dispatcherSaturated: true`, without delivery. Existing keys SHALL keep their replay, conflict and later-question rules. Expiry or a failed route's receipt removal frees capacity.
+
+#### Scenario: A full receipt set keeps the first retry
+- **GIVEN** 256 distinct inbounds with attachments have been accepted within five minutes and all their receipts are live
+- **WHEN** a 257th key arrives, followed by a retry of the first inbound with identical content
+- **THEN** the new key gets 429 with `Retry-After: 1` and `dispatcherSaturated: true`, and is not enqueued
+- **AND** the first key gets 202 and its files are delivered exactly once overall
+- **AND** this holds both with message ids in free chat and without ids on steering, where the retry creates no second row id
+
+#### Scenario: Capacity becomes free
+- **GIVEN** all 256 inbound receipts are live and a new key was refused
+- **WHEN** one receipt expires or is removed after a routing failure, and that new key is retried
+- **THEN** it can reserve the freed entry and be delivered once
+
+#### Scenario: Concurrent keys compete for the last receipt
+- **GIVEN** 255 inbound receipts are live
+- **WHEN** two distinct new keys arrive concurrently
+- **THEN** one reserves the last entry and the other gets 429 without being enqueued
+- **AND** none of the 255 live receipts is evicted
+
 ### Requirement: A single inbound with attachments SHALL be delivered once per message id
 
-For an inbound with attachments, a `messageId` and no `questionRequestId`, a second inbound from the same peer with the same id and the same content within 5 minutes SHALL be answered with 202 and not delivered again. The same text and files under a new id SHALL be delivered. The same id with other text or files SHALL NOT be taken for a retry.
+For an inbound with attachments, a `messageId` and no `questionRequestId`, a second inbound from the same peer with the same id and the same content within 5 minutes SHALL be answered with 202 and not delivered again. Subject to admission, the same text and files under a new id SHALL be delivered. The same id with other text or files SHALL NOT be taken for a retry.
 
 #### Scenario: Forward retry after a lost 202
 - **WHEN** the orchestrator posts the same inbound with `messageId` "m-7", text "Prices" and a CSV twice within a minute
@@ -92,7 +114,7 @@ For an inbound with attachments, a `messageId` and no `questionRequestId`, a sec
 
 ### Requirement: An inbound with attachments and no message id SHALL keep a content-derived retry identity
 
-The engine SHALL derive the identity of an inbound with attachments, without `messageId` and without `questionRequestId`, from its peer, the peer's binding, its text and the ordered (MIME type, SHA-256) of its attachments, never from `clientMsgId`. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless it has text, the first answered a question, and a question asked since then is pending. A resend after that window SHALL be delivered.
+For attachments without `messageId` or `questionRequestId`, the engine SHALL derive retry identity from peer, binding, text and ordered (MIME type, SHA-256) of files, never `clientMsgId`. A second inbound with that identity within 5 minutes SHALL be answered with 202 and not delivered again, unless it has text, the first answered a question, and a question asked since then is pending. A resend after that window SHALL be delivered subject to admission.
 
 #### Scenario: Forward retry after a lost 202
 - **WHEN** the orchestrator posts the same inbound without an id, with text "Prices" and a CSV twice within a minute

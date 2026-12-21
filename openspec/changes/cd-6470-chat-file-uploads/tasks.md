@@ -37,7 +37,11 @@
   and is not closed unanswered); "Text retry whose first delivery answered no question"; a
   same-id retry is suppressed and a new id with identical content is delivered when Q2 is pending;
   a resend after an `undelivered` failure is delivered; the
-  receipt never holds text or bytes; no `clientMsgId` is read.
+  receipt never holds text or bytes; no `clientMsgId` is read. Check existing keys first and
+  atomically reserve receipt capacity before enqueueing a new key; never evict a live receipt.
+  When all 256 are live, refuse new keys with the existing 429 saturation response and no new
+  steering row id. Tests: "A full receipt set keeps the first retry" (with ids in free chat and
+  without ids on steering), "Capacity becomes free", "Concurrent keys compete for the last receipt".
 - [ ] 1.6 Request-bound replies on `/router/inbound` after settlement (D11): in
   `routeRequestQuestionReply` consult `settledReplies` for the request id, within its session
   scope and the conversation's existing authorization, before the `Questions.List()` live guard;
