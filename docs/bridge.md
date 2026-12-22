@@ -661,3 +661,13 @@ Set `OPENCODE_BRIDGE_LOCALE=ru` on the process serving chat to use Russian
 for progress cards and the `/agent` list, including its active marker.
 Other values use English. Agent names, commands, tool IDs and error details
 are preserved. An external orchestrator controls its own button acknowledgements.
+
+### Mattermost daemon questions
+
+An ordinary daemon question signs its existing request UUID in the action
+context as `mmq1.<uuid>`. The controller must verify it against the unique
+daemon for that identity and deliver the selection through the request-bound
+question endpoint. Deploy a compatible controller before relying on these
+buttons. An old widget with a random nonce cannot be correlated with a pending
+daemon question. Reply in the original thread or open a fresh question.
+Managed flow choices and job buttons retain their existing formats.

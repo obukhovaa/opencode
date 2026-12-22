@@ -383,10 +383,8 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 
 	// Stamp sessionId (every send) and, when an interactive question is
 	// about to be attempted, the requestId + multiple-choice flag. Both
-	// are no-ops for Slack/Mattermost/Telegram — only the "external"
-	// channel adapter reads them (see internal/bridge/context.go) since
-	// its relay wire frame needs sessionId on every send and requestId
-	// on question sends specifically.
+	// used by the external relay. Mattermost also reads the request ID
+	// for ordinary daemon buttons so a click cannot answer a later prompt.
 	sendCtx := bridge.ContextWithSessionID(ctx, req.SessionID)
 	questionCtx := sendCtx
 	if interactiveOK {

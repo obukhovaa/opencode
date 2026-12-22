@@ -19,6 +19,11 @@ import (
 // single attachment dict it posted.
 func questionAttachment(t *testing.T, choices []bridge.QuestionChoice) map[string]any {
 	t.Helper()
+	return questionAttachmentContext(t, context.Background(), choices)
+}
+
+func questionAttachmentContext(t *testing.T, ctx context.Context, choices []bridge.QuestionChoice) map[string]any {
+	t.Helper()
 	mock := newMockServer(t, mattermostTestBotUser())
 	a, err := New(Identity{ID: "default", ServerURL: mock.URL(), AccessToken: "tok"}, Options{
 		ActionURLBase: "https://orchestrator.example.com",
@@ -28,7 +33,7 @@ func questionAttachment(t *testing.T, choices []bridge.QuestionChoice) map[strin
 		t.Fatalf("New: %v", err)
 	}
 	if _, err := a.SendInteractiveQuestion(
-		context.Background(), bridge.PeerRef{PeerID: "ch1"}, "Pick capabilities", choices,
+		ctx, bridge.PeerRef{PeerID: "ch1"}, "Pick capabilities", choices,
 	); err != nil {
 		t.Fatalf("SendInteractiveQuestion: %v", err)
 	}
@@ -73,5 +78,34 @@ func TestSendInteractiveQuestionOmitsFooterWhenCustomFalse(t *testing.T) {
 	})
 	if _, ok := att["footer"]; ok {
 		t.Errorf("custom=false MUST NOT add footer; got %+v", att)
+	}
+}
+
+func TestDaemonButtonUsesPendingRequestAndLocalizedHint(t *testing.T) {
+	t.Setenv("RUN_AS_DAEMON", "true")
+	t.Setenv("OPENCODE_BRIDGE_LOCALE", "ru")
+	const id = "a10af235-ce43-4399-8cac-f52780572bc1"
+	ctx := bridge.ContextWithExternalQuestion(context.Background(), bridge.ExternalQuestionContext{RequestID: id})
+	att := questionAttachmentContext(t, ctx, []bridge.QuestionChoice{{Label: "Да", Value: "Да", Custom: true}})
+	if !strings.Contains(att["footer"].(string), "ответьте в этой ветке") || defaultQuestionPrompt("") != "Выберите вариант:" {
+		t.Fatal("missing Russian question labels")
+	}
+	a := att["actions"].([]any)[0].(map[string]any)
+	c := a["integration"].(map[string]any)["context"].(map[string]any)
+	if c["requestId"] != "mmq1."+id || c["choice"] != "Да" || a["id"] != "routerq0" {
+		t.Fatal("missing daemon question identity")
+	}
+	if !verifyActionToken("shared-secret", "mattermost", "default", "ch1", "mmq1."+id, "Да", c["token"].(string)) {
+		t.Fatal("button not signed for the exact request")
+	}
+	if got, err := actionRequestID(bridge.ContextWithExternalQuestion(ctx, bridge.ExternalQuestionContext{RequestID: id, ConversationID: "flow"})); err != nil || strings.HasPrefix(got, "mmq1.") {
+		t.Fatal("changed managed flow protocol")
+	}
+	if _, err := actionRequestID(bridge.ContextWithExternalQuestion(ctx, bridge.ExternalQuestionContext{})); err == nil {
+		t.Fatal("missing daemon request ID accepted")
+	}
+	t.Setenv("RUN_AS_DAEMON", "false")
+	if got, err := actionRequestID(ctx); err != nil || strings.HasPrefix(got, "mmq1.") {
+		t.Fatal("changed job protocol")
 	}
 }
