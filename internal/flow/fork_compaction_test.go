@@ -69,7 +69,10 @@ func TestForkOfCompactedStepStartsFromTheSummary(t *testing.T) {
 	addText(t, messages, "parent", message.Assistant, "a very long answer")
 	summary := addText(t, messages, "parent", message.Assistant, "SUMMARY")
 	addText(t, messages, "parent", message.User, "after the summary")
-	if _, err := sessions.RecordCompaction(ctx, "parent", session.CompactionUpdate{SummaryMessageID: summary.ID}); err != nil {
+	if _, err := sessions.RecordCompaction(ctx, "parent", session.CompactionUpdate{
+		SummaryMessageID: summary.ID,
+		UsageUpdate:      session.UsageUpdate{PromptTokens: 700, CompletionTokens: 100, AddPromptTokens: 1300, AddCompletionTokens: 300, AddCost: 1.5},
+	}); err != nil {
 		t.Fatalf("record compaction: %v", err)
 	}
 
@@ -95,6 +98,22 @@ func TestForkOfCompactedStepStartsFromTheSummary(t *testing.T) {
 	if copied[2].ID != child.SummaryMessageID || copied[2].Content().Text != "SUMMARY" {
 		t.Fatalf("fork's summary marker %s is not its copy of the summary (third message %s %q)", child.SummaryMessageID, copied[2].ID, copied[2].Content().Text)
 	}
+	if child.Cost != 0 || child.PromptTokens != 0 || child.CompletionTokens != 0 || child.TotalPromptTokens != 0 || child.TotalCompletionTokens != 0 {
+		t.Fatalf("fork inherited parent usage: %+v", child)
+	}
+	forkStep(t, svc, "child", "grandchild")
+	grandchild, err := sessions.Get(ctx, "grandchild")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := messages.List(ctx, grandchild.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next) != 4 || next[2].ID != grandchild.SummaryMessageID || grandchild.SummaryMessageID == child.SummaryMessageID || next[3].Content().Text != "after the summary" {
+		t.Fatalf("second fork lost its local summary or tail: marker %q, messages %d", grandchild.SummaryMessageID, len(next))
+	}
+
 }
 
 func TestForkOfUncompactedStepHasNoSummary(t *testing.T) {

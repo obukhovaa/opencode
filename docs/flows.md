@@ -113,7 +113,7 @@ Because built-in discovery derives IDs from file basenames (which can never cont
 | `modelShadowRate` | string/number | No | Percentage (0–100) of seeds that also get a shadow model in `args.pool.<step id>`. Needs `modelPool`. |
 | `denyTools` | array | No | Tool-name globs (`*` wildcards, case-insensitive) removed from this step's agent and from every subagent it spawns, on top of the agent's own `tools` / `allowTools`. A denied call that still reaches the agent loop gets an error result instead of running. `struct_output` is never denied. Blank entries fail the load; literal values only; inheritable via `extends`; not allowed in dynamic flows. Use it to run a copy of a step read-only, e.g. a shadow review that must not post: `denyTools: ["gitlab_create_*", "router_send"]`. |
 | `bestEffort` | bool | No | The step's failure ends its branch without failing the run: the run's terminal status comes from the other steps. Retries and `fallback.to` apply as usual. The failure is still recorded and published as `flow.step.failed`, and every event of the step carries `bestEffort: true`; no error agent event is emitted for it. Inheritable via `extends`. |
-| `session.fork` | bool | No | Fork previous step's session (same agent only) |
+| `session.fork` | bool | No | Fork previous step's session |
 | `prompt` | string | Yes* | Prompt template with `${args.*}` and `${step.*}` placeholders. *Exactly one of `prompt` / `langfusePromptPath` is required — see [Langfuse-managed prompts](#langfuse-managed-prompts). |
 | `langfusePromptPath` | string | Yes* | Path of a prompt in [Langfuse Prompt Management](#langfuse-managed-prompts) to use instead of an inline `prompt`. Mutually exclusive with `prompt`. |
 | `langfusePromptLabel` | string | No | Langfuse label to resolve for `langfusePromptPath`. Defaults to `telemetry.langfuse.prompts.label` (itself defaulting to `production`). Only valid alongside `langfusePromptPath`. |
@@ -1116,9 +1116,9 @@ If two parallel branches both route to the same step (A→B, A→C, B→D, C→D
 
 ### Session forking
 
-When `session.fork: true` is set on a step, the step's session is created by copying the message history from the previous step's session. This only works when both steps use the same agent — if the agents differ, a fresh session is created instead and the previous step's output is still prepended to the prompt.
+With `session.fork: true`, a new step session copies the previous step's message history, even when the steps use different agents. Resuming an existing session reuses its history without copying it again.
 
-When the previous step's session was compacted, the copy keeps that compaction: the fork's summary marker points at its copy of the summary, so its first model call sends the summary and what followed it, as the previous step's next call would, not the history the summary replaced.
+If the previous step was compacted, the fork points to its own copy of the summary. Its first model request starts at the summary and includes the messages that followed it. Earlier messages remain in storage. The fork starts with zero recorded usage and cost.
 
 ### Running state guard
 
