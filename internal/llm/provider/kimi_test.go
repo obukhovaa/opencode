@@ -408,3 +408,31 @@ func TestKimiK31ProModels(t *testing.T) {
 		})
 	}
 }
+
+func TestKimiK32Flash(t *testing.T) {
+	m := models.SupportedModels[models.KimiK32Flash]
+	if m.ID != "kimi.kimi-k3.2-flash" || m.APIModel != "kimi-k3.2-flash" || m.Provider != models.ProviderKimi || !models.IsKimiK3(m.ID) {
+		t.Fatalf("registration: %+v", m)
+	}
+	if m.ContextWindow != 1_048_576 || m.DefaultMaxTokens != 131_072 || !m.SupportsAttachments || m.SupportsToolSearch || m.SupportsTaskBudget || !m.RejectsForcedToolChoice || m.LongContextThreshold != 0 {
+		t.Fatalf("capabilities: %+v", m)
+	}
+	if m.CostPer1MIn != 0.30 || m.CostPer1MOut != 1.20 || m.CostPer1MInCached != 0.30 || m.CostPer1MOutCached != 0.006 {
+		t.Fatalf("rates: %+v", m)
+	}
+	for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max"} {
+		if err := models.ValidateReasoningEffort(m, effort); err != nil {
+			t.Fatal(err)
+		}
+		client := newAnthropicClient(providerClientOptions{apiKey: "fixture", model: m, maxTokens: m.DefaultMaxTokens, anthropicOptions: []AnthropicOption{WithAnthropicReasoningEffort(effort)}}).(*anthropicClient)
+		msgs := client.convertMessagesUnfiltered([]message.Message{{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "hello"}}}})
+		p := client.preparedMessages(context.Background(), msgs, nil)
+		want := effort
+		if want == "" {
+			want = "max"
+		}
+		if p.Thinking.OfAdaptive == nil || p.Thinking.OfAdaptive.Display != "" || p.Temperature.Valid() || string(p.OutputConfig.Effort) != want || p.Model != m.APIModel {
+			t.Fatalf("wrong Flash parameters for effort %q", effort)
+		}
+	}
+}

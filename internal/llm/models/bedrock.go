@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 const (
 	ProviderBedrock   ModelProvider = "bedrock"
 	BedrockEUOpus46   ModelID       = "bedrock.eu-claude-opus-4-6"
@@ -16,9 +18,14 @@ const (
 	BedrockOpus47     ModelID       = "bedrock.claude-opus-4-7"
 	BedrockOpus48     ModelID       = "bedrock.claude-opus-4-8"
 	BedrockOpus5      ModelID       = "bedrock.claude-opus-5"
+	BedrockOpus56     ModelID       = "bedrock.claude-opus-5-6"
+	BedrockUSOpus56   ModelID       = "bedrock.us-claude-opus-5-6"
 	BedrockOpus55     ModelID       = "bedrock.claude-opus-5-5"
 	BedrockSonnet46   ModelID       = "bedrock.claude-sonnet-4-6"
 	BedrockSonnet5    ModelID       = "bedrock.claude-sonnet-5"
+	BedrockSonnet56   ModelID       = "bedrock.claude-sonnet-5-6"
+	BedrockUSSonnet56 ModelID       = "bedrock.us-claude-sonnet-5-6"
+	BedrockINSonnet56 ModelID       = "bedrock.in-claude-sonnet-5-6"
 	BedrockSonnet55   ModelID       = "bedrock.claude-sonnet-5-5"
 	BedrockFable5     ModelID       = "bedrock.claude-fable-5"
 	BedrockFable51    ModelID       = "bedrock.claude-fable-5-1"
@@ -312,6 +319,8 @@ var BedrockAnthropicModels = map[ModelID]Model{
 		SupportsTaskBudget:       AnthropicModels[Claude5Opus].SupportsTaskBudget,
 		SupportsToolSearch:       AnthropicModels[Claude5Opus].SupportsToolSearch,
 	},
+	BedrockOpus56:   bedrockClaude56(BedrockOpus56, AnthropicModels[Claude56Opus], "global"),
+	BedrockUSOpus56: bedrockClaude56(BedrockUSOpus56, AnthropicModels[Claude56Opus], "us"),
 	BedrockOpus55: {
 		ID:                       BedrockOpus55,
 		Name:                     "Bedrock: Claude 5.5 Opus",
@@ -406,6 +415,9 @@ var BedrockAnthropicModels = map[ModelID]Model{
 		SupportsTaskBudget:       AnthropicModels[Claude5Sonnet].SupportsTaskBudget,
 		SupportsToolSearch:       AnthropicModels[Claude5Sonnet].SupportsToolSearch,
 	},
+	BedrockSonnet56:   bedrockClaude56(BedrockSonnet56, AnthropicModels[Claude56Sonnet], "global"),
+	BedrockUSSonnet56: bedrockClaude56(BedrockUSSonnet56, AnthropicModels[Claude56Sonnet], "us"),
+	BedrockINSonnet56: bedrockClaude56(BedrockINSonnet56, AnthropicModels[Claude56Sonnet], "in"),
 	BedrockSonnet55: {
 		ID:                       BedrockSonnet55,
 		Name:                     "Bedrock: Claude 5.5 Sonnet",
@@ -645,8 +657,24 @@ func bedrockGPT(id ModelID, m Model, us bool) Model {
 // medium for the openai one) that K3 does not document.
 func IsKimiK3(id ModelID) bool {
 	switch id {
-	case KimiK3, KimiK31Pro, KimiK31ProHighspeed, BedrockKimiK3, BedrockUSKimiK3, BedrockKimiK31, BedrockUSKimiK31:
+	case KimiK3, KimiK32Flash, KimiK31Pro, KimiK31ProHighspeed, BedrockKimiK3, BedrockUSKimiK3, BedrockKimiK31, BedrockUSKimiK31:
 		return true
 	}
 	return false
+}
+
+// Use the published inference profile directly, without relying on a proxy alias.
+func bedrockClaude56(id ModelID, m Model, region string) Model {
+	m.ID, m.Provider = id, ProviderBedrock
+	m.APIModel = region + ".anthropic." + m.APIModel
+	if region == "global" {
+		m.Name = "Bedrock: " + m.Name
+		return m
+	}
+	m.Name = "Bedrock " + strings.ToUpper(region) + ": " + m.Name
+	m.CostPer1MIn *= bedrockRegionalPremium
+	m.CostPer1MOut *= bedrockRegionalPremium
+	m.CostPer1MInCached *= bedrockRegionalPremium
+	m.CostPer1MOutCached *= bedrockRegionalPremium
+	return m
 }

@@ -168,6 +168,10 @@ func TestPreparedMessagesDefaultEffort(t *testing.T) {
 		effort string
 		want   anthropic.OutputConfigEffort
 	}{
+		{name: "opus 5.6 default", model: models.Claude56Opus, want: "medium"},
+		{name: "sonnet 5.6 default", model: models.Claude56Sonnet, want: "medium"},
+		{name: "bedrock sonnet 5.6 explicit max", model: models.BedrockSonnet56, effort: "max", want: "max"},
+		{name: "vertex opus 5.6 default", model: models.VertexAIOpus56, want: "medium"},
 		{name: "haiku 5.5 unset uses the model default", model: models.Claude55Haiku, want: "medium"},
 		{name: "bedrock haiku 5.5 unset uses the model default", model: models.BedrockHaiku55, want: "medium"},
 		{name: "bedrock EU haiku 5.5 unset uses the model default", model: models.BedrockEUHaiku55, want: "medium"},

@@ -200,7 +200,7 @@ A flow event that reports delivered steering SHALL carry a metadata-only copy of
 
 ### Requirement: A failure to queue chat input SHALL reach the chat as a signal, never as error text
 
-When the engine cannot queue or commit chat input to a conversation with an active session flow, it SHALL send no raw error text to the peer and SHALL log only allowlisted diagnostics: status, a safe reason code, opaque correlation ids, file count, media types and sizes. An external relay peer SHALL get an `undelivered` relay frame with a fixed `reason`; a peer whose adapter cannot relay frames SHALL receive a generic localized delivery failure message. The default is "Could not deliver your message. Please try again."
+If queuing or committing input to an active session flow fails, the engine SHALL hide raw errors from the peer. Logs SHALL contain only status, a safe reason code, opaque correlation IDs, file count, media types and sizes. An external peer SHALL receive an `undelivered` frame with a fixed `reason`. Adapters without relay support SHALL show a generic localized retry message. The default is "Could not deliver your message. Please try again."
 
 #### Scenario: Steering store refuses the write
 - **WHEN** the steering store fails while queuing an external client's one-item batch with `id` "m-42" and a PDF

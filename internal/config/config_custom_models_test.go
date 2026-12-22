@@ -207,3 +207,26 @@ func TestConfig_CustomModelsLoadFailures(t *testing.T) {
 		}
 	})
 }
+
+// No AWS profile or tariff is assumed. The operator supplies both.
+func TestBedrockKimiFlashCustomProfile(t *testing.T) {
+	cfg, err := loadIsolated(t, writeConfig(t, `{
+ "providers":{"bedrock":{"apiKey":"test-key"}},
+ "customModels":[{"id":"bedrock.kimi-k3.2-flash","provider":"bedrock","wire":"openai-chat",
+ "apiModel":"fixture.flash","costPer1MIn":1,"costPer1MOut":2,"costPer1MInCached":3,"costPer1MOutCached":0.1,
+ "contextWindow":1048576,"defaultMaxTokens":131072,"supportsAttachments":true,"canReason":true,
+ "supportsXHighThinking":true,"supportsMaximumThinking":true,"defaultReasoningEffort":"max"}],
+ "agents":{"coder":{"model":"bedrock.kimi-k3.2-flash"}}
+ }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Agents[AgentCoder]
+	m := models.SupportedModels[a.Model]
+	if !m.BedrockOpenAIChat() || m.APIModel != "fixture.flash" || a.ReasoningEffort != "max" || !m.SupportsAttachments || m.CostPer1MIn != 1 || m.CostPer1MOut != 2 || m.CostPer1MInCached != 3 || m.CostPer1MOutCached != 0.1 {
+		t.Fatalf("profile mismatch: %+v", m)
+	}
+	if err := models.ValidateReasoningEffort(m, "xhigh"); err != nil {
+		t.Fatal(err)
+	}
+}
