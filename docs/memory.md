@@ -24,6 +24,10 @@ Writers are told today's UTC date so `updatedAt` has a clock source in every age
 
 ## Context budget
 
+On first use, the reminder tells the agent to skip the initial read when the runtime confirms that the project index is missing. Looking up the project creates no files. The agent can still use existing topics and locate other projects. A writer may create missing files when saving the first useful note, subject to normal permissions. Re-read existing files before editing them.
+
+An empty file, a broken link or a failed permission check does not establish absence. A later turn checks the path and permissions again before loading a newly created index. A new snapshot supersedes the first-use hint even if a long-running agent reuses its system prompt. Explicit reads of missing files still report an error.
+
 Only `MEMORY.md` for the current project is loaded automatically: at most **200 lines or 25 KiB**, whichever is reached first. A synthetic context message carries one escaped snapshot per active session history. Later turns reuse it; a new session reads the current index, and compaction reloads it if the old snapshot was removed. The system reminder remains stable rather than embedding changing note bodies into the provider prefix. The snapshot participates in ordinary message token accounting.
 
 Topic files are never preloaded. The model chooses relevant links and reads those files or sections through ordinary tools. Treat the index as a snapshot and re-read the current file before editing or when freshness matters. Large indexes carry an explicit truncation notice; files are never destructively truncated by the loader.

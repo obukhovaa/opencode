@@ -111,6 +111,20 @@ rm "$SB/.opencode.json"
 OUT="$(run_driver "$SB" AGENTS_MEMORY_HOME="$SB/store-env")"
 expect "disabled: no reminder and no snapshot" "$OUT" '(.reminder | not) and .snapshot == "" and .root == ""'
 
+# First use in a non-Git directory, then an explicit daemon identity.
+SB="$WORK/fresh"
+mkdir -p "$SB/store"
+echo '{"memory":{"enabled":true}}' > "$SB/.opencode.json"
+OUT="$(run_driver "$SB" AGENTS_MEMORY_HOME="$SB/store")"
+expect "CLI: local fallback skips the absent index" "$OUT" ".project_id == \"local:$SB\" and .skip_initial_read and .snapshot == \"\""
+echo '{"memory":{"enabled":true,"projectID":"example"},"providers":{"bedrock":{"apiKey":"fixture","baseURL":"http://127.0.0.1:1/bedrock"}}}' > "$SB/.opencode.json"
+OUT="$(run_driver "$SB" RUN_AS_DAEMON=true AGENTS_MEMORY_HOME="$SB/store")"
+expect "daemon: explicit identity skips the absent index" "$OUT" '.project_id == "example" and .skip_initial_read and .snapshot == ""'
+if [ -e "$SB/store/projects" ]; then log_fail "inspection created project files"; else log_pass "inspection left store unchanged"; fi
+seed_index "$SB/store" "$(printf %s example | sha256)" "CREATED-LATER"
+OUT="$(run_driver "$SB" RUN_AS_DAEMON=true AGENTS_MEMORY_HOME="$SB/store")"
+expect "daemon: created index loads on fresh resolution" "$OUT" '(.skip_initial_read | not) and (.snapshot | contains("CREATED-LATER"))'
+
 printf "Results: %d passed, %d failed\n" "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

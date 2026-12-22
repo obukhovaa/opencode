@@ -2,6 +2,7 @@ package memory
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +24,33 @@ const (
 type Index struct {
 	Text      string
 	Truncated bool
+}
+
+// IndexAbsent confirms a missing directory entry without opening the index.
+// EvalSymlinks alone also reports ENOENT for a dangling link.
+func IndexAbsent(root, relative string) bool {
+	if !filepath.IsLocal(relative) || filepath.Clean(root) != root {
+		return false
+	}
+	r, err := os.OpenRoot(root)
+	if err == nil {
+		defer r.Close()
+		return errors.Is(noLinks(r, relative), os.ErrNotExist)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	// A default store may itself be new. A broken link anywhere in its
+	// path must remain an unresolved store, even with missing descendants.
+	for dir := root; ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err == nil {
+			return dir != root && info.IsDir()
+		}
+		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(dir) == dir {
+			return false
+		}
+	}
 }
 
 // ReadIndex reads only MEMORY.md. canonical is the resolved index path whose

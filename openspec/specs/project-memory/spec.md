@@ -36,6 +36,16 @@ Automatic index loading MUST NOT bypass denied or approval-required reads and MU
 - **WHEN** an authorized store root is replaced or its symlink is retargeted before the index is opened
 - **THEN** an index from a different canonical path is not preloaded, while an unchanged authorized symlink root remains supported
 
+#### Scenario: First use without an index
+- **WHEN** an authorized lookup confirms a missing project index or directory
+- **THEN** the reminder SHALL tell the agent to skip the initial index read while retaining topic and project discovery
+- **AND** inspection SHALL create no files and grant no write access
+- **AND** only a capable writer receives guidance for saving a first note under the existing permissions
+
+#### Scenario: Absence is uncertain
+- **WHEN** an index is empty, access requires approval, a path component is invalid or a link cannot be resolved
+- **THEN** the reminder SHALL NOT infer a missing index from the lack of a snapshot
+
 #### Scenario: Index is created after capability resolution
 - **WHEN** the index did not exist when capabilities and permissions were resolved
 - **THEN** retrieval guidance remains available, but automatic loading waits for a later resolution that authorizes the new index
