@@ -7,7 +7,12 @@ import (
 	"github.com/opencode-ai/opencode/internal/logging"
 )
 
-const inputFailureCopy = "Something went wrong. Piano has been alerted."
+func inputFailureCopy() string {
+	if russianBridge() {
+		return "Не удалось доставить сообщение. Попробуйте ещё раз."
+	}
+	return "Could not deliver your message. Please try again."
+}
 
 func (s *Service) rejectAcceptedInput(ctx context.Context, conversation string, in bridge.Inbound) {
 	if in.AttachmentFailed != nil {
@@ -37,7 +42,7 @@ func (s *Service) rejectAcceptedInput(ctx context.Context, conversation string, 
 	if notifier, ok := s.Adapter(in.Peer.Channel, in.Peer.Identity).(bridge.InputFailureNotifier); ok {
 		_ = notifier.SendUndelivered(bridge.ContextWithSessionID(ctx, conversation), in.Peer, ids)
 	} else {
-		s.replyToPeer(ctx, in.Peer, inputFailureCopy, false, conversation)
+		s.replyToPeer(ctx, in.Peer, inputFailureCopy(), false, conversation)
 	}
 }
 func safeMediaType(v string) string {

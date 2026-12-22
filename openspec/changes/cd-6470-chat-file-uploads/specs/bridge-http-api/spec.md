@@ -89,10 +89,10 @@ When `stop_turn` discards dispatcher entries or items returned by `inbox.Box.Dro
 
 ### Requirement: Batch items SHALL carry the sole wire message identity
 
-Each `messages` item SHALL carry its id in `id` and MAY carry attachments with text or without text. The engine SHALL apply the existing request caps to the entire batch. There SHALL be no top-level `messageId`, batch-level id or batch-level receipt. C3 file input SHALL be a one-item batch. Id-less non-batch input SHALL retain its existing behavior.
+Each `messages` item SHALL carry its id in `id` and MAY carry attachments with text or without text. The engine SHALL apply the existing request caps to the entire batch. There SHALL be no top-level `messageId`, batch-level id or batch-level receipt. The example client's file input SHALL be a one-item batch. Id-less non-batch input SHALL retain its existing behavior.
 
 #### Scenario: One-item file batch
-- **WHEN** C3 posts `messages: [{id: "m-1", text: "Prices", attachments: [CSV]}]`
+- **WHEN** the chat client posts `messages: [{id: "m-1", text: "Prices", attachments: [CSV]}]`
 - **THEN** the item is admitted under the existing caps with retry and delivery identity "m-1"
 
 #### Scenario: Multiple items own their files

@@ -200,7 +200,7 @@ A flow event that reports delivered steering SHALL carry a metadata-only copy of
 
 ### Requirement: A failure to queue chat input SHALL reach the chat as a signal, never as error text
 
-When the engine cannot queue or commit chat input to a conversation with an active session flow, it SHALL send no error text to the peer and SHALL log only allowlisted diagnostics: status, a safe reason code, opaque correlation ids, file count, media types and sizes. An external relay peer SHALL get an `undelivered` relay frame with a fixed `reason`; a peer whose adapter cannot relay frames SHALL get only the generic copy "Something went wrong. Piano has been alerted.".
+When the engine cannot queue or commit chat input to a conversation with an active session flow, it SHALL send no raw error text to the peer and SHALL log only allowlisted diagnostics: status, a safe reason code, opaque correlation ids, file count, media types and sizes. An external relay peer SHALL get an `undelivered` relay frame with a fixed `reason`; a peer whose adapter cannot relay frames SHALL receive a generic localized delivery failure message. The default is "Could not deliver your message. Please try again."
 
 #### Scenario: Steering store refuses the write
 - **WHEN** the steering store fails while queuing an external client's one-item batch with `id` "m-42" and a PDF
@@ -209,7 +209,12 @@ When the engine cannot queue or commit chat input to a conversation with an acti
 
 #### Scenario: Slack peer
 - **WHEN** queuing a Slack user's text steering fails
-- **THEN** the Slack thread receives "Something went wrong. Piano has been alerted." and never the error text
+- **THEN** the Slack thread receives "Could not deliver your message. Please try again." in the default locale and never the raw error text
+
+#### Scenario: Russian delivery failure notice
+
+- **WHEN** an in-process chat adapter cannot relay frames, the input is rejected and `OPENCODE_BRIDGE_LOCALE=ru`
+- **THEN** it displays "Не удалось доставить сообщение. Попробуйте ещё раз." without disclosing the input or claiming an alert was sent
 
 #### Scenario: Sentinels stay out of operational diagnostics
 - **GIVEN** an inbound with text "SENTINEL-TEXT" and one PDF named "SENTINEL-NAME.pdf" whose bytes hold "SENTINEL-CONTENT"

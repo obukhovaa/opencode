@@ -64,18 +64,18 @@ See proposal.md for the motivation. The current state the approach builds on:
 
 **Shared contract.** Keep this block identical in all three changes. CD-6463 owns the numbers; the companion changes quote them without paraphrasing.
 
-- **Shape.** On the external inbound each attachment is `{fileName, mimeType, content}`, with `content` in base64. Inside the pod it is `{filePath?, fileName, mimeType, content []byte}`. C3 sends every file message as a one-item `messages` batch, `messages: [{id, text, attachments}]`, and batch items carry attachments under the same caps. c2-agent refuses attachments on request-bound answers, so every C3 file message reaches the pod without `questionRequestId`.
-- **Types v1.** `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `text/csv`. CSV is UTF-8 only. Evolution normalises the type and refuses anything else, including a non-UTF-8 CSV (`csv_not_utf8`), before it sends.
-- **Limits.** A message carries at most 5 files and 20 MiB raw. Each image is at most 3.75 MiB and each CSV at most 256 KiB. A conversation or run has a file budget: all files in one chat together may use up to 20 MiB (Arne's decision). The value is a setting, so it can change without a code change. Evolution owns and enforces the budget and serves it to the SPA. The engine does not evict or replace old files; we revisit that only when a real session hits the provider limit. The orchestrator independently caps decoded attachment bytes at 25 MiB and the complete request body at 32 MiB; both caps apply. The 25 MiB decoded-byte cap does not imply that 25 MiB of files fit in a 32 MiB JSON body. Evolution validates the configurable message maximum against both caps, accounting for base64 expansion and the bounded JSON envelope. The default remains 20 MiB. The pod's `/router/inbound` accepts 40 MiB.
-- **File name reaches the model.** For each file, the engine puts a short text line naming it directly before the file's own part, for example `Attached file: <name> (<type>, <size>)`. Any engine note about that file comes after this line. Evolution has already cleaned the name (base name, no control characters, at most 255 bytes). The agent treats the name as data, the same as the file's content.
+- **Shape.** On the external inbound each attachment is `{fileName, mimeType, content}`, with `content` in base64. Inside the pod it is `{filePath?, fileName, mimeType, content []byte}`. The chat client sends every file message as a one-item `messages` batch, `messages: [{id, text, attachments}]`, and batch items carry attachments under the same caps. c2-agent refuses attachments on request-bound answers, so every file message from this client reaches the pod without `questionRequestId`.
+- **Types v1.** `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `text/csv`. CSV is UTF-8 only. The chat backend normalises the type and refuses anything else, including a non-UTF-8 CSV (`csv_not_utf8`), before it sends.
+- **Limits.** A message carries at most 5 files and 20 MiB raw. Each image is at most 3.75 MiB and each CSV at most 256 KiB. A conversation or run has a file budget: all files in one chat together may use up to 20 MiB. The value is a setting, so it can change without a code change. The chat backend owns and enforces the budget and serves it to the SPA. The engine does not evict or replace old files; we revisit that only when a real session hits the provider limit. The orchestrator independently caps decoded attachment bytes at 25 MiB and the complete request body at 32 MiB; both caps apply. The 25 MiB decoded-byte cap does not imply that 25 MiB of files fit in a 32 MiB JSON body. The chat backend validates the configurable message maximum against both caps, accounting for base64 expansion and the bounded JSON envelope. The default remains 20 MiB. The pod's `/router/inbound` accepts 40 MiB.
+- **File name reaches the model.** For each file, the engine puts a short text line naming it directly before the file's own part, for example `Attached file: <name> (<type>, <size>)`. Any engine note about that file comes after this line. The chat backend has already cleaned the name (base name, no control characters, at most 255 bytes). The agent treats the name as data, the same as the file's content.
 - **Engine strings the agent instructions key off.** There are four: the unsupported-media-type note, the image-omitted note `[Image omitted (N bytes): …]`, `unansweredQuestionNote`, and the follow-up line "The user sent these files with their answer." Any wording change is agreed with CD-6471 first. None of them ever reaches a client.
-- **Langfuse.** Each file is uploaded once, de-duplicated by **(content type, SHA-256)**. Its media token goes in the trace input and the generation input, and the placeholder is the fallback. Upload is opt-in per agent under `telemetry.media`, and only `piano-ai` and `scenario-runner-acp` opt in. The opt-in lands only after AI Platform confirms that media storage is enabled on the self-hosted instance. The CoS is following that up.
-- **Retention.** C3 stores metadata only (`fileName`, `mimeType`, `size`). The bytes live only in session history and Langfuse, and nothing strips them.
-- **Never a silent drop, never a raw error.** The chat distinguishes confirmed delivery, authoritative refusal and unconfirmed delivery; it never infers delivery from a missing verdict. An engine failure reaches the chat only as a machine-readable failure signal, never as text. Unconfirmed delivery and engine failures use the existing generic copy, "Something went wrong. Piano has been alerted." Operational diagnostics are bounded and allowlisted: status, safe reason codes, opaque correlation ids, file count, media types and sizes; no raw bodies, file names, paths, file content or arbitrary upstream error strings. Full permitted session-history and Langfuse copies are unchanged.
-- **Typed text plus files on a pending question (Arne's decision).** Typed text with a file counts as the answer. When a person types text and attaches files in the same message, the typed text is their answer to the pending question, and the files support it and reach the agent right after it, as one follow-up item ("The user sent these files with their answer."). A message with files and no text closes the question unanswered (`unansweredQuestionNote`), and the agent reads the files. This holds whether or not the inbound carries `questionRequestId`, so it covers every C3 file message, in the Piano AI chat and in the run chat.
-- **Message identity and rollout prerequisite.** The message id has one location, the batch item's `messages[].id`; there is no top-level `messageId`. It is C3's chat entry id, never `client_msg_id`; `clientMsgId` stays c2-agent's request id and never reaches the pod. c2-agent forwards batch items with their attachments unchanged to opencode under CD-6518. The engine echoes the item id in `chat.delivered` and `undelivered.messageIds`. The same id denotes a transport retry; a new id with identical text and files denotes a deliberate resend. The engine uses the id for retry identity and failure correlation. Chat upload settings stay OFF until CD-6518 has landed. CoS owns and gates that separate track; these three tracks do not drive or implement it.
-- **Evolution sender outcome after a crash.** In both chats, a recorded file message whose delivery verdict is missing after a crash has an explicit, persisted `unconfirmed` outcome. It is never inferred as delivered. A same-`client_msg_id` replay returns the recorded entry and that outcome without a second forward, entry, event or budget charge. The message keeps its single budget reservation until authoritative non-delivery is known. The client sees the existing generic failure copy and an operational failure signal fires. No byte-backed Evolution outbox is permitted.
-- **Receiver ingestion and the v1 recovery boundary.** Recovery of files already accepted into the engine inbox remains local receiver ingestion: a stored item is not stored again after a crash merely because a new inbox item arrived. This does not authorize Evolution to re-forward an unconfirmed message. Durable cross-track receipts or reconciliation across crashes and late retries in both chats are an accepted design follow-up, to be built only if the problem occurs in practice, not a v1 merge gate. CD-6518 remains batch-item passthrough only.
+- **Langfuse.** Each file is uploaded once, de-duplicated by **(content type, SHA-256)**. Its media token goes in the trace input and the generation input, and the placeholder is the fallback. Upload is opt-in per agent under `telemetry.media`, and the example enables it for `example-assistant` and `example-runner`. The opt-in lands only after the infrastructure team confirms that media storage is enabled on the self-hosted instance.
+- **Retention.** The chat client stores metadata only (`fileName`, `mimeType`, `size`). The bytes live only in session history and Langfuse, and nothing strips them.
+- **Never a silent drop, never a raw error.** The chat distinguishes confirmed delivery, authoritative refusal and unconfirmed delivery; it never infers delivery from a missing verdict. External clients receive a machine-readable failure signal without error text. Unconfirmed delivery and engine failures use generic localized copy without claiming an alert was sent. Operational diagnostics are bounded and allowlisted: status, safe reason codes, opaque correlation ids, file count, media types and sizes; no raw bodies, file names, paths, file content or arbitrary upstream error strings. Full permitted session-history and Langfuse copies are unchanged.
+- **Typed text plus files on a pending question.** Typed text with a file counts as the answer. When a person types text and attaches files in the same message, the typed text is their answer to the pending question, and the files support it and reach the agent right after it, as one follow-up item ("The user sent these files with their answer."). A message with files and no text closes the question unanswered (`unansweredQuestionNote`), and the agent reads the files. This holds whether or not the inbound carries `questionRequestId`, so it covers every file message from this client in the assistant chat and in the run chat.
+- **Message identity and rollout prerequisite.** The message id has one location, the batch item's `messages[].id`; there is no top-level `messageId`. It is the client's chat entry id, never `client_msg_id`; `clientMsgId` stays c2-agent's request id and never reaches the pod. c2-agent forwards batch items with their attachments unchanged to opencode under CD-6518. The engine echoes the item id in `chat.delivered` and `undelivered.messageIds`. The same id denotes a transport retry; a new id with identical text and files denotes a deliberate resend. The engine uses the id for retry identity and failure correlation. Chat upload settings stay OFF until CD-6518 has landed. CoS owns and gates that separate track; these three tracks do not drive or implement it.
+- **Backend sender outcome after a crash.** In both chats, a recorded file message whose delivery verdict is missing after a crash has an explicit, persisted `unconfirmed` outcome. It is never inferred as delivered. A same-`client_msg_id` replay returns the recorded entry and that outcome without a second forward, entry, event or budget charge. The message keeps its single budget reservation until authoritative non-delivery is known. The client sees the existing generic failure copy and an operational failure signal fires. No byte-backed backend outbox is permitted.
+- **Receiver ingestion and the v1 recovery boundary.** Recovery of files already accepted into the engine inbox remains local receiver ingestion: a stored item is not stored again after a crash merely because a new inbox item arrived. This does not authorize the chat backend to re-forward an unconfirmed message. Durable cross-track receipts or reconciliation across crashes and late retries in both chats are an accepted design follow-up, to be built only if the problem occurs in practice, not a v1 merge gate. CD-6518 remains batch-item passthrough only.
 
 The engine's machine-readable failure signal is the `undelivered` relay frame (D10).
 
@@ -99,10 +99,10 @@ The engine's machine-readable failure signal is the `undelivered` relay frame (D
   parts in order so the line can sit before its file; every message stored today converts to the
   same request as before. Langfuse media upload changes only the exported telemetry.
 - No removal of attachments from session history and no per-session size cap in the engine. The
-  per-conversation or per-run budget is Evolution's (CD-6463 D3) and covers Evolution-mediated
+  per-conversation or per-run budget is the chat backend's responsibility (CD-6463 D3) and covers backend-mediated
   chats only (Risks).
 - No orchestrator implementation in this change. CD-6518 supplies unchanged batch-item passthrough;
-  batch items carry attachments under the same caps, and C3 sends one file message per batch.
+  batch items carry attachments under the same caps, and the chat client sends one file message per batch.
 - No change to `POST /router/questions/{requestID}/reply`. It stays text and answers only.
 - No work on the `messages[].id` forwarding in c2-agent (CD-6518, owned by the Chief of Staff track).
   This change consumes it; the chat upload settings stay off until it has landed.
@@ -166,7 +166,7 @@ existing reservation ownership only, not the stop protocol or the history-retent
 Worst case: 4 bodies in flight (40 MiB of JSON plus about 30 MiB decoded each, about 280 MiB) plus
 128 MiB held, about 410 MiB, independent of the number of sessions. The interactive inbox keeps its
 16-item cap per session on top. History loaded for a model call is outside both bounds; only
-Evolution-mediated chats bound it, through their per-chat budget (Risks).
+Backend-mediated chats bound it through their per-chat budget (Risks).
 
 - Alternative: a waiting semaphore. Rejected: a waiting handler keeps its connection and body open,
   which is the memory this bound protects; 429 lets the orchestrator back off.
@@ -178,7 +178,7 @@ attachments. Text alone, attachments alone, and both are valid.
 
 c2-agent refuses attachments on request-bound answers, so the paths with attachments on a
 request-bound reply (the request-bound cases of D4 and the request-bound part of D11) are
-reachable only from in-pod adapters such as Slack and Telegram. Every C3 file message reaches the pod as a one-item `messages` batch without `questionRequestId`.
+reachable only from in-pod adapters such as Slack and Telegram. Every file message from this client reaches the pod as a one-item `messages` batch without `questionRequestId`.
 
 The wire has one identity location: `messages[].id`. There is no top-level `messageId`.
 Each batch item carries its own text and attachments, and an item is valid with text, files, or both.
@@ -186,7 +186,7 @@ Existing body, read-slot and aggregate decoded-memory limits apply to the entire
 
 ### D4. Typed text answers; the files follow the answer or arrive as queued input
 
-Arne's decision (cross-track contract): typed text with files counts as the answer, and the files
+Shared contract: typed text with files counts as the answer, and the files
 reach the agent right after it; a message with files and no text closes the question unanswered.
 A one-item batch carrying files follows exactly this rule on interactive steps and session flows:
 its item id is for retry and delivery correlation, not a reason to turn an answer into queued input.
@@ -196,7 +196,7 @@ Callers cannot migrate text-only entries to one-item batches until a separate ch
 this answer rule. The distinction remains based on files being present, not item count alone.
 A multi-item batch is always queued input, never an answer: close a pending question with
 `unansweredQuestionNote`, then deliver the items in order. Each item keeps its own attachments;
-free-chat flattening must not drop files or move them onto another item. C3 sends no multi-item batches.
+free-chat flattening must not drop files or move them onto another item. The chat client sends no multi-item batches.
 
 - **Interactive step, text and files, question pending** (one-item file batch or in-pod reply):
   the text answers the question through the existing codec (`parseQuestionAnswers`; a
@@ -329,7 +329,7 @@ target it keeps:
 Alternatives considered:
 
 - Treat text with files that selects no option of a question without free text as steering that
-  closes the question unanswered, as the text alone would be. Rejected by Arne's decision: typed
+  closes the question unanswered, as the text alone would be. Rejected by the agreed rule: typed
   text with files is the answer with no exception, and the user's reply would reach the agent as
   an unanswered closure.
 - Map such text to an option, or refuse it as `invalid_answer`. Rejected: mapping fabricates a
@@ -345,7 +345,7 @@ Alternatives considered:
   before, an answer that loses its race leaves an orphan follow-up with no recorded answer, and a
   removal path would race the agent's drain.
 - Close the question unanswered whenever a message carries files (round 2 of this change).
-  Replaced by Arne's decision: the same words would answer a question without a file and fail to
+  Replaced by the agreed rule: the same words would answer a question without a file and fail to
   answer it with one.
 
 ### D5. The inbox item carries attachments
@@ -554,13 +554,13 @@ and falls back to 15. `cmd/schema/main.go` declares the block and `opencode-sche
 regenerated in the same commit. `agents` is a list of agent ID patterns, not a map, so viper's key
 case-folding does not touch it; a `viper.Unmarshal` round-trip test still guards the block.
 
-Example (the C3 opt-in, after task 8.1):
+Example opt-in after task 8.1:
 
 ```json
 {
   "telemetry": {
-    "generations": { "enabled": true, "logInput": ["piano-ai", "scenario-runner-acp"] },
-    "media": { "enabled": true, "agents": ["piano-ai", "scenario-runner-acp"] }
+    "generations": { "enabled": true, "logInput": ["example-assistant", "example-runner"] },
+    "media": { "enabled": true, "agents": ["example-assistant", "example-runner"] }
   }
 }
 ```
@@ -577,16 +577,16 @@ the shown question cannot be committed, D4), it:
   or any other upstream, the request body, the text, file names, paths or file content; the error
   is mapped to the reason code and dropped. The permitted full copies (inbox row, session history,
   Langfuse) are unchanged;
-- sends no error text to the peer. The raw `"Could not queue flow input: "+err` reply is removed;
+- sends no raw error text to the peer. The raw `"Could not queue flow input: "+err` reply is removed;
 - reports the failure as a machine-readable signal:
-  - external relay peers (the C3 chat backend) get a new relay frame
+  - external relay peers (the chat backend) get a new relay frame
     `{"kind": "undelivered", "undelivered": {"messageIds": [...], "reason": "flow_input_rejected"}}`,
     symmetric to `delivered`. `messageIds` lists the failed batch items' `messages[].id` values
-    (C3 uses its chat entry ids, D11). It is empty for an input that had none, such as an in-pod adapter's; the engine
+    (the chat client uses its chat entry ids, D11). It is empty for an input that had none, such as an in-pod adapter's; the engine
     defines no other correlation. `reason` is a fixed code, never error text. The chat backend
-    renders its own generic copy, "Something went wrong. Piano has been alerted.";
+    renders its own generic delivery failure message;
   - in-pod adapters (Slack, Telegram, Mattermost) have no chat backend to render a signal, so the
-    engine posts that same generic copy verbatim, the only text it ever sends for a failure.
+    engine posts a generic delivery failure notice in the configured bridge locale.
 
 The `undelivered` frame is the failure signal named in the cross-track contract. CD-6463 renders it;
 task 9.4 confirms the field names with that track.
@@ -599,7 +599,7 @@ and the allowlisted fields, never the error text.
 ### D11. Per-item retry identity for attachments
 
 c2-agent (CD-6518, c2-agent MR !365) forwards `messages` items unchanged, including each item's
-`id`, text and attachments. C3 sends every file message as a one-item batch, using its chat entry
+`id`, text and attachments. The chat client sends every file message as a one-item batch, using its chat entry
 id. There is no top-level `messageId`, batch-level id or batch-level receipt. `clientMsgId` remains
 outside the pod. Every receipt, delivered-cache entry, steering row and failure correlation is
 per item. Id-less in-pod input retains its content-derived identity. Chat uploads stay off until
@@ -695,20 +695,20 @@ in-pod attachment input retains the same receipt rules:
 Trade-offs: without an item id, a person who sends the same file with the same text to the same
 session twice within 5 minutes gets the second one dropped, unless the first answered a question
 and a newer question is pending; a files-only resend within the window is always dropped. The
-agent already holds those bytes, so nothing is lost, and C3 never takes this path because it
+agent already holds those bytes, so nothing is lost, and the chat client never takes this path because it
 always sends an id. A forward retry without an id of text that answered a question, arriving after
 the agent has asked its next question, is routed as an answer to that question; the orchestrator
 retries within seconds (task 9.2), well before a model call usually ends with a new question.
 
 ### Sender outcome and the receiver's recovery boundary
 
-The shared contract's sender bullets are Evolution's (CD-6463) and need no engine code here. After
-a crash with a missing verdict, Evolution persists the file message as `unconfirmed`, keeps its one
+The shared contract's sender bullets are the responsibility of the chat backend (CD-6463) and need no engine code here. After
+a crash with a missing verdict, the chat backend persists the file message as `unconfirmed`, keeps its one
 counted budget reservation, answers a same-`client_msg_id` replay with that outcome without a second
 forward, shows the generic failure copy and fires an operational signal. The engine therefore
 receives no new inbound for such a message. What the engine has already accepted into its inbox it
 recovers itself, exactly once, by D6 (frozen group, delivery message id, acknowledgement
-transaction), without any retry from Evolution. The engine's retry identities keep their current
+transaction), without any retry from the chat backend. The engine's retry identities keep their current
 scopes and are not widened to cover the sender: the 5-minute, process-memory inbound receipts
 (D11), the per-request reply receipts and durable `answerID`s, and the stored steering row's id and
 content check for as long as the run holds the row. "Delivered once" for a same-id retry in this
@@ -727,19 +727,19 @@ later wording change is agreed with it first. None of them ever reaches the clie
 
 - [Session history grows past the model's request limit] Files replay on every turn and are not
   stripped. Two 15 MB files in one session make a request of about 40 MB of base64, over the
-  provider's limit, and every later turn of that session fails. -> Evolution-mediated chats (the
-  Piano AI chat and the run chat) get Evolution's configured per-chat file budget, 20 MiB by
+  provider's limit, and every later turn of that session fails. -> backend-mediated chats (the
+  assistant chat and the run chat) get the chat backend's configured per-chat file budget, 20 MiB by
   default for all files of one conversation or run together (CD-6463 D3), which keeps such a
   session below the limit. Chats through the in-pod Slack and Telegram adapters never pass
-  through Evolution and get no per-chat budget: their history can exceed a provider's request
+  through the chat backend and get no per-chat budget: their history can exceed a provider's request
   limit as files accumulate. This change keeps the supported adapters, the existing ingress and
   in-flight limits (D1, D2) and history retention as they are, and the engine still does not evict
   or replace old files. As already settled, that is revisited only when a real session hits the
   provider limit.
 - [Pod memory] Bodies up to 40 MiB are read and decoded, and history with files is loaded for each
   model call. -> D2 bounds concurrent reads and decodes and holds a byte reservation until the bytes
-  leave memory, about 410 MiB in the worst case. Loaded history is bounded by Evolution's budget
-  only for Evolution-mediated chats, not by the engine; the history risk above covers the rest.
+  leave memory, about 410 MiB in the worst case. Loaded history is bounded by the chat backend's budget
+  only for backend-mediated chats, not by the engine; the history risk above covers the rest.
 - [MySQL `max_allowed_packet`] A large steering payload or message row is refused by the database.
   -> Task 7.3 checks the deployed value. A refused write fails the queue call, which D10 reports.
 - [Self-hosted Langfuse without media storage] Uploads fail and the placeholder shows. -> D8
@@ -753,7 +753,7 @@ later wording change is agreed with it first. None of them ever reaches the clie
   it has text, the first answered a question and a newer question is pending, or the session was
   reset. -> The agent already has the file; the
   window only has to cover the orchestrator's retry. With an item id, a new id is a new message.
-- [Rollout order] The retry identity and the failure correlation of C3's chat rely on c2-agent
+- [Rollout order] The retry identity and the failure correlation of the chat client rely on c2-agent
   forwarding `messages[].id` (CD-6518). -> Chat upload settings stay off until it has landed.
 
 ## Migration Plan
@@ -769,25 +769,25 @@ stored `FollowUp` row as ordinary steering text.
 - **Resolved** — typed text plus files on a pending question. *"When a person types a reply to a
   pending question and attaches files in the same message, does the typed text answer the question
   (files follow as a follow-up item), or does the message close the question unanswered and arrive
-  as queued input?"* Arne decided: typed text with files counts as the answer. The typed text
+  as queued input?"* The agreed rule is that typed text with files counts as the answer. The typed text
   answers the question and the files arrive right after it; a message with files and no text closes
   the question unanswered and the agent reads the files. D4, the MODIFIED requirements "Bound
   questions and steering" (`bridge-flow-sessions`) and "Plain-text input SHALL answer a pending
   question as before" (`interactive-step-inbox`) and the ADDED requirements on files apply it,
   with no exception for a question that takes no free text: its typed text is recorded as typed
   (D4, "How the typed answer is recorded").
-  Arne's decision is in the cross-track contract bullet "Typed text plus files on a pending
+  The decision is in the cross-track contract bullet "Typed text plus files on a pending
   question", which CD-6463 and CD-6471 carry word for word.
-- **Resolved** — the raw text-steering failure reply (`Could not queue flow input: <err>`). Arne's
-  standing rule settles it: never leak raw errors to the UI, show a generic "Piano has been alerted"
+- **Resolved** — the raw text-steering failure reply (`Could not queue flow input: <err>`). The
+  standing rule settles it: never leak raw errors to the UI, show a generic delivery failure
   message, keep the failure in the logs. The shared contract bounds those logs to allowlisted
   diagnostics. The engine sends no error text into the chat on the file path or the text path; it
   logs the reason code and correlation ids, never raw error text, and reports the failure with the
   `undelivered` relay frame (D10).
-- **Resolved** — the per-conversation attachment total. Evolution owns and enforces the
+- **Resolved** — the per-conversation attachment total. The chat backend owns and enforces the
   per-conversation or per-run budget (CD-6463 D3). The engine does not evict or replace old files
-  now, under Arne's rule to iterate and fix proven problems; this is revisited only when a real
-  session hits the provider limit. Arne decided the value: 20 MiB in total for all files of one chat
+  now, following the decision to iterate and fix proven problems; this is revisited only when a real
+  session hits the provider limit. The agreed value is 20 MiB in total for all files of one chat
   together, kept as a setting. The engine's limits bound one message and the pod's memory (D1, D2),
   not the per-chat total, so they do not change.
 - **Resolved** — message identity lives only in each batch item's `messages[].id`. c2-agent forwards
