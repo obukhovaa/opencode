@@ -55,9 +55,9 @@ func (s *Service) routeRequestQuestionReply(ctx context.Context, conversation st
 			}
 			handled, replayed, refusal := s.durableFlowReply(ctx, requestID, input)
 			if !handled || refusal != "" {
-				s.replyToPeer(ctx, in.Peer, "That question is no longer waiting for this answer.", true, conversation)
+				s.replyToPeer(ctx, in.Peer, staleQuestionAnswer(), true, conversation)
 			} else if !replayed && in.Source == bridge.InboundSourceModal {
-				s.replyToPeer(ctx, in.Peer, "Answer recorded.", true, conversation)
+				s.replyToPeer(ctx, in.Peer, answerRecorded(), true, conversation)
 			}
 			return true
 		}
@@ -70,7 +70,7 @@ func (s *Service) routeRequestQuestionReply(ctx context.Context, conversation st
 		if request.ID == requestID && request.SessionID == conversation {
 			_, refusal := s.questionRouter.replyRequest(requestID, questionReplyInput{SessionID: conversation, Text: &in.Text})
 			if refusal != "" {
-				s.replyToPeer(ctx, in.Peer, "That question is no longer waiting for this answer.", true, conversation)
+				s.replyToPeer(ctx, in.Peer, staleQuestionAnswer(), true, conversation)
 			}
 			return true
 		}
