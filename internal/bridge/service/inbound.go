@@ -15,16 +15,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/logging"
 )
 
-// inboundAuditTextMax bounds the length of in.Text recorded in the
-// audit log line so a pasted 50 KB blob doesn't dominate the log
-// stream. The full payload still reaches the agent; only the audit
-// record is truncated. Counted in runes (codepoints), not bytes, so
-// the cap is consistent for ASCII and multi-byte scripts.
-const inboundAuditTextMax = 500
-
-// runeCount returns the number of codepoints in s without allocating.
-// Used by logInboundAudit to decide whether to truncate, paired with
-// truncateRunes (defined in dispatch.go) for the actual cut.
+// runeCount bounds human-facing excerpts without splitting UTF-8.
 func runeCount(s string) int {
 	n := 0
 	for range s {
@@ -33,40 +24,14 @@ func runeCount(s string) int {
 	return n
 }
 
-// logInboundAudit records a single structured log line per inbound
-// message at the orchestrator's funnel point. Mirrors the legacy
-// openrouter "[INBOUND] …" trace. Keys are stable so operators can
-// grep / jq across logs. Text is truncated; everything else is
-// emitted verbatim.
+// logInboundAudit records bounded operational metadata only. Full input remains
+// available in the permitted message history and telemetry copies.
 func (s *Service) logInboundAudit(in bridge.Inbound) {
-	text := in.Text
-	truncated := false
-	// Rune-based truncation so a multi-byte codepoint at the boundary
-	// is not split into invalid UTF-8 in the log record. A reviewer
-	// sending Cyrillic / CJK / emoji text would otherwise see broken
-	// chars in the audit trail.
-	if runeCount(text) > inboundAuditTextMax {
-		text = truncateRunes(text, inboundAuditTextMax)
-		truncated = true
+	count := len(in.Attachments)
+	for _, item := range in.Messages {
+		count += len(item.Attachments)
 	}
-	cmd := ""
-	if in.Text != "" && in.Text[0] == '/' {
-		// Pre-parse the command name so the audit log surfaces it
-		// even when handleChatCommand later short-circuits or the
-		// inbound is treated as a regular prompt.
-		cmd, _ = splitChatCommand(in.Text)
-	}
-	logging.Info("bridge: inbound",
-		"channel", in.Peer.Channel,
-		"identity", in.Peer.Identity,
-		"peerId", in.Peer.PeerID,
-		"authorId", in.AuthorID,
-		"command", cmd,
-		"attachments", len(in.Attachments),
-		"messages", len(in.Messages),
-		"truncated", truncated,
-		"text", text,
-	)
+	logging.Info("bridge: inbound", "status", "received", "fileCount", count, "messageCount", len(in.Messages), "messageId", in.MessageID)
 }
 
 // dispatchInbound resolves an inbound message to its session, applies the
@@ -88,22 +53,19 @@ func (s *Service) logInboundAudit(in bridge.Inbound) {
 // up-front, so the first inbound from that peer routes through the
 // existing dispatcher.
 func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
+	defer func() { in.ReleaseAttachments() }()
 	if !in.DaemonAdmissionReserved && !daemonmode.Process.Start() {
 		s.replyToPeerWithHint(ctx, in.Peer, &bridge.CommandReply{Text: "The daemon is restarting. Please retry in a moment."})
 		return
 	}
 	defer daemonmode.Process.Done()
 
-	// Audit log: single line per inbound at the orchestrator's funnel
-	// point. Mirrors the legacy openrouter "[INBOUND] …" trace so
-	// operators can grep server logs to reconstruct exactly what a
-	// reviewer sent and when. Text is truncated to keep individual
-	// log lines bounded; full message bodies still reach the agent.
+	// Operational input logging excludes user text and attachment contents.
 	s.logInboundAudit(in)
 
 	// Slash-command interception happens before session resolution: the
 	// command may not be tied to a session (e.g. /help has no agent run).
-	if in.Text != "" && in.Text[0] == '/' {
+	if in.BatchSize == 0 && len(in.Attachments) == 0 && in.Text != "" && in.Text[0] == '/' {
 		in.Command, in.CommandArgs = splitChatCommand(in.Text)
 		if reply := s.handleChatCommand(ctx, in); !reply.IsEmpty() {
 			s.replyToPeerWithHint(ctx, in.Peer, reply)
@@ -118,12 +80,19 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 
 	binding, err := s.resolveBinding(ctx, in.Peer)
 	if err != nil {
-		logging.Warn("bridge: resolveBinding failed",
-			"peer", in.Peer, "err", err)
+		s.rejectAcceptedInput(ctx, "", in)
 		return
 	}
 
+	if in.MessageID != "" && len(in.Attachments) > 0 {
+		if s.delivered.hasContent(in.Peer, in.MessageID, attachmentContentDigest(in)) {
+			s.sendDeliveryAcks(ctx, binding.SessionID, []string{in.MessageID})
+			return
+		}
+		in.AttachmentDelivered = s.attachmentDelivery(binding.SessionID, in)
+	}
 	if s.routeRequestQuestionReply(ctx, binding.SessionID, in) {
+		in.AttachmentReservation = nil
 		return
 	}
 
@@ -134,11 +103,13 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 			return
 		}
 		s.dispatchBatch(ctx, binding.SessionID, in)
+		in.AttachmentReservation = nil
 		return
 	}
 
 	if _, active := s.conversationFlow(ctx, binding.SessionID); active {
 		if s.tryFlowQuestionReply(ctx, binding.SessionID, in) {
+			in.AttachmentReservation = nil
 			return
 		}
 		if s.routeSessionFlowInput(ctx, binding.SessionID, in) {
@@ -150,6 +121,7 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 	// prompt. The question router replies via question.Service.Reply,
 	// unblocking the agent's Ask() call in-process.
 	if s.questionRouter != nil && s.questionRouter.TryHandleQuestionReply(ctx, binding.SessionID, in) {
+		in.AttachmentReservation = nil
 		return
 	}
 
@@ -170,6 +142,7 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 	if s.questionRouter != nil && s.app != nil && s.app.Permissions != nil &&
 		s.app.Permissions.IsInteractiveSession(binding.SessionID) {
 		s.questionRouter.BufferInbound(ctx, binding.SessionID, in)
+		in.AttachmentReservation = nil
 		logging.Info("bridge: buffered inbound for interactive session (no pending question)",
 			"session", binding.SessionID, "peer", in.Peer.PeerID)
 		return
@@ -190,13 +163,14 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 	// peerCount drives both the envelope decision and the fan-out cardinality.
 	peerCount, err := s.peerCountForSession(ctx, binding.SessionID)
 	if err != nil {
-		logging.Warn("bridge: peerCount lookup", "session", binding.SessionID, "err", err)
+		logging.Warn("bridge: peerCount lookup", "session", binding.SessionID, "reason", "binding_lookup_failed")
 		peerCount = 1
 	}
 	in.Text = PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount)
 
 	disp := s.dispatcherFor(binding.SessionID)
 	disp.pushInbound(in)
+	in.AttachmentReservation = nil
 	// A human message never waits silently behind a heartbeat: the beat
 	// in flight, if any, is cancelled (bridge-heartbeat).
 	disp.preemptHeartbeat()

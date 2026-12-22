@@ -72,3 +72,17 @@ func SetTraceMetadata(ctx context.Context, metadata map[string]any) {
 	}
 	v.span.SetAttributes(attrs...)
 }
+
+// SetTraceInput updates the current run's input without overwriting its parent's
+// trace. It uses the same redaction and size limit as initial trace input.
+func SetTraceInput(ctx context.Context, input any) {
+	v := rootFromContext(ctx)
+	if v.span == nil {
+		return
+	}
+	key := "langfuse.trace.input"
+	if v.isChild {
+		key = "langfuse.observation.input"
+	}
+	v.span.SetAttributes(attribute.String(key, payload(input, maxGenIOSize)))
+}

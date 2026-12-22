@@ -32,7 +32,7 @@ type deliveredIDs struct {
 
 type peerDelivered struct {
 	jobID string
-	ids   map[string]struct{}
+	ids   map[string]string
 	order []string
 }
 
@@ -48,6 +48,19 @@ func (d *deliveredIDs) has(peer bridge.PeerRef, id string) bool {
 }
 
 func (d *deliveredIDs) add(jobID string, peer bridge.PeerRef, ids ...string) {
+	d.addDigest(jobID, peer, "", ids...)
+}
+func (d *deliveredIDs) hasContent(peer bridge.PeerRef, id, digest string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := d.peers[jobPeerKey(peer)]
+	if p == nil {
+		return false
+	}
+	v, ok := p.ids[id]
+	return ok && v == digest
+}
+func (d *deliveredIDs) addDigest(jobID string, peer bridge.PeerRef, digest string, ids ...string) {
 	if len(ids) == 0 {
 		return
 	}
@@ -59,15 +72,14 @@ func (d *deliveredIDs) add(jobID string, peer bridge.PeerRef, ids ...string) {
 	key := jobPeerKey(peer)
 	p := d.peers[key]
 	if p == nil || p.jobID != jobID {
-		p = &peerDelivered{jobID: jobID, ids: make(map[string]struct{})}
+		p = &peerDelivered{jobID: jobID, ids: make(map[string]string)}
 		d.peers[key] = p
 	}
 	for _, id := range ids {
-		if _, ok := p.ids[id]; ok {
-			continue
+		if _, ok := p.ids[id]; !ok {
+			p.order = append(p.order, id)
 		}
-		p.ids[id] = struct{}{}
-		p.order = append(p.order, id)
+		p.ids[id] = digest
 	}
 	for len(p.order) > deliveredIDsPerPeerCap {
 		delete(p.ids, p.order[0])
@@ -91,11 +103,11 @@ func (d *deliveredIDs) prune(jobID string) {
 // session has several peers); Meta keeps the raw inbound, whose Text is
 // what a question answer is parsed from.
 func inboxItem(id string, in bridge.Inbound, peerCount int) inbox.Item {
-	return inbox.Item{
-		ID:   id,
-		Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount),
-		Meta: in,
+	item := inbox.Item{ID: id, Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount), Meta: in, Release: in.ReleaseAttachments, Failed: in.AttachmentFailed}
+	if f := inboundFollowUp(in); f != nil {
+		item.Attachments = f.Attachments
 	}
+	return item
 }
 
 // itemInbound returns the raw inbound an inbox item was built from.
@@ -112,7 +124,7 @@ func (s *Service) sessionPeerCount(ctx context.Context, sessionID string) int {
 	}
 	n, err := s.peerCountForSession(ctx, sessionID)
 	if err != nil {
-		logging.Warn("bridge: peerCount lookup", "session", sessionID, "err", err)
+		logging.Warn("bridge: peerCount lookup", "session", sessionID, "reason", "binding_lookup_failed")
 		return 1
 	}
 	return n
@@ -123,6 +135,10 @@ func (s *Service) sessionPeerCount(ctx context.Context, sessionID string) int {
 // question router. Otherwise the fresh messages are joined into one prompt
 // for the session's dispatcher, as a single text inbound would be.
 func (s *Service) dispatchBatch(ctx context.Context, sessionID string, in bridge.Inbound) {
+	if batchHasAttachments(in) {
+		s.dispatchFileBatch(ctx, sessionID, in)
+		return
+	}
 	if s.questionRouter != nil && s.app != nil && s.app.Permissions != nil &&
 		s.app.Permissions.IsInteractiveSession(sessionID) {
 		s.questionRouter.EnqueueBatch(ctx, sessionID, in)
@@ -172,25 +188,30 @@ func (r *QuestionRouter) EnqueueBatch(ctx context.Context, sessionID string, in 
 	seen := make(map[string]bool, len(in.Messages))
 	fresh := make([]inbox.Item, 0, len(in.Messages))
 	for _, m := range in.Messages {
-		if seen[m.ID] {
+		single := batchItemInbound(in, m)
+		key := m.ID
+		if len(single.Attachments) > 0 {
+			key += ":" + attachmentContentDigest(single)
+		}
+		if seen[key] {
+			single.ReleaseAttachments()
 			continue
 		}
-		seen[m.ID] = true
+		seen[key] = true
 		id := m.ID
 		// Check pending before delivered: a drain can move the id into the
 		// delivered cache and release its reservation between these checks.
 		if box.AnyPending(sessionID, func(it inbox.Item) bool {
-			return it.ID == id && jobPeerKey(itemInbound(it).Peer) == jobPeerKey(in.Peer)
+			return it.ID == id && jobPeerKey(itemInbound(it).Peer) == jobPeerKey(in.Peer) && (len(single.Attachments) == 0 || attachmentContentDigest(itemInbound(it)) == attachmentContentDigest(single))
 		}) {
+			single.ReleaseAttachments()
 			continue
 		}
-		if r.svc.delivered.has(in.Peer, m.ID) {
+		if r.svc.itemWasDelivered(single) {
+			single.ReleaseAttachments()
 			repeats = append(repeats, m.ID)
 			continue
 		}
-		single := in
-		single.Messages = nil
-		single.Text = m.Text
 		fresh = append(fresh, inboxItem(m.ID, single, peerCount))
 	}
 	if len(fresh) > 0 {
@@ -200,7 +221,7 @@ func (r *QuestionRouter) EnqueueBatch(ctx context.Context, sessionID string, in 
 			if r.svc.app != nil && r.svc.app.Questions != nil {
 				if err := r.svc.app.Questions.Unanswered(p.requestID, unansweredQuestionNote); err != nil {
 					logging.Warn("bridge: closing question as unanswered failed",
-						"session", sessionID, "reqID", p.requestID, "err", err)
+						"session", sessionID, "reqID", p.requestID, "reason", "question_not_pending")
 				} else {
 					logging.Info("bridge: queued input closed the pending question as unanswered",
 						"session", sessionID, "reqID", p.requestID, "messages", len(fresh))
@@ -223,12 +244,22 @@ func (s *Service) onInboxDelivered(sessionID string, items []inbox.Item) {
 	var ids []string
 	jobID := s.RemoteJobID()
 	for _, it := range items {
-		if it.ID == "" {
+		in := itemInbound(it)
+		id := it.ID
+		if id == "" {
+			id = in.MessageID
+		}
+		if id == "" {
 			continue
 		}
-		ids = append(ids, it.ID)
-		s.delivered.add(jobID, itemInbound(it).Peer, it.ID)
+		ids = append(ids, id)
+		if len(in.Attachments) > 0 {
+			s.delivered.addDigest(jobID, in.Peer, attachmentContentDigest(in), id)
+		} else {
+			s.delivered.add(jobID, in.Peer, id)
+		}
 	}
+
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -247,7 +278,7 @@ func (s *Service) sendDeliveryAcks(ctx context.Context, sessionID string, ids []
 	}
 	bindings, err := s.store.ListBindingsBySession(ctx, s.projectID, sessionID)
 	if err != nil {
-		logging.Warn("bridge: delivery ack binding lookup", "session", sessionID, "err", err)
+		logging.Warn("bridge: delivery ack binding lookup", "session", sessionID, "reason", "binding_lookup_failed")
 		return
 	}
 	sendCtx := bridge.ContextWithSessionID(context.WithoutCancel(ctx), sessionID)
@@ -275,13 +306,21 @@ func (s *Service) sendDeliveryAcks(ctx context.Context, sessionID string, ids []
 // acknowledged, so their sender re-sends them. Fire-and-forget, because
 // the caller runs on the shared inbound loop.
 func (r *QuestionRouter) notifyEvicted(ctx context.Context, sessionID string, evicted []inbox.Item) {
+	for _, it := range evicted {
+		if it.Failed != nil {
+			it.Failed()
+		}
+		if it.Release != nil {
+			it.Release()
+		}
+	}
 	if len(evicted) == 0 || r.svc == nil {
 		return
 	}
 	logging.Warn("bridge: interactive inbound buffer full — dropping oldest",
 		"session", sessionID, "cap", interactiveInboundBufferCap, "dropped", len(evicted))
 	for _, it := range evicted {
-		if it.ID != "" {
+		if itemMessageID(it) != "" {
 			continue
 		}
 		r.sendNoticeAsync(ctx, sessionID, itemInbound(it).Peer,
@@ -296,7 +335,7 @@ func (r *QuestionRouter) notifyEvicted(ctx context.Context, sessionID string, ev
 // inbound's own peer, which on Slack and Mattermost is its thread.
 func (r *QuestionRouter) notifyNotDelivered(ctx context.Context, sessionID string, leftovers []inbox.Item) {
 	for _, it := range leftovers {
-		if it.ID != "" {
+		if itemMessageID(it) != "" {
 			continue
 		}
 		in := itemInbound(it)
@@ -331,4 +370,11 @@ func (r *QuestionRouter) sendNoticeAsync(ctx context.Context, sessionID string, 
 		}()
 		r.svc.replyToPeer(sendCtx, peer, text, false, sessionID)
 	}()
+}
+
+func itemMessageID(it inbox.Item) string {
+	if it.ID != "" {
+		return it.ID
+	}
+	return itemInbound(it).MessageID
 }

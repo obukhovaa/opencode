@@ -1,0 +1,22 @@
+[
+  {
+    "content": "",
+    "role": "system"
+  },
+  {
+    "content": [
+      {
+        "text": "legacy caption",
+        "type": "text"
+      },
+      {
+        "file": {
+          "file_data": "data:application/pdf;base64,JVBERi0xLjc=",
+          "filename": "document.pdf"
+        },
+        "type": "file"
+      }
+    ],
+    "role": "user"
+  }
+]

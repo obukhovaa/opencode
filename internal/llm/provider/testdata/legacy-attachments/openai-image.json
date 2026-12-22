@@ -1,0 +1,21 @@
+[
+  {
+    "content": "",
+    "role": "system"
+  },
+  {
+    "content": [
+      {
+        "text": "legacy caption",
+        "type": "text"
+      },
+      {
+        "image_url": {
+          "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGL5z4AATAxEcQABAAD//zRtAQqfxpGAAAAAAElFTkSuQmCC"
+        },
+        "type": "image_url"
+      }
+    ],
+    "role": "user"
+  }
+]

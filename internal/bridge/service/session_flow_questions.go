@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/opencode-ai/opencode/internal/app"
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/bridge/store"
 	"github.com/opencode-ai/opencode/internal/flowrun"
@@ -124,26 +125,53 @@ func (r *QuestionRouter) announceUnshownQuestion(ctx context.Context, c sessionF
 	r.announceQuestion(ctx, req, bindings)
 }
 
-func (r *QuestionRouter) replyFlowQuestion(ctx context.Context, requestID string, answers [][]string) error {
+var errDurableQuestionStore = errors.New("durable question storage unavailable")
+
+func (r *QuestionRouter) replyFlowQuestion(ctx context.Context, requestID string, answers [][]string, followUp ...*question.FollowUp) error {
+	var files *question.FollowUp
+	if len(followUp) > 0 {
+		files = followUp[0]
+	}
+	durable := false
 	if r.svc.app.FlowRuns != nil {
 		record, err := r.svc.app.FlowRuns.FindQuestionByRequest(ctx, requestID)
 		if err == nil {
-			payload, err := json.Marshal(question.DurableAnswer{Answers: answers})
+			durable = true
+			payload, err := json.Marshal(question.DurableAnswer{Answers: answers, AttachmentDigest: followUpDigest(files)})
 			if err != nil {
-				return err
+				if errors.Is(err, flowrun.ErrConflict) {
+					return err
+				}
+				return errors.Join(errDurableQuestionStore, err)
 			}
 			sum := sha256.Sum256(payload)
-			if _, _, err = r.svc.app.FlowRuns.AnswerQuestion(ctx, record.RunID, record.ID, hex.EncodeToString(sum[:]), payload); err != nil {
-				return err
+			if _, _, err = r.svc.app.FlowRuns.AnswerQuestion(ctx, record.RunID, record.ID, hex.EncodeToString(sum[:]), payload, durableFileFollowUp(record, files)...); err != nil {
+				if errors.Is(err, flowrun.ErrConflict) {
+					return err
+				}
+				return errors.Join(errDurableQuestionStore, err)
 			}
 		} else if !errors.Is(err, flowrun.ErrNotFound) {
-			return err
+			if errors.Is(err, flowrun.ErrConflict) {
+				return err
+			}
+			return errors.Join(errDurableQuestionStore, err)
 		}
 	}
-	err := r.svc.app.Questions.Reply(requestID, answers)
+	if durable {
+		if files != nil && files.Release != nil {
+			files.Release()
+		}
+		// Durable files already belong to the transactional step inbox.
+		files = nil
+	}
+	err := r.svc.app.Questions.Reply(requestID, answers, files)
 	if err == nil {
 		go r.advanceFlowQuestions(context.WithoutCancel(ctx))
 	}
+	if durable {
+		return nil
+	} // Persistence owns delivery even after the waiter has gone.
 	return err
 }
 
@@ -168,7 +196,7 @@ func (s *Service) tryFlowQuestionReply(ctx context.Context, conversation string,
 	// Managed native buttons/modal submissions must carry exact identity and
 	// are consumed earlier by routeRequestQuestionReply. Never reinterpret an
 	// old label-only widget as a choice in the current question.
-	if in.Source == bridge.InboundSourceButton || in.Source == bridge.InboundSourceModal {
+	if len(in.Attachments) == 0 && (in.Source == bridge.InboundSourceButton || in.Source == bridge.InboundSourceModal) {
 		return true
 	}
 	candidates := []question.Request{}
@@ -182,7 +210,7 @@ func (s *Service) tryFlowQuestionReply(ctx context.Context, conversation string,
 		if err != nil || !owned || conv != conversation || !s.questionRouter.flowQuestionVisible(conversation, req.ID) {
 			continue
 		}
-		matches := false
+		matches := len(in.Attachments) > 0 && strings.TrimSpace(in.Text) != ""
 		for _, prompt := range req.Questions {
 			tokens := questionAnswerTokens(in.Text, prompt)
 			known := len(tokens) > 0
@@ -211,6 +239,9 @@ func (s *Service) tryFlowQuestionReply(ctx context.Context, conversation string,
 		return false
 	}
 	if !s.questionRouter.TryHandleQuestionReply(ctx, candidates[0].SessionID, in) {
+		if len(in.Attachments) > 0 {
+			return false
+		}
 		s.replyToPeer(ctx, in.Peer, questionText("That question is no longer waiting for an answer; queued input may already be in progress.", "Вопрос уже закрыт. Возможно, следующее сообщение уже обрабатывается."), true, conversation)
 	}
 	return true
@@ -269,25 +300,56 @@ func (s *Service) durableFlowReply(ctx context.Context, requestID string, in que
 	if (in.Text == nil) == (in.Answers == nil) {
 		return true, false, "answer_shape"
 	}
+	if in.FollowUp != nil && in.Text != nil && strings.TrimSpace(*in.Text) == "" {
+		sum := sha256.Sum256([]byte(requestID + "\x00" + in.AttachmentDigest))
+		origin, _ := json.Marshal(in.Peer)
+		m := app.FlowSteeringMessage{ID: "rb-" + hex.EncodeToString(sum[:]), Attachments: followUpAttachments(in.FollowUp), AttachmentDigest: in.AttachmentDigest, AddressedRequestID: requestID, Origin: origin}
+		err := c.QueueFlowMessages(ctx, conv, []app.FlowSteeringMessage{m})
+		if err != nil {
+			if errors.Is(err, flowrun.ErrQuestionNotPending) {
+				return true, false, "question_not_pending"
+			}
+			if errors.Is(err, flowrun.ErrConflict) {
+				return true, false, "reply_conflict"
+			}
+			return true, false, "question_store_unavailable"
+		}
+		if in.FollowUp.Release != nil {
+			in.FollowUp.Release()
+		}
+		return true, false, ""
+	}
 	answers := in.Answers
 	if in.Text != nil {
-		if len(prompts) != 1 {
+		if len(prompts) != 1 && in.FollowUp == nil {
 			return true, false, "answer_shape"
 		}
-		answers = parseQuestionAnswers(*in.Text, prompts)
+		if in.FollowUp != nil {
+			answers = parseFileQuestionAnswers(*in.Text, prompts)
+		} else {
+			answers = parseQuestionAnswers(*in.Text, prompts)
+		}
 	}
-	answers, refusal = normalizeQuestionReply(answers, prompts)
-	if refusal != "" {
-		return true, false, refusal
+	if in.FollowUp == nil {
+		answers, refusal = normalizeQuestionReply(answers, prompts)
+		if refusal != "" {
+			return true, false, refusal
+		}
 	}
-	payload, _ := json.Marshal(question.DurableAnswer{Answers: answers})
+	payload, _ := json.Marshal(question.DurableAnswer{Answers: answers, AttachmentDigest: in.AttachmentDigest})
 	sum := sha256.Sum256(payload)
-	_, fresh, err := s.app.FlowRuns.AnswerQuestion(ctx, record.RunID, record.ID, hex.EncodeToString(sum[:]), payload)
+	_, fresh, err := s.app.FlowRuns.AnswerQuestion(ctx, record.RunID, record.ID, hex.EncodeToString(sum[:]), payload, durableFileFollowUp(record, in.FollowUp)...)
 	if errors.Is(err, flowrun.ErrInputPending) {
 		return true, false, "queued_input_pending"
 	}
-	if err != nil {
+	if errors.Is(err, flowrun.ErrConflict) {
 		return true, false, "reply_conflict"
+	}
+	if err != nil {
+		return true, false, "question_store_unavailable"
+	}
+	if in.FollowUp != nil && in.FollowUp.Release != nil {
+		in.FollowUp.Release()
 	}
 	if s.app.Questions != nil {
 		_ = s.app.Questions.Reply(record.RequestID, answers)

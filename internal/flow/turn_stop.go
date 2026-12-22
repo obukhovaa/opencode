@@ -9,6 +9,7 @@ import (
 	agentpkg "github.com/opencode-ai/opencode/internal/llm/agent"
 	"github.com/opencode-ai/opencode/internal/llm/tools"
 	"github.com/opencode-ai/opencode/internal/logging"
+	"github.com/opencode-ai/opencode/internal/message"
 )
 
 const (
@@ -29,7 +30,7 @@ const (
 // cancelled or timed out meanwhile — the cause arrives with the cancellation
 // itself, so a flow cancel, a shutdown or a job cancel is never read as a
 // stop.
-func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg.Service, sessionID, prompt string, runOpts agentpkg.RunOptions, onRetryStarted func()) (agentpkg.AgentEvent, error) {
+func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg.Service, sessionID, prompt string, runOpts agentpkg.RunOptions, onRetryStarted func(), attachments ...message.Attachment) (agentpkg.AgentEvent, error) {
 	resumed := false
 	for {
 		stepScopedCtx, cancelStep := stepCtx(ctx, step)
@@ -50,7 +51,7 @@ func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg
 		} else if onRetryStarted != nil {
 			retries = 5
 		}
-		done, runErr := agentSvc.RunWith(runCtx, sessionID, prompt, step.MaxTurns, runOpts)
+		done, runErr := agentSvc.RunWith(runCtx, sessionID, prompt, step.MaxTurns, runOpts, attachments...)
 		for ; retries > 0 && errors.Is(runErr, agentpkg.ErrSessionBusy); retries-- {
 			select {
 			case <-runCtx.Done():
@@ -58,7 +59,7 @@ func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg
 				return agentpkg.AgentEvent{}, runCtx.Err()
 			case <-time.After(resumeBusyBackoff):
 			}
-			done, runErr = agentSvc.RunWith(runCtx, sessionID, prompt, step.MaxTurns, runOpts)
+			done, runErr = agentSvc.RunWith(runCtx, sessionID, prompt, step.MaxTurns, runOpts, attachments...)
 		}
 		if runErr != nil {
 			cancelStep()
@@ -84,6 +85,9 @@ func (s *service) runStepTurns(ctx context.Context, step Step, agentSvc agentpkg
 		// The next run starts from the inbox alone: the original prompt
 		// was answered, or stopped, by the earlier turns.
 		prompt = ""
+		attachments = nil
+		runOpts.DeliveryMessageID = ""
+		runOpts.InputStored = nil
 		resumed = true
 	}
 }

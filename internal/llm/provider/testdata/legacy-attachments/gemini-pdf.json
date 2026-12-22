@@ -1,0 +1,16 @@
+[
+  {
+    "parts": [
+      {
+        "text": "legacy caption"
+      },
+      {
+        "inlineData": {
+          "data": "JVBERi0xLjc=",
+          "mimeType": "pdf"
+        }
+      }
+    ],
+    "role": "user"
+  }
+]

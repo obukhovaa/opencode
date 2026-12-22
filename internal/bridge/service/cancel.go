@@ -80,6 +80,7 @@ func (d *sessionDispatch) abortQueuedIDs() (int, []string) {
 	n := 0
 	var ids []string
 	count := func(in bridge.Inbound) {
+		in.DiscardAttachments()
 		daemonmode.Process.Done()
 		if in.Heartbeat != nil {
 			d.heartbeatQueued.Store(false)

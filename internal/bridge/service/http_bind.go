@@ -30,7 +30,7 @@ type bindResult struct {
 func (s *Service) handleBind(w http.ResponseWriter, r *http.Request) {
 	var req bindRequest
 	if err := readJSON(r, &req); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+		writeBodyError(w, err)
 		return
 	}
 	if req.SessionID == "" {
@@ -75,7 +75,7 @@ type unbindRequest struct {
 func (s *Service) handleUnbind(w http.ResponseWriter, r *http.Request) {
 	var req unbindRequest
 	if err := readJSON(r, &req); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+		writeBodyError(w, err)
 		return
 	}
 	if req.SessionID == "" {

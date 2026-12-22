@@ -38,6 +38,7 @@ type Client struct {
 	tracer   trace.Tracer
 	provider *sdktrace.TracerProvider
 	enabled  bool
+	media    *mediaClient
 }
 
 // New creates a new Langfuse client backed by the OTEL OTLP HTTP exporter.
@@ -85,6 +86,7 @@ func New(publicKey, secretKey, baseURL, environment string) *Client {
 		tracer:   tp.Tracer(tracerName),
 		provider: tp,
 		enabled:  true,
+		media:    newMediaClient(bu, pk, sk),
 	}
 }
 

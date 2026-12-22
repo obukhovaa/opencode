@@ -19,10 +19,12 @@ func (m *mockQuestionService) Ask(ctx context.Context, sessionID string, questio
 	return m.askFn(ctx, sessionID, questions)
 }
 
-func (m *mockQuestionService) Reply(_ string, _ [][]string) error { return nil }
-func (m *mockQuestionService) Reject(_ string) error              { return nil }
-func (m *mockQuestionService) Unanswered(_, _ string) error       { return nil }
-func (m *mockQuestionService) List() []question.Request           { return nil }
+func (m *mockQuestionService) Reply(_ string, _ [][]string, _ ...*question.FollowUp) error {
+	return nil
+}
+func (m *mockQuestionService) Reject(_ string) error                     { return nil }
+func (m *mockQuestionService) Unanswered(_, _ string, _ ...func()) error { return nil }
+func (m *mockQuestionService) List() []question.Request                  { return nil }
 func (m *mockQuestionService) Subscribe(_ context.Context) <-chan pubsub.Event[question.Request] {
 	return nil
 }

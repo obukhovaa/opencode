@@ -123,6 +123,7 @@ func (iuc ImageURLContent) String() string {
 func (ImageURLContent) isPart() {}
 
 type BinaryContent struct {
+	Name     string
 	Path     string
 	MIMEType string
 	Data     []byte
@@ -188,6 +189,10 @@ type Finish struct {
 func (Finish) isPart() {}
 
 type Message struct {
+	// FollowUpMessages is an in-process result of storing a question tool result.
+	// Each item is already persisted separately; it is never serialized on this row.
+	FollowUpMessages []Message `json:"-"`
+
 	ID        string
 	Role      MessageRole
 	SessionID string

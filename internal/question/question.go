@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/opencode-ai/opencode/internal/inbox"
 	"github.com/opencode-ai/opencode/internal/pubsub"
 )
 
@@ -58,21 +59,36 @@ type Service interface {
 	// Returns one answer per question (each answer is a slice of selected labels).
 	Ask(ctx context.Context, sessionID string, questions []Prompt) ([][]string, error)
 	// Reply resolves a pending question request with user answers.
-	Reply(requestID string, answers [][]string) error
+	Reply(requestID string, answers [][]string, followUp ...*FollowUp) error
 	// Reject dismisses a pending question request.
 	Reject(requestID string) error
 	// Unanswered closes a pending question request without an answer.
 	// Its Ask returns an *UnansweredError carrying note.
-	Unanswered(requestID string, note string) error
+	Unanswered(requestID string, note string, beforeWake ...func()) error
 	// List returns all currently pending question requests.
 	List() []Request
 }
 
+// FollowUp travels with a successful answer, never through a separate queue.
+type FollowUp struct {
+	Failed       func()
+	Stored       func()
+	SourceID     string
+	SourceDigest string
+	Origin       []byte
+	Text         string
+	Attachments  []inbox.Attachment
+	Release      func()
+}
+
+type answerResult struct {
+	answers  [][]string
+	followUp *FollowUp
+	err      error
+}
 type pendingEntry struct {
-	request      Request
-	replyCh      chan [][]string
-	rejectCh     chan struct{}
-	unansweredCh chan string
+	request Request
+	result  chan answerResult
 }
 
 type questionService struct {
@@ -90,12 +106,8 @@ func (s *questionService) Ask(ctx context.Context, sessionID string, questions [
 		Questions:  questions,
 		Message:    MessageFromContext(ctx),
 	}
-	entry := &pendingEntry{
-		request:      request,
-		replyCh:      make(chan [][]string, 1),
-		rejectCh:     make(chan struct{}, 1),
-		unansweredCh: make(chan string, 1),
-	}
+	entry := &pendingEntry{request: request, result: make(chan answerResult, 1)}
+
 	s.pending.Store(requestID, entry)
 	defer s.pending.Delete(requestID)
 
@@ -110,55 +122,60 @@ func (s *questionService) Ask(ctx context.Context, sessionID string, questions [
 		s.Publish(pubsub.CreatedEvent, request)
 	}
 
+	var result answerResult
 	select {
-	case answers := <-entry.replyCh:
-		return answers, nil
-	case <-entry.rejectCh:
-		return nil, ErrQuestionRejected
-	case note := <-entry.unansweredCh:
-		return nil, &UnansweredError{Note: note}
+	case result = <-entry.result:
 	case <-ctx.Done():
-		return nil, ErrQuestionRejected
+		if _, live := s.pending.LoadAndDelete(requestID); live {
+			return nil, ErrQuestionRejected
+		}
+		// A reply already won ownership. Receive its files with its answer rather
+		// than racing cancellation into an orphaned successful hand-off.
+		result = <-entry.result
 	}
+	if result.followUp != nil {
+		if receive, ok := ctx.Value(followUpKey{}).(func(*FollowUp)); ok {
+			receive(result.followUp)
+		} else if result.followUp.Release != nil {
+			result.followUp.Release()
+		}
+	}
+	return result.answers, result.err
 }
 
-func (s *questionService) Reply(requestID string, answers [][]string) error {
-	val, ok := s.pending.LoadAndDelete(requestID)
-	if !ok {
-		return errors.New("question request not found")
+func (s *questionService) Reply(requestID string, answers [][]string, followUp ...*FollowUp) error {
+	var f *FollowUp
+	if len(followUp) > 0 {
+		f = followUp[0]
 	}
-	entry := val.(*pendingEntry)
-	select {
-	case entry.replyCh <- answers:
-	default:
-	}
-	return nil
+	return s.settle(requestID, answerResult{answers: answers, followUp: f})
 }
-
 func (s *questionService) Reject(requestID string) error {
-	val, ok := s.pending.LoadAndDelete(requestID)
+	return s.settle(requestID, answerResult{err: ErrQuestionRejected})
+}
+func (s *questionService) Unanswered(requestID string, note string, beforeWake ...func()) error {
+	return s.settle(requestID, answerResult{err: &UnansweredError{Note: note}}, beforeWake...)
+}
+func (s *questionService) settle(requestID string, result answerResult, beforeWake ...func()) error {
+	value, ok := s.pending.LoadAndDelete(requestID)
 	if !ok {
 		return errors.New("question request not found")
 	}
-	entry := val.(*pendingEntry)
-	select {
-	case entry.rejectCh <- struct{}{}:
-	default:
+	// Claim settlement before queueing input, and queue before the waiter wakes.
+	for _, f := range beforeWake {
+		if f != nil {
+			f()
+		}
 	}
+	value.(*pendingEntry).result <- result
 	return nil
 }
 
-func (s *questionService) Unanswered(requestID string, note string) error {
-	val, ok := s.pending.LoadAndDelete(requestID)
-	if !ok {
-		return errors.New("question request not found")
-	}
-	entry := val.(*pendingEntry)
-	select {
-	case entry.unansweredCh <- note:
-	default:
-	}
-	return nil
+type followUpKey struct{}
+
+// WithFollowUpReceiver hands an answer's files to the waiting tool call.
+func WithFollowUpReceiver(ctx context.Context, receive func(*FollowUp)) context.Context {
+	return context.WithValue(ctx, followUpKey{}, receive)
 }
 
 func (s *questionService) List() []Request {
@@ -206,9 +223,10 @@ type DurableDescriptor struct {
 	Message    string   `json:"message,omitempty"`
 }
 type DurableAnswer struct {
-	Unanswered string     `json:"unanswered,omitempty"`
-	Answers    [][]string `json:"answers"`
-	Rejected   bool       `json:"rejected"`
+	AttachmentDigest string     `json:"attachmentDigest,omitempty"`
+	Unanswered       string     `json:"unanswered,omitempty"`
+	Answers          [][]string `json:"answers"`
+	Rejected         bool       `json:"rejected"`
 }
 
 type flowRunIDKey struct{}

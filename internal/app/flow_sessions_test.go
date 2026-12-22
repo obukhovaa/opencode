@@ -19,7 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	registry "github.com/opencode-ai/opencode/internal/agent"
+	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/config"
+	"github.com/opencode-ai/opencode/internal/contextfile"
 	"github.com/opencode-ai/opencode/internal/db"
 	"github.com/opencode-ai/opencode/internal/flow"
 	"github.com/opencode-ai/opencode/internal/flowrun"
@@ -46,6 +48,37 @@ type storedWorkflowRegistry struct{ workflowRegistry }
 
 func (storedWorkflowRegistry) EvaluatePermission(string, string, string) permission.Action {
 	return permission.ActionAllow
+}
+
+// The stored-flow fixture models the user-message commit boundary, so its
+// acknowledgement hook runs only after persistence, like the real agent.
+type storedFlowFactory struct {
+	workflowFactory
+	messages message.Service
+}
+
+func (f storedFlowFactory) NewAgent(context.Context, string, map[string]any, string, bool, []bridge.PeerRef, *contextfile.StepContext, contextfile.TemplateVars, agentpkg.ModelOverride) (agentpkg.Service, error) {
+	return storedInputAgent{Service: f.agent, messages: f.messages}, nil
+}
+
+type storedInputAgent struct {
+	agentpkg.Service
+	messages message.Service
+}
+
+func (a storedInputAgent) RunWith(ctx context.Context, id, prompt string, maxTurns int, opts agentpkg.RunOptions, atts ...message.Attachment) (<-chan agentpkg.AgentEvent, error) {
+	if opts.DeliveryMessageID != "" {
+		if _, err := a.messages.Get(ctx, opts.DeliveryMessageID); err != nil {
+			parts := []message.ContentPart{message.TextContent{Text: prompt}}
+			if _, err = a.messages.Create(ctx, id, message.CreateMessageParams{ID: opts.DeliveryMessageID, Role: message.User, Parts: append(parts, message.AttachmentParts(atts...)...)}); err != nil {
+				return nil, err
+			}
+		}
+		if opts.InputStored != nil {
+			opts.InputStored()
+		}
+	}
+	return a.Service.RunWith(ctx, id, prompt, maxTurns, opts, atts...)
 }
 
 func newStoredWorkflow(t *testing.T) (*App, *workflowAgent, string, string, context.Context) {
@@ -79,7 +112,7 @@ func newStoredWorkflowDB(t *testing.T) (*App, *workflowAgent, string, string, co
 	perms := permission.NewPermissionService()
 	a := &App{ctx: ctx, Sessions: sessions, Messages: messages, Questions: questions, Permissions: perms, Registry: storedWorkflowRegistry{}, PrimaryAgents: map[config.AgentName]agentpkg.Service{config.AgentCoder: storedPlanner{actor}}, PrimaryAgentKeys: []config.AgentName{config.AgentCoder}, flowQuery: q, FlowRuns: flowrun.New(database, q, "stored-flow-test", "sqlite"), flowProjectID: "stored-flow-test"}
 	session.SetDeleteHandler(sessions, a.handleFlowSessionDelete)
-	a.Flows = flow.NewService(sessions, messages, q, perms, workflowFactory{agent: actor})
+	a.Flows = flow.NewService(sessions, messages, q, perms, storedFlowFactory{workflowFactory{agent: actor}, messages})
 	t.Cleanup(func() { a.ShutdownFlows(time.Second); cancel(); database.Close() })
 	root, err := sessions.Create(ctx, "stored workflow")
 	require.NoError(t, err)

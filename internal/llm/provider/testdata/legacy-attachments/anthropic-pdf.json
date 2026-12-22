@@ -1,0 +1,19 @@
+[
+  {
+    "content": [
+      {
+        "text": "legacy caption",
+        "type": "text"
+      },
+      {
+        "source": {
+          "data": "JVBERi0xLjc=",
+          "media_type": "application/pdf",
+          "type": "base64"
+        },
+        "type": "document"
+      }
+    ],
+    "role": "user"
+  }
+]

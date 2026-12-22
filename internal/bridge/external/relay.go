@@ -28,6 +28,7 @@ type relayFrame struct {
 	Attachments []relayAttachmentMeta           `json:"attachments,omitempty"`
 	Question    *relayQuestion                  `json:"question,omitempty"`
 	Progress    *relayProgress                  `json:"progress,omitempty"`
+	Undelivered *relayUndelivered               `json:"undelivered,omitempty"`
 	Delivered   *relayDelivered                 `json:"delivered,omitempty"`
 	Stopped     *relayStopped                   `json:"stopped,omitempty"`
 	TS          int64                           `json:"ts"`
@@ -142,4 +143,9 @@ func (a *Adapter) postRelay(ctx context.Context, frame relayFrame) error {
 
 func nowUnixMilli() int64 {
 	return time.Now().UnixMilli()
+}
+
+type relayUndelivered struct {
+	MessageIDs []string `json:"messageIds"`
+	Reason     string   `json:"reason"`
 }

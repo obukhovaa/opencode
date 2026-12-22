@@ -270,6 +270,14 @@ curl -X POST http://127.0.0.1:3456/router/bind \
 
 The orchestrator forwards chat replies here in mediated-inbound mode. `202 Accepted` means the inbound was enqueued. `429` with `Retry-After` means the queue is full, so retry.
 
+The complete JSON body limit is 40 MiB here and 1 MiB on other router routes. An oversized body returns `413` with `{error, bodyTooLarge: true, limitBytes}` before decoding. Four process-wide read slots protect large or unknown-length bodies; only a valid, known `Content-Length` at most 1 MiB is exempt. Saturation returns `429`, `Retry-After: 1` and `dispatcherSaturated: true` before reading. Decoded attachments reserve a separate 128 MiB process-memory budget while queued; persistence, delivery, eviction, cleanup and `stop_turn` release each reservation once. This is not a per-chat budget or an eviction policy for stored files.
+
+Message identity has one wire location, each `messages[].id`; there is no top-level `messageId`. C3 sends every file message as `messages: [{id, text, attachments}]`. Each item may carry text, attachments, or both, under the same request caps. Receipts are per item: the same peer/id/text/files is a transport retry, while a new id with identical content is a deliberate resend. File-bearing delivered-cache entries compare content too, so changed content is not silently suppressed and durable row conflicts are refused. Text-only items keep legacy ID-only behavior in every batch size. At most 256 live five-minute file receipts are retained, without evicting existing retries. Id-less in-pod input retains content-derived retry identity and its later-question exception. Request-bound replies retain request-scoped receipt and file-digest checks.
+
+Files reach interactive and session-flow steps at their next input boundary. A one-item file batch, or in-pod input, uses typed text plus files to answer the shown or explicitly addressed question, including when free text is disabled; the files follow the question tool result as a user message. Files alone close the proper question unanswered and follow as queued input. Every stored file is preceded by `Attached file: <name> (<type>, <size>)`; providers preserve this text/file order. Receiver recovery retains a durable ingestion identity so a stored item is not stored again merely because a later item arrives after a crash.
+
+If accepted flow input cannot be stored, external peers receive an `undelivered` frame with `{messageIds: [...], reason: "flow_input_rejected"}` and no text. IDs are the original failed batch item ids, otherwise an empty list. In-process chat adapters display only “Something went wrong. Piano has been alerted.” Operational diagnostics exclude raw text, filenames, paths, content and upstream error text. Stored history and permitted telemetry copies remain complete. Upload rollout remains off until the separate message-id passthrough prerequisite lands; the receiver does not provide a cross-track outbox or retry policy.
+
 Instead of `text` (and `attachments`), a body may carry a batch of messages with sender-assigned ids:
 
 ```json
@@ -278,7 +286,7 @@ Instead of `text` (and `attachments`), a body may carry a batch of messages with
               {"id": "m-2", "text": "except for Premium"}]}
 ```
 
-Every `id` and `text` must be non-empty, and a body that carries both `messages` and `text`/`attachments`, or neither, is rejected with `400`. A batch enters the session in one step, so no other input lands between its messages. On an interactive step it is queued input: it never answers a pending question and each id is acknowledged once delivered (see [Mid-turn reviewer input](#mid-turn-reviewer-input-on-interactive-steps)). On any other session its messages are joined into one prompt and acknowledged as they are queued.
+Every item id must be non-empty and each item must have text, files, or both. Mixing `messages` with top-level text/attachments is rejected with 400. A batch enters one session without interleaving. A one-item file batch uses the pending-question behavior above; multi-item batches are always queued input and never answers. A pending question closes unanswered, then items follow in order with their own files. Free chat keeps one turn with ordered text/file parts; file items are acknowledged after input persistence. Text-only batch behavior remains unchanged.
 
 Under `opencode serve --pool-mode`, the endpoint accepts an inbound only when a live interactive flow step in this process owns the peer's session. Otherwise it returns `409 {"sessionNotOwned": true}` and drops the message. This covers a container that restarted mid-step while its binding survived. Retrying cannot succeed, so orchestrators should not retry a `409`. Pool pods never pass an inbound to the workspace default agent. Without `--pool-mode`, behavior is unchanged.
 
@@ -531,14 +539,7 @@ Migrations live in `internal/db/migrations/{sqlite,mysql}/20260609120000_add_bri
 
 ## Audit logging
 
-Every inbound message produces one structured log line at the orchestrator's funnel point, before any branching (slash-command interception, question-reply handling, agent.Run):
-
-```
-level=INFO msg="bridge: inbound" channel=telegram identity=default peerId=344281281 \
-  authorId=344281281 command=pair attachments=0 truncated=false text="/pair MY-SECRET"
-```
-
-Grep for `bridge: inbound` to reconstruct who sent what when, across all platforms.
+The `bridge: inbound` log records receipt status, file and batch counts, and the message ID when available. It omits the message text, file names and file contents. The file count includes every item in a batch.
 
 ## Cutover from the legacy `opencode-router`
 

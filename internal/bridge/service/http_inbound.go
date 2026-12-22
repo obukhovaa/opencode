@@ -36,10 +36,33 @@ import (
 // Pool mode: an inbound for a session no live interactive step in this
 // process owns gets 409 {sessionNotOwned: true} and is not enqueued.
 // Retrying cannot succeed, so the orchestrator should not retry it.
+const inboundBodyLimit = 40 << 20
+
+// The sole Service in a process shares these slots across sessions. An unknown
+// length must acquire before any read; discovering a small body comes too late.
+var inboundBodySlots = make(chan struct{}, 4)
+
 func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
+	releaseSlot := func() {}
+	if r.ContentLength < 0 || r.ContentLength > 1<<20 || len(r.TransferEncoding) != 0 {
+		select {
+		case inboundBodySlots <- struct{}{}:
+			held := true
+			releaseSlot = func() {
+				if held {
+					<-inboundBodySlots
+					held = false
+				}
+			}
+			defer releaseSlot()
+		default:
+			writeInboundSaturated(w)
+			return
+		}
+	}
 	var in bridge.Inbound
-	if err := readJSON(r, &in); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+	if err := readJSON(r, &in, inboundBodyLimit); err != nil {
+		writeBodyError(w, err)
 		return
 	}
 	if in.Peer.Channel == "" || in.Peer.Identity == "" || in.Peer.PeerID == "" {
@@ -50,6 +73,27 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, msg)
 		return
 	}
+	replay, full := s.prepareAttachmentInput(r.Context(), &in)
+	if replay {
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+		return
+	}
+	if full {
+		writeInboundSaturated(w)
+		return
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff && in.AttachmentFailed != nil {
+			in.AttachmentFailed()
+		}
+	}()
+	defer func() {
+		if !handedOff {
+			in.ReleaseAttachments()
+		}
+	}()
+	releaseSlot()
 	if in.ReceivedAt == 0 {
 		in.ReceivedAt = time.Now().UnixMilli()
 	}
@@ -57,7 +101,7 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 	if s.poolMode {
 		owned, err := s.ownsInboundSession(r.Context(), in.Peer)
 		if err != nil {
-			writeAPIError(w, http.StatusInternalServerError, "inbound ownership check failed: "+err.Error())
+			writeAPIError(w, http.StatusInternalServerError, "inbound ownership check failed")
 			return
 		}
 		if !owned {
@@ -76,6 +120,10 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 	in.DaemonAdmissionReserved = daemonmode.Enabled()
 	select {
 	case s.inboundCh <- in:
+		handedOff = true
+		if in.AttachmentAccepted != nil {
+			in.AttachmentAccepted()
+		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 	case <-r.Context().Done():
 		daemonmode.Process.Done()
@@ -86,29 +134,24 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 		daemonmode.Process.Done()
 		// Channel full. Return a machine-readable 429 with Retry-After
 		// so the orchestrator's retry policy is actionable.
-		w.Header().Set("Retry-After", "1")
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"error":               "inbound dispatcher full",
-			"retryAfterSeconds":   1,
-			"dispatcherSaturated": true,
-		})
+		writeInboundSaturated(w)
 	}
 }
 
 // validateInboundBody checks that an inbound carries either a messages
 // batch or text/attachments, never both and never neither, and that every
-// batch entry has a non-empty id and text. It returns "" for a valid body.
+// batch entry has a non-empty id and text or files. It returns "" for a valid body.
 func validateInboundBody(in bridge.Inbound) string {
-	if in.QuestionRequestID != "" && (in.Text == "" || len(in.Messages) > 0 || len(in.Attachments) > 0) {
-		return "request-bound question reply must carry text only"
+	if in.QuestionRequestID != "" && (len(in.Messages) > 0 || in.Text == "" && len(in.Attachments) == 0) {
+		return "request-bound question reply must carry text or attachments"
 	}
 	if len(in.Messages) > 0 {
 		if in.Text != "" || len(in.Attachments) > 0 {
 			return "inbound must carry either messages or text/attachments, not both"
 		}
 		for i, m := range in.Messages {
-			if m.ID == "" || m.Text == "" {
-				return fmt.Sprintf("messages[%d] must carry a non-empty id and text", i)
+			if m.ID == "" || m.Text == "" && len(m.Attachments) == 0 {
+				return fmt.Sprintf("messages[%d] must carry a non-empty id and text or attachments", i)
 			}
 		}
 		return ""
@@ -117,4 +160,11 @@ func validateInboundBody(in bridge.Inbound) string {
 		return "inbound must carry text, attachments or messages"
 	}
 	return ""
+}
+
+func writeInboundSaturated(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		"error": "inbound dispatcher full", "retryAfterSeconds": 1, "dispatcherSaturated": true,
+	})
 }

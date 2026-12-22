@@ -98,15 +98,16 @@ func (o *openaiClient) convertMessages(messages []message.Message) (openaiMessag
 		switch msg.Role {
 		case message.User:
 			var content []openai.ChatCompletionContentPartUnionParam
-			// Mirror the anthropic converter: a caption-less bridge
-			// attachment arrives with empty text — don't emit an empty
-			// text part alongside the attachment.
-			if text := msg.Content().String(); strings.TrimSpace(text) != "" {
-				textBlock := openai.ChatCompletionContentPartTextParam{Text: text}
-				content = append(content, openai.ChatCompletionContentPartUnionParam{OfText: &textBlock})
-			}
-			for _, binaryContent := range msg.BinaryContent() {
-				content = append(content, convertBinaryContentOpenAI(binaryContent))
+			for _, part := range msg.Parts {
+				switch v := part.(type) {
+				case message.TextContent:
+					if strings.TrimSpace(v.Text) != "" {
+						textBlock := openai.ChatCompletionContentPartTextParam{Text: v.Text}
+						content = append(content, openai.ChatCompletionContentPartUnionParam{OfText: &textBlock})
+					}
+				case message.BinaryContent:
+					content = append(content, convertBinaryContentOpenAI(v))
+				}
 			}
 			if len(content) == 0 {
 				logging.Warn("Skipping user message with no renderable content",

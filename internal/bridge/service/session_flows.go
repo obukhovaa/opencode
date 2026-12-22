@@ -78,18 +78,40 @@ func (s *Service) routeSessionFlowInput(ctx context.Context, conversation string
 		}
 	}
 
-	if len(in.Attachments) > 0 {
-		s.replyToPeer(ctx, in.Peer, "Flow steering currently accepts text. Send attachments after the flow completes.", false, conversation)
-		return true
-	}
 	origin, _ := json.Marshal(in.Peer)
 	messages := make([]app.FlowSteeringMessage, 0, max(1, len(in.Messages)))
 	if len(in.Messages) > 0 {
 		for _, m := range in.Messages {
-			messages = append(messages, app.FlowSteeringMessage{ID: m.ID, Text: PrependAttributionIfMultiPeer(in.Peer, m.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin})
+			child := batchItemInbound(in, m)
+			item := app.FlowSteeringMessage{ID: m.ID, Text: PrependAttributionIfMultiPeer(in.Peer, m.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin}
+			if len(m.Attachments) > 0 {
+				sum := sha256.Sum256([]byte(m.ID))
+				item.ID = "att-" + hex.EncodeToString(sum[:])
+				item.SourceID = m.ID
+				item.SourceDigest = attachmentContentDigest(child)
+				item.Attachments = translateAttachments(m.Attachments)
+				item.AttachmentDigest = followUpDigestWithoutText(m.Attachments)
+			}
+			messages = append(messages, item)
 		}
 	} else {
-		messages = append(messages, app.FlowSteeringMessage{Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin})
+		m := app.FlowSteeringMessage{Text: PrependAttributionIfMultiPeer(in.Peer, in.Text, s.sessionPeerCount(ctx, conversation)), Origin: origin}
+		if len(in.Attachments) > 0 {
+			m.Attachments = followUpAttachments(inboundFollowUp(in))
+			m.AttachmentDigest = followUpDigest(inboundFollowUp(in))
+			if in.MessageID != "" {
+				sum := sha256.Sum256([]byte(in.MessageID))
+				m.ID = "att-" + hex.EncodeToString(sum[:])
+				m.SourceID = in.MessageID
+				m.SourceDigest = attachmentContentDigest(in)
+			} else {
+				m.ID = "att-" + in.AttachmentReceiptID
+				if in.AttachmentReceiptID == "" {
+					m.ID = "att-" + uuid.NewString()
+				}
+			}
+		}
+		messages = append(messages, m)
 	}
 	if s.questionRouter != nil {
 		s.questionRouter.mu.Lock()
@@ -98,7 +120,7 @@ func (s *Service) routeSessionFlowInput(ctx context.Context, conversation string
 		ctx = question.WithSteeringQuestion(ctx, visible)
 	}
 	if err := s.flowController().QueueFlowMessages(ctx, conversation, messages); err != nil {
-		s.replyToPeer(ctx, in.Peer, "Could not queue flow input: "+err.Error(), false, conversation)
+		s.rejectAcceptedInput(ctx, conversation, in)
 	}
 	return true
 }
@@ -230,7 +252,16 @@ func (s *Service) deliverSessionFlowEvent(ctx context.Context, event app.FlowRun
 			for _, m := range event.Messages {
 				var sender bridge.PeerRef
 				if json.Unmarshal(m.Origin, &sender) == nil && sender.Channel == peer.Channel && sender.Identity == peer.Identity && sender.PeerID == peer.PeerID && m.ID != "" {
-					ids = append(ids, m.ID)
+					id := m.ID
+					// File provenance identifies generated rows; original text IDs have no reserved prefixes.
+					if m.SourceID == "" && (m.AttachmentDigest != "" || m.FollowUp || m.AddressedRequestID != "") {
+						continue
+					}
+					if m.SourceID != "" {
+						id = m.SourceID
+						s.delivered.addDigest(s.RemoteJobID(), sender, m.SourceDigest, id)
+					}
+					ids = append(ids, id)
 				}
 			}
 			if len(ids) == 0 {

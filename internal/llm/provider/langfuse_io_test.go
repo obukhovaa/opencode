@@ -1,8 +1,13 @@
 package provider
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -36,7 +41,7 @@ func TestBuildGenerationInput(t *testing.T) {
 		},
 	}
 
-	got := buildGenerationInput("you are a coder", msgs)
+	got := buildGenerationInput("coder", "you are a coder", msgs)
 
 	require.Len(t, got, 5)
 	assert.Equal(t, genChatMessage{Role: "system", Content: "you are a coder"}, got[0])
@@ -50,7 +55,7 @@ func TestBuildGenerationInput(t *testing.T) {
 }
 
 func TestBuildGenerationInputNoSystem(t *testing.T) {
-	got := buildGenerationInput("", []message.Message{
+	got := buildGenerationInput("coder", "", []message.Message{
 		{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "hi"}}},
 	})
 	require.Len(t, got, 1)
@@ -58,7 +63,7 @@ func TestBuildGenerationInputNoSystem(t *testing.T) {
 }
 
 func TestBuildGenerationInputBinarySummarized(t *testing.T) {
-	got := buildGenerationInput("", []message.Message{
+	got := buildGenerationInput("coder", "", []message.Message{
 		{
 			Role: message.User,
 			Parts: []message.ContentPart{
@@ -260,7 +265,7 @@ func loadConfigIn(t *testing.T, workDir string) {
 // request (anthropic.go replays msg.ReasoningParts() and msg.ToolSearchParts()),
 // so a payload that omits them is not the request that was sent.
 func TestBuildGenerationInputRendersReasoningAndToolSearch(t *testing.T) {
-	got := buildGenerationInput("", []message.Message{
+	got := buildGenerationInput("coder", "", []message.Message{
 		{
 			Role: message.Assistant,
 			Parts: []message.ContentPart{
@@ -292,7 +297,7 @@ func TestBuildGenerationInputRendersReasoningAndToolSearch(t *testing.T) {
 
 // A thinking-only assistant turn must not render as an empty message.
 func TestBuildGenerationInputThinkingOnlyTurn(t *testing.T) {
-	got := buildGenerationInput("", []message.Message{
+	got := buildGenerationInput("coder", "", []message.Message{
 		{Role: message.Assistant, Parts: []message.ContentPart{message.ReasoningContent{Thinking: "just thinking"}}},
 	})
 	require.Len(t, got, 1)
@@ -301,7 +306,7 @@ func TestBuildGenerationInputThinkingOnlyTurn(t *testing.T) {
 
 // An image or binary part opening a message must not produce a leading newline.
 func TestBuildGenerationInputNoLeadingNewline(t *testing.T) {
-	got := buildGenerationInput("", []message.Message{
+	got := buildGenerationInput("coder", "", []message.Message{
 		{
 			Role: message.User,
 			Parts: []message.ContentPart{
@@ -312,4 +317,44 @@ func TestBuildGenerationInputNoLeadingNewline(t *testing.T) {
 	})
 	require.Len(t, got, 1)
 	assert.Equal(t, "[binary attachment: image/png, 8 bytes]\nwhat is this", got[0].Content)
+}
+
+func TestGenerationMediaPolicyAndModelRequestUnchanged(t *testing.T) {
+	loadConfigIn(t, t.TempDir())
+	config.Get().Telemetry = &config.TelemetryConfig{Media: &config.MediaTelemetryConfig{Enabled: true, Agents: []string{"file-agent"}}, Generations: &config.GenerationTelemetryConfig{Enabled: true, LogInput: []string{"*"}}}
+	var registrations atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/public/media" {
+			registrations.Add(1)
+			io.WriteString(w, `{"mediaId":"png-1","uploadUrl":null}`)
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	defer server.Close()
+	t.Setenv("LANGFUSE_PUBLIC_KEY", "")
+	t.Setenv("LANGFUSE_SECRET_KEY", "")
+	t.Setenv("LANGFUSE_BASE_URL", "")
+	t.Cleanup(func() { langfuse.Init("", "", "", "") })
+	langfuse.Init("test-public", "test-secret", server.URL, "")
+	defer langfuse.ShutdownGlobal()
+	ctx := langfuse.Get().TraceStart(context.Background(), langfuse.TraceParams{Name: "files"})
+	defer langfuse.EndTrace(ctx)
+	binary := message.BinaryContent{Name: "image.png", MIMEType: "image/png", Data: []byte("pixels")}
+	msgs := []message.Message{{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "see image"}, binary}}}
+	converter := &anthropicClient{options: anthropicOptions{disableCache: true}}
+	before, _ := converter.convertMessages(msgs, nil)
+	langfuse.EnsureMedia(ctx, "file-agent", []langfuse.MediaAttachment{{MIMEType: binary.MIMEType, Data: binary.Data}})
+	rendered := generationInput("file-agent", "", msgs).([]genChatMessage)
+	require.Contains(t, rendered[0].Content, "image.png: @@@langfuseMedia:type=image/png|id=png-1|source=bytes@@@")
+	unlisted := generationInput("coder", "", msgs).([]genChatMessage)
+	require.Contains(t, unlisted[0].Content, "[binary attachment: image/png, 6 bytes]")
+	require.NotContains(t, unlisted[0].Content, "langfuseMedia")
+	config.Get().Telemetry.Media.Enabled = false
+	off := generationInput("file-agent", "", msgs).([]genChatMessage)
+	require.NotContains(t, off[0].Content, "langfuseMedia")
+	after, _ := converter.convertMessages(msgs, nil)
+	require.Equal(t, before, after, "telemetry cannot mutate provider requests")
+	require.Equal(t, binary, msgs[0].Parts[1], "telemetry cannot mutate persisted parts")
+	require.Equal(t, int32(1), registrations.Load())
 }

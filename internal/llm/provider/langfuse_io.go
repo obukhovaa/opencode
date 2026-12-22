@@ -54,20 +54,20 @@ func generationInput(agentID, system string, messages []message.Message) any {
 	if !langfuse.ShouldLogGenerationInput(agentID) {
 		return nil
 	}
-	return buildGenerationInput(system, messages)
+	return buildGenerationInput(agentID, system, messages)
 }
 
 // buildGenerationInput renders the exact request that goes to the LLM —
 // system prompt plus the (cleaned) message history — as a chat-format
 // message list for the generation's Langfuse input. Binary payloads are
 // summarized, never embedded.
-func buildGenerationInput(system string, messages []message.Message) []genChatMessage {
+func buildGenerationInput(agentID, system string, messages []message.Message) []genChatMessage {
 	out := make([]genChatMessage, 0, len(messages)+1)
 	if system != "" {
 		out = append(out, genChatMessage{Role: "system", Content: system})
 	}
 	for i := range messages {
-		out = append(out, renderMessage(&messages[i])...)
+		out = append(out, renderMessage(agentID, &messages[i])...)
 	}
 	return out
 }
@@ -82,7 +82,7 @@ func appendReasoning(m *genChatMessage, s string) {
 // renderMessage converts one internal message into its chat-format
 // rendering. A Tool message fans out into one entry per tool result so
 // each result keeps its tool_call_id pairing.
-func renderMessage(msg *message.Message) []genChatMessage {
+func renderMessage(agentID string, msg *message.Message) []genChatMessage {
 	if msg.Role == message.Tool {
 		results := msg.ToolResults()
 		out := make([]genChatMessage, 0, len(results))
@@ -115,7 +115,7 @@ func renderMessage(msg *message.Message) []genChatMessage {
 		case message.ImageURLContent:
 			appendContent(fmt.Sprintf("[image: %s]", p.URL))
 		case message.BinaryContent:
-			appendContent(fmt.Sprintf("[binary attachment: %s, %d bytes]", p.MIMEType, len(p.Data)))
+			appendContent(langfuse.MediaReference(agentID, p.Name, p.MIMEType, p.Data))
 		case message.ToolCall:
 			m.ToolCalls = append(m.ToolCalls, genToolCall{ID: p.ID, Name: p.Name, Arguments: p.Input})
 		case message.ReasoningContent:

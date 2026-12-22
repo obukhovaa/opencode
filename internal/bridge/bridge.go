@@ -120,6 +120,17 @@ func SendInbound(ctx context.Context, ch chan<- Inbound, in Inbound) {
 // extraction, file download, from_bot filtering) then push Inbound values
 // onto the orchestrator's inbound channel.
 type Inbound struct {
+	AttachmentAccepted  func()       `json:"-"`
+	AttachmentReceiptID string       `json:"-"`
+	AttachmentFailed    func()       `json:"-"`
+	AttachmentAnswered  func(string) `json:"-"`
+	// AttachmentReservation follows the in-memory bytes between owners. The
+	// concrete reservation is private to the service and releases at most once.
+	AttachmentReservation interface{ Release() } `json:"-"`
+	MessageID             string                 `json:"-"` // Original messages[].id after internal normalization.
+	AttachmentDelivered   func()                 `json:"-"`
+	BatchSize             int                    `json:"-"`
+
 	// DaemonAdmissionReserved transfers the adapter or HTTP handler's reservation to
 	// the consumer before acknowledging an inbound with 202.
 	DaemonAdmissionReserved bool `json:"-"`
@@ -132,7 +143,7 @@ type Inbound struct {
 	// Messages is a batch of messages, each with a sender-assigned id, sent
 	// in place of Text and Attachments (POST /router/inbound rejects a body
 	// that carries both). On an interactive session the batch enters the
-	// session's inbox as one unit, never answers a question, and every id is
+	// session's inbox as one unit; a one-item file batch may answer a question. Every id is
 	// acknowledged once it reaches the agent (DeliveryAcker).
 	Messages []InboundMessage `json:"messages,omitempty"`
 	// AuthorID is the platform-reported author of the message (used in
@@ -177,8 +188,11 @@ type InboundMessage struct {
 	// ID is the sender's id for the message, echoed back in the delivery
 	// acknowledgement. Required.
 	ID string `json:"id"`
-	// Text is the message body. Required.
-	Text string `json:"text"`
+	// Text or attachments (or both) supply the item content.
+	Text        string       `json:"text,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	Input       *Inbound     `json:"-"` // Per-item admission and reservation ownership.
+	Replay      bool         `json:"-"`
 }
 
 // HeartbeatTurn carries what the dispatcher needs to run a heartbeat turn
@@ -630,4 +644,24 @@ type TurnStopNotifier interface {
 	// the ids of the inbound messages (Inbound.Messages) it dropped unread.
 	// droppedMessageIDs may be empty.
 	SendStopped(ctx context.Context, peer PeerRef, requestID, outcome string, droppedMessageIDs []string) error
+}
+
+// ReleaseAttachments is safe on non-HTTP input and on already-released copies.
+func (in Inbound) ReleaseAttachments() {
+	if in.AttachmentReservation != nil {
+		in.AttachmentReservation.Release()
+	}
+}
+
+// InputFailureNotifier carries a fixed machine-readable refusal without chat text.
+type InputFailureNotifier interface {
+	SendUndelivered(context.Context, PeerRef, []string) error
+}
+
+// DiscardAttachments ends an unpersisted item's ownership, allowing its retry.
+func (in Inbound) DiscardAttachments() {
+	if in.AttachmentFailed != nil {
+		in.AttachmentFailed()
+	}
+	in.ReleaseAttachments()
 }

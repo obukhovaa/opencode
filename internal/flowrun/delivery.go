@@ -10,6 +10,8 @@ import (
 	"github.com/opencode-ai/opencode/internal/db"
 )
 
+var ErrQuestionNotPending = errors.New("question_not_pending")
+
 func (s *Store) lockRun(ctx context.Context, tx *sql.Tx, runID string) error {
 	res, err := tx.ExecContext(ctx, "UPDATE conversation_flow_runs SET guard_serial=guard_serial+1 WHERE project_id=? AND id=?", s.projectID, runID)
 	if err != nil {
@@ -42,6 +44,25 @@ func (s *Store) queueInboxTx(ctx context.Context, tx *sql.Tx, runID, id, encoded
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Inbox{}, false, err
+	}
+	// An addressed file-only reply must never slide onto a later question.
+	// Receipt replay above deliberately precedes this pending-state guard.
+	var target struct {
+		RequestID string `json:"addressedRequestId"`
+		FollowUp  bool   `json:"followUp"`
+	}
+	if err := json.Unmarshal([]byte(encoded), &target); err != nil {
+		return Inbox{}, false, err
+	}
+	if target.RequestID != "" && !target.FollowUp {
+		var questionStatus string
+		err := tx.QueryRowContext(ctx, "SELECT q.status FROM conversation_flow_questions q LEFT JOIN conversation_flow_question_requests r ON r.run_id=q.run_id AND r.question_id=q.id WHERE q.run_id=? AND (q.id=? OR r.request_id=?)", runID, target.RequestID, target.RequestID).Scan(&questionStatus)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && questionStatus != "pending" {
+			return Inbox{}, false, ErrQuestionNotPending
+		}
+		if err != nil {
+			return Inbox{}, false, err
+		}
 	}
 	var status string
 	var deadline int64

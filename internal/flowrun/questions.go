@@ -119,13 +119,23 @@ func (s *Store) PutQuestion(ctx context.Context, l Lease, q Question) (Question,
 	}
 	return s.GetQuestion(ctx, l.RunID, q.ID)
 }
-func (s *Store) AnswerQuestion(ctx context.Context, runID, id, answerID string, answer json.RawMessage) (Question, bool, error) {
+func (s *Store) AnswerQuestion(ctx context.Context, runID, id, answerID string, answer json.RawMessage, followup ...Inbox) (Question, bool, error) {
 	if answerID == "" || len(answerID) > 255 {
 		return Question{}, false, fmt.Errorf("invalid answer identity")
 	}
 	encoded, err := canonical(answer)
 	if err != nil {
 		return Question{}, false, err
+	}
+	if len(followup) > 1 {
+		return Question{}, false, fmt.Errorf("at most one answer follow-up is allowed")
+	}
+	var followupPayload string
+	if len(followup) == 1 {
+		followupPayload, err = validInboxItem(runID, followup[0])
+		if err != nil {
+			return Question{}, false, err
+		}
 	}
 	created := false
 	err = s.transaction(ctx, func(tx *sql.Tx) error {
@@ -137,11 +147,34 @@ func (s *Store) AnswerQuestion(ctx context.Context, runID, id, answerID string, 
 		if err != nil {
 			return err
 		}
+		if len(followup) == 1 {
+			var target struct {
+				FollowUp  bool   `json:"followUp"`
+				SessionID string `json:"targetSessionId"`
+				StepID    string `json:"targetStepId"`
+			}
+			if json.Unmarshal([]byte(followupPayload), &target) != nil || !target.FollowUp || target.SessionID != q.SessionID || target.StepID != q.StepID {
+				return ErrConflict
+			}
+		}
 		if q.Status == "interrupted" {
 			return ErrInputPending
 		}
 		if q.Status != "pending" {
 			if q.AnswerID == answerID && string(q.Answer) == encoded {
+				if len(followup) == 1 {
+					var previous string
+					err := tx.QueryRowContext(ctx, "SELECT payload FROM conversation_flow_inbox WHERE run_id=? AND id=?", runID, followup[0].ID).Scan(&previous)
+					if errors.Is(err, sql.ErrNoRows) {
+						return ErrConflict
+					}
+					if err != nil {
+						return err
+					}
+					if previous != followupPayload {
+						return ErrConflict
+					}
+				}
 				return nil
 			}
 			return ErrConflict
@@ -159,8 +192,9 @@ func (s *Store) AnswerQuestion(ctx context.Context, runID, id, answerID string, 
 			}
 			var target struct {
 				QuestionID string `json:"targetQuestionId"`
+				FollowUp   bool   `json:"followUp"`
 			}
-			if json.Unmarshal([]byte(payload), &target) == nil && target.QuestionID == id {
+			if json.Unmarshal([]byte(payload), &target) == nil && target.QuestionID == id && !target.FollowUp {
 				blocked = true
 			}
 		}
@@ -185,8 +219,16 @@ func (s *Store) AnswerQuestion(ctx context.Context, runID, id, answerID string, 
 			return ErrConflict
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE conversation_flow_questions SET answer=?,answer_id=?,status='answered' WHERE run_id=? AND id=?", encoded, answerID, runID, id)
-		created = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		if len(followup) == 1 {
+			if _, _, err = s.queueInboxTx(ctx, tx, runID, followup[0].ID, followupPayload); err != nil {
+				return err
+			}
+		}
+		created = true
+		return nil
 	})
 	if err != nil {
 		return Question{}, false, err
@@ -317,6 +359,15 @@ func (s *Store) TargetInbox(ctx context.Context, lease Lease, questionID, reason
 			var fields map[string]json.RawMessage
 			if err = json.Unmarshal(item.Payload, &fields); err != nil || fields == nil {
 				return ErrConflict
+			}
+			var followUp bool
+			if value := fields["followUp"]; len(value) > 0 {
+				if err = json.Unmarshal(value, &followUp); err != nil {
+					return err
+				}
+			}
+			if followUp {
+				continue
 			}
 			var targetQuestion, targetSession string
 			if value := fields["targetQuestionId"]; len(value) > 0 {

@@ -3137,6 +3137,47 @@
           },
           "type": "object"
         },
+        "media": {
+          "additionalProperties": false,
+          "description": "Opt-in attachment uploads to Langfuse media. Requires enabled tracing and generation input capture for the agent; media bytes are not text-redacted.",
+          "properties": {
+            "agents": {
+              "description": "Agent ID patterns, matched case-insensitively with the generation-capture wildcard matcher. Empty matches none.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "description": "Environment reference; the resolved value is validated at runtime.",
+                  "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\\}",
+                  "type": "string"
+                }
+              ],
+              "default": false
+            },
+            "uploadTimeoutSeconds": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "description": "Environment reference; the resolved value is validated at runtime.",
+                  "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?\\}",
+                  "type": "string"
+                }
+              ],
+              "default": 15,
+              "description": "Cumulative upload wait per agent turn, in seconds. Zero uses 15; a negative value warns and uses 15. Values beyond the duration representation saturate at its maximum."
+            }
+          },
+          "type": "object"
+        },
         "metadataNamespace": {
           "description": "Prefix for custom (non-Langfuse-standard) metadata keys on traces and generations. When set, keys like flow_id and agent_id become namespace.flow_id, namespace.agent_id — grouping them visually in the Langfuse UI while keeping each value independently filterable. Empty (default) preserves flat keys.",
           "type": "string"

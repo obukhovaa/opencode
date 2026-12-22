@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/opencode-ai/opencode/internal/question"
 	"io"
 	"io/fs"
 	"os"
@@ -294,6 +295,7 @@ func TurnRequester(ctx context.Context) string {
 }
 
 type toolResponse struct {
+	FollowUp    *question.FollowUp  `json:"-"`
 	MCPOutput   *MCPOutputMetadata  `json:"-"`
 	Composition *CompositionOutcome `json:"-"`
 	// UserInputDelivered is runtime-only evidence of an actual question answer.

@@ -11,6 +11,9 @@ import (
 func (s *Service) handleQuestionReply(w http.ResponseWriter, req *http.Request) {
 	var body questionReplyInput
 	if err := readJSON(req, &body); err != nil {
+		if writeBodyTooLarge(w, err) {
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Bad Request", "code": "invalid_json"})
 		return
 	}

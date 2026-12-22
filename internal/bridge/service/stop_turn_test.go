@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+	"github.com/spf13/viper"
 
 	"github.com/opencode-ai/opencode/internal/app"
 	"github.com/opencode-ai/opencode/internal/bridge"
@@ -219,7 +220,18 @@ func newStopFixture(t *testing.T, stream func(ctx context.Context, call int) <-c
 	progressMinInterval = 10 * time.Millisecond
 	t.Cleanup(func() { progressMinInterval = old })
 	if config.Get() == nil {
-		if _, err := config.Load(t.TempDir(), false); err != nil {
+		// The scripted provider needs no real profile or credentials. Isolate the
+		// loader after other tests reset it, just like the HTTP fixture does.
+		dir := t.TempDir()
+		t.Setenv("HOME", dir)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg"))
+		t.Setenv(config.ProfileEnv, "")
+		if err := writeFile(filepath.Join(dir, ".opencode.json"), []byte(`{"providers":{"anthropic":{"apiKey":"fixture","baseURL":"http://127.0.0.1:1"}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		viper.Reset()
+		t.Cleanup(func() { config.Reset(); viper.Reset() })
+		if _, err := config.Load(dir, false); err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
 	}
@@ -737,5 +749,63 @@ func TestStoppedProgressDoesNotPublishPendingFailure(t *testing.T) {
 	f := p.snapshot()
 	if f.state.LastFailedTool != "" || f.state.LastFailureReason != "" || len(f.failureTexts) != 0 || strings.Contains(f.text, "failed") {
 		t.Fatalf("stopped card leaked a failure: %+v", f)
+	}
+}
+
+func TestStopTurn_ReleasesAttachmentBudgetOnStillBoundSession(t *testing.T) {
+	started := make(chan struct{}, 1)
+	f := newStopFixture(t, func(ctx context.Context, call int) <-chan provider.ProviderEvent {
+		return heldStream(ctx, started, nil, true)
+	})
+	box := inbox.New(0)
+	f.svc.questionRouter = &QuestionRouter{svc: f.svc, pending: map[string]*pendingQuestion{}, inbox: box}
+	f.push("running")
+	recvStart(t, started)
+	files := []bridge.Attachment{{FileName: "file.pdf", MimeType: "application/pdf", Content: make([]byte, 32<<20)}}
+	var reservations []*attachmentReservation
+	for i := 0; i < 4; i++ {
+		r, ok := f.svc.reserveAttachments(files)
+		if !ok {
+			t.Fatal("reservation refused")
+		}
+		reservations = append(reservations, r)
+		in := bridge.Inbound{Peer: f.peer, Attachments: files, AttachmentReservation: r}
+		if i < 2 {
+			f.svc.dispatcherFor("S1").pushInbound(in)
+		} else {
+			f.svc.questionRouter.BufferInbound(context.Background(), "S1", in)
+		}
+	}
+	if _, ok := f.svc.reserveAttachments(files); ok {
+		t.Fatal("over budget admitted")
+	}
+	if _, err := f.svc.StopTurn(context.Background(), f.peer, "stop-files"); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.svc.attachmentBytes.Load(); n != 0 {
+		t.Fatalf("budget still reserved: %d", n)
+	}
+	if _, err := f.svc.store.GetBinding(context.Background(), "proj", f.peer.Channel, f.peer.Identity, f.peer.PeerID); err != nil {
+		t.Fatal("binding removed", err)
+	}
+	var next []*attachmentReservation
+	for i := 0; i < 4; i++ {
+		r, ok := f.svc.reserveAttachments(files)
+		if !ok {
+			t.Fatal("same volume refused after stop")
+		}
+		next = append(next, r)
+	}
+	for _, r := range reservations {
+		r.Release()
+	}
+	if n := f.svc.attachmentBytes.Load(); n != 128<<20 {
+		t.Fatalf("old releases affected new reservations: %d", n)
+	}
+	for _, r := range next {
+		r.Release()
+	}
+	if f.relay.count("delivered") != 0 {
+		t.Fatal("dropped files acknowledged")
 	}
 }

@@ -1,0 +1,19 @@
+[
+  {
+    "content": [
+      {
+        "text": "legacy caption",
+        "type": "text"
+      },
+      {
+        "source": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGL5z4AATAxEcQABAAD//zRtAQqfxpGAAAAAAElFTkSuQmCC",
+          "media_type": "image/png",
+          "type": "base64"
+        },
+        "type": "image"
+      }
+    ],
+    "role": "user"
+  }
+]

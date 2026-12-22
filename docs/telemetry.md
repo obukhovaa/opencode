@@ -550,3 +550,50 @@ This configuration:
 - Logs input for `bash`, `edit`, and `read` tools; logs output for all tools
 - Extracts `ticket_id` and `project_name` from flow args into trace metadata
 - Does not use provider-level metadata (recommended when using Langfuse)
+
+## Attachment media (opt-in)
+
+`telemetry.media` can replace binary placeholders in trace and generation input
+with references to full attachments stored in Langfuse media. It is absent/off by
+default. It does not enable file ingestion or change the provider request, session
+history, attachment naming or retention.
+
+```json
+{
+  "telemetry": {
+    "media": {
+      "enabled": false,
+      "agents": ["my-file-agent"],
+      "uploadTimeoutSeconds": 15
+    }
+  }
+}
+```
+
+Upload and token lookup require enabled Langfuse tracing with credentials,
+`media.enabled`, an agent ID matching `media.agents`, and generation input capture
+for that agent (`telemetry.generations.enabled` and `logInput`). Agent patterns use
+the same case-insensitive wildcard matcher as generation capture. Every render
+checks the current agent: another agent's cached media never grants access.
+
+**Text redaction does not cover media bytes.** Opt in only agents whose full files
+may be retained in the Langfuse project. Text parts (including file-name lines)
+keep the normal redaction policy. Confirm media storage is configured on your
+Langfuse installation before enabling this setting; this repository enables no
+agent or deployment automatically.
+
+Each model call's history is scanned before sending. A process-wide LRU retains
+up to 1024 `(MIME type, SHA-256)` keys and media IDs, not file bytes. Concurrent runs
+share a registration for the same key. A later turn reuses the ID while cached;
+after eviction or restart it registers again and skips upload when Langfuse
+already has the bytes. New inbox attachments are ensured before the next call.
+
+All uploads for an agent turn share `uploadTimeoutSeconds` (15 by default; zero uses the
+default, and negative values warn and use it). Failure or timeout never fails the
+turn: telemetry keeps `[binary attachment: <mime>, <N> bytes]`, and a later turn
+tries again. Success renders `<name>: @@@langfuseMedia:type=<mime>|id=<id>|source=bytes@@@`
+(`attachment` for an unnamed file). Operational warnings include only status,
+a fixed reason code, media type and byte size; no filename, bytes, hash, presigned
+URL or upstream error text.
+
+Media upload attempts share a cumulative wait budget within one agent turn, including newly drained files. A failed file is retried on a later turn, not another model call in the same turn. Model/tool processing time does not consume this upload allowance. Positive timeout values beyond the representable duration saturate at that technical maximum rather than overflowing.
