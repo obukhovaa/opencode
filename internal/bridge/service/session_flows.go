@@ -571,27 +571,27 @@ func (s *Service) cmdFlowAnswer(ctx context.Context, in bridge.Inbound) *bridge.
 		return replyText(err.Error())
 	}
 	if strings.TrimSpace(in.CommandArgs) == "" {
-		return replyText("Usage: /answer <text>")
+		return replyText(questionText("Usage: /answer <text>", "Используйте /answer <текст>."))
 	}
 	if s.questionRouter == nil || s.app == nil || s.app.FlowRuns == nil {
-		return replyText("No pending flow question.")
+		return replyText(noPendingFlowQuestion())
 	}
 	s.questionRouter.mu.Lock()
 	requestID := s.questionRouter.flowVisible[binding.SessionID]
 	s.questionRouter.mu.Unlock()
 	if requestID == "" {
-		return replyText("No pending flow question.")
+		return replyText(noPendingFlowQuestion())
 	}
 	record, err := s.app.FlowRuns.FindQuestionByRequest(ctx, requestID)
 	if err != nil {
-		return replyText("No pending flow question.")
+		return replyText(noPendingFlowQuestion())
 	}
 	text := in.CommandArgs
 	handled, _, refusal := s.durableFlowReply(ctx, requestID, questionReplyInput{SessionID: record.SessionID, ConversationID: binding.SessionID, Peer: &in.Peer, JobID: s.RemoteJobID(), Text: &text})
 	if !handled || refusal != "" {
-		return replyText("That question is no longer waiting for this answer.")
+		return replyText(staleQuestionAnswer())
 	}
-	return replyText("Answer recorded.")
+	return replyText(answerRecorded())
 }
 
 // IsSessionFlowAdmitted distinguishes an idempotent local refresh from worker

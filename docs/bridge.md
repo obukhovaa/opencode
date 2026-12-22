@@ -658,7 +658,8 @@ restricted to their own session even with `--all` or isolation disabled.
 ### Bridge language
 
 Set `OPENCODE_BRIDGE_LOCALE=ru` on the process serving chat to use Russian
-for progress cards and the `/agent` list, including its active marker.
+for progress cards, the `/agent` list and its active marker, question reminders,
+text reply acknowledgements and numbered-choice instructions.
 Other values use English. Agent names, commands, tool IDs and error details
 are preserved. An external orchestrator controls its own button acknowledgements.
 
