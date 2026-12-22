@@ -48,7 +48,7 @@ var toolsListCmd = &cobra.Command{
   opencode tools list --strict
 
   # Which tools a given agent holds, and whether they are deferred
-  opencode tools list --agent piano-snowflake-explorer
+  opencode tools list --agent data-explorer
 
   # Machine-readable
   opencode tools list --json`,

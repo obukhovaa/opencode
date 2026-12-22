@@ -3,14 +3,6 @@ package agent
 import (
 	"context"
 	"database/sql"
-	"github.com/opencode-ai/opencode/internal/config"
-	"github.com/opencode-ai/opencode/internal/inbox"
-	"github.com/opencode-ai/opencode/internal/langfuse"
-	"github.com/opencode-ai/opencode/internal/llm/provider"
-	"github.com/opencode-ai/opencode/internal/llm/tools"
-	"github.com/opencode-ai/opencode/internal/message"
-	"github.com/opencode-ai/opencode/internal/question"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +10,16 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/opencode-ai/opencode/internal/config"
+	"github.com/opencode-ai/opencode/internal/inbox"
+	"github.com/opencode-ai/opencode/internal/langfuse"
+	"github.com/opencode-ai/opencode/internal/llm/provider"
+	"github.com/opencode-ai/opencode/internal/llm/tools"
+	"github.com/opencode-ai/opencode/internal/message"
+	"github.com/opencode-ai/opencode/internal/question"
 )
 
 func TestAttachmentInboxPersistsFilesOnlyAndReleases(t *testing.T) {
@@ -150,8 +152,9 @@ func TestAttachmentMediaEnsuredAtActualModelBoundaries(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer server.Close()
+	setLangfuseClient(t, false)
 	langfuse.Init("fixture-public", "fixture-secret", server.URL, "")
-	defer func() { langfuse.ShutdownGlobal(); langfuse.Init("", "", "", "") }()
+	defer langfuse.ShutdownGlobal()
 	p := &recordingProvider{scriptedProvider: &scriptedProvider{respond: func(call int, _ bool) *provider.ProviderResponse {
 		require.EqualValues(t, call, registrations.Load())
 		if call == 1 {
@@ -184,8 +187,9 @@ func TestAttachmentMediaFailureRetriesOnNextRunOnly(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer server.Close()
+	setLangfuseClient(t, false)
 	langfuse.Init("fixture-public", "fixture-secret", server.URL, "")
-	defer func() { langfuse.ShutdownGlobal(); langfuse.Init("", "", "", "") }()
+	defer langfuse.ShutdownGlobal()
 	p := &recordingProvider{scriptedProvider: &scriptedProvider{respond: func(call int, _ bool) *provider.ProviderResponse {
 		if call <= 2 {
 			require.EqualValues(t, 1, registrations.Load())
@@ -227,8 +231,9 @@ func TestAttachmentMediaBudgetIncludesNewlyDrainedFiles(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer server.Close()
+	setLangfuseClient(t, false)
 	langfuse.Init("fixture-public", "fixture-secret", server.URL, "")
-	defer func() { langfuse.ShutdownGlobal(); langfuse.Init("", "", "", "") }()
+	defer langfuse.ShutdownGlobal()
 	p := &recordingProvider{scriptedProvider: &scriptedProvider{respond: func(call int, _ bool) *provider.ProviderResponse {
 		if call == 1 {
 			return countToolTurn("new-file")

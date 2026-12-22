@@ -389,15 +389,14 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 	interactiveOK := r.shouldUseInteractive(req.Questions)
 	text := renderQuestionPrompt(req.Questions)
 	if wireRequestID != req.ID {
-		text += "\n\nChoose an option or use /answer <text>. Other messages update the workflow."
+		text += questionText("\n\nChoose an option or use /answer <text>. Other messages update the workflow.",
+			"\n\nВыберите вариант или отправьте /answer <текст>. Остальные сообщения будут переданы в текущий процесс.")
 	}
 
 	// Stamp sessionId (every send) and, when an interactive question is
 	// about to be attempted, the requestId + multiple-choice flag. Both
-	// are no-ops for Slack/Mattermost/Telegram — only the "external"
-	// channel adapter reads them (see internal/bridge/context.go) since
-	// its relay wire frame needs sessionId on every send and requestId
-	// on question sends specifically.
+	// used by the external relay. Mattermost also reads the request ID
+	// for ordinary daemon buttons so a click cannot answer a later prompt.
 	sendCtx := bridge.ContextWithSessionID(ctx, req.SessionID)
 	questionCtx := sendCtx
 	if interactiveOK {
@@ -606,6 +605,27 @@ func (r *QuestionRouter) maybeAckAnswer(ctx context.Context, in bridge.Inbound, 
 	}
 }
 
+// Keep the caller's question, option labels and typed answer outside the
+// localized text. Unknown locales use the original English messages.
+func questionText(en, ru string) string {
+	if russianBridge() {
+		return ru
+	}
+	return en
+}
+
+func noPendingFlowQuestion() string {
+	return questionText("No pending flow question.", "В этом процессе нет вопросов, ожидающих ответа.")
+}
+
+func staleQuestionAnswer() string {
+	return questionText("That question is no longer waiting for this answer.", "Этот вопрос уже закрыт или заменён другим.")
+}
+
+func answerRecorded() string {
+	return questionText("Answer recorded.", "Ответ принят.")
+}
+
 // formatAnswerAck renders the short confirmation sent back to a reviewer
 // who typed/mentioned a custom answer. Lists the recorded answer(s) so it's
 // unambiguous what the agent captured; returns "" when there's nothing to
@@ -621,6 +641,9 @@ func formatAnswerAck(answers [][]string) string {
 	}
 	if len(picks) == 0 {
 		return ""
+	}
+	if russianBridge() {
+		return "👍 Ответ принят — «" + strings.Join(picks, ", ") + "». Продолжаю работу…"
 	}
 	return "👍 Got it — recorded your answer: " + strings.Join(picks, ", ") + ". Working on it…"
 }
@@ -837,6 +860,16 @@ func formatNudge(prompts []question.Prompt) string {
 	if q == "" {
 		return ""
 	}
+	if russianBridge() {
+		hint := "Ответьте в этой ветке."
+		if len(prompts[0].Options) > 0 {
+			hint = "Нажмите кнопку или отправьте номер варианта."
+			if prompts[0].IsCustomEnabled() {
+				hint += " Можно написать свой ответ."
+			}
+		}
+		return "⏳ Жду вашего ответа, чтобы продолжить.\n> " + q + "\n" + hint + " В канале упомяните бота через @."
+	}
 	return "⏳ Still waiting on your answer to continue:\n> " + q +
 		"\nReply with a button/number above, or @mention me with your answer."
 }
@@ -872,9 +905,9 @@ func renderQuestionPrompt(prompts []question.Prompt) string {
 	if len(prompts) > 0 && len(prompts[0].Options) > 0 {
 		buf.WriteString("\n\n")
 		if anyCustom {
-			buf.WriteString("Reply with the number of your choice — or type your own answer.")
+			buf.WriteString(questionText("Reply with the number of your choice — or type your own answer.", "Отправьте номер варианта или напишите свой ответ."))
 		} else {
-			buf.WriteString("Reply with the number of your choice.")
+			buf.WriteString(questionText("Reply with the number of your choice.", "Отправьте номер варианта."))
 		}
 	}
 	return buf.String()

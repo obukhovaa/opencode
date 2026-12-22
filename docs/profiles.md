@@ -5,9 +5,9 @@ One opencode installation can run isolated runtime profiles — e.g. a personal
 `CLAUDE_CONFIG_DIR` selects a Claude Code profile.
 
 ```bash
-opencode --profile piano            # TUI
-opencode serve --profile piano      # server
-OPENCODE_PROFILE=piano opencode     # env form (same effect)
+opencode --profile demo            # TUI
+opencode serve --profile demo      # server
+OPENCODE_PROFILE=demo opencode     # env form (same effect)
 ```
 
 With no profile (or an invalid name), behaviour is exactly as before this
@@ -45,13 +45,13 @@ separators, `..`, whitespace) is ignored, never fatal.
 Profiles combine with [env references in config](config-env.md) to keep
 credentials out of the files entirely: the profile config holds
 `"${ATLASSIAN_TOKEN}"`-style references, and the launching shell provides the
-values (e.g. a nouwaland shell profile that exports `OPENCODE_PROFILE` and
-sources the matching `~/.secrets` services per directory).
+values. A shell profile can export `OPENCODE_PROFILE` and load the matching
+credentials for each project directory.
 
 ```jsonc
-// ~/.config/opencode-piano/.opencode.json
+// ~/.config/opencode-demo/.opencode.json
 {
-  "providers": { "vertexai": { "apiKey": "${OPEN_AI_PIANO_TOKEN}", ... } },
+  "providers": { "vertexai": { "apiKey": "${EXAMPLE_PROVIDER_TOKEN}", ... } },
   "mcpServers": { "datadog": { "headers": { "DD_API_KEY": "${DD_API_KEY}" } } }
 }
 ```

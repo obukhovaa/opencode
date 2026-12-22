@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -308,6 +309,9 @@ func (p *runProgress) stateLocked() bridge.RunProgress {
 
 // headerLocked builds the card's first line. Caller holds p.mu.
 func (p *runProgress) headerLocked() string {
+	if russianBridge() {
+		return p.russianHeaderLocked()
+	}
 	elapsed := formatElapsed(p.now().Sub(p.startedAt))
 	calls := pluralToolCalls(p.toolsDone)
 	failed := ""
@@ -558,4 +562,42 @@ func progressPeerBaseKey(b store.Binding) string {
 		peerID = peerID[:i]
 	}
 	return b.Channel + ":" + b.IdentityID + ":" + peerID
+}
+
+func russianBridge() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("OPENCODE_BRIDGE_LOCALE")), "ru")
+}
+
+// russianHeaderLocked uses labels with numeric values so tool counts never
+// require plural inflection. Keep tool identifiers and error reasons verbatim.
+func (p *runProgress) russianHeaderLocked() string {
+	state := p.stateLocked()
+	age := strings.NewReplacer("h", " ч ", "m", " мин ", "s", " с").Replace(formatElapsed(state.Elapsed))
+	details := fmt.Sprintf(" · Вызовов инструментов: %d", state.ToolsDone)
+	if state.Failed > 0 {
+		details += fmt.Sprintf(" · Ошибок: %d", state.Failed)
+	}
+	details += " · " + strings.TrimSpace(age)
+	switch p.final {
+	case progressStatusOK:
+		return "✓ Готово" + details
+	case progressStatusStopped:
+		return "■ Остановлено" + details
+	case progressStatusError:
+		line := "✗ Ошибка выполнения" + details
+		if p.runErrorReason != "" {
+			line += " · " + p.runErrorReason
+		}
+		return line
+	}
+	if state.ToolsDone == 0 && state.Running == 0 {
+		return "⏳ Обдумываю…"
+	}
+	if state.Running == 1 {
+		return "⏳ Выполняется " + state.CurrentTool + details
+	}
+	if state.Running > 1 {
+		return fmt.Sprintf("⏳ Выполняется инструментов: %d", state.Running) + details
+	}
+	return "⏳ В работе" + details
 }

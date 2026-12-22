@@ -10,7 +10,7 @@ See `proposal.md — Why` for motivation. Facts that shape the approach:
 - **Output handling precedent.** `tools.PersistLargeOutput(content, label, source, maxBytes)` spills to the scratch dir and returns a head+tail preview; bash, MCP and webfetch use it with a 50KB default; negative disables.
 - **mcp-go v0.43.2** (already a dependency) ships `server.NewMCPServer`, `AddTool`, `ServeStdio`; `cmd/acp.go` is the template for a stdio command (stderr logging, `--cwd`, `config.Load`).
 - **Runtime facts.** Pods run `opencode serve --auto-approve`, so `ask` resolves to allow there; daemons rely on `router.permissionMode`. The runtime image has python3 without pip. Laptops run Claude Code without opencode (`docs/LOCAL-FLOW-RUNNER.md`); the brew tap `obukhovaa/tap/opencode` exists. Workspace config is a single `.agents.opencode.json` with `$VAR` placeholders rendered by `agent.sh`; opencode itself does no env expansion of config.
-- **The snow test ground.** `snow sql` (3.28.0) takes `-q`, `-f FILE`, `-i`, `-D` templating, `-c <connection>` or `-x` with inline credentials (`--account`, `--password`, `--role`…), `--config-file`, `--format JSON|CSV`, `--enhanced-exit-codes` (2 parameter error, 5 query error), `--local-only` (restricts `!source`/`!load` to local files). It has no statement-type filter; the connection's role is the write boundary. Connections `dcs`, `logging`, `piano_dev` are rendered at boot into `~/.snowflake/config.toml`.
+- **The snow test ground.** `snow sql` (3.28.0) takes `-q`, `-f FILE`, `-i`, `-D` templating, `-c <connection>` or `-x` with inline credentials (`--account`, `--password`, `--role`…), `--config-file`, `--format JSON|CSV`, `--enhanced-exit-codes` (2 parameter error, 5 query error), `--local-only` (restricts `!source`/`!load` to local files). It has no statement-type filter; the connection's role is the write boundary. Connections `dcs`, `logging`, `demo_dev` are rendered at boot into `~/.snowflake/config.toml`.
 
 ## Goals / Non-Goals
 
@@ -70,7 +70,7 @@ argv: []                          # structured mode: template (see D4)
 
 ### 2. Two input modes; `argv` is the default and never enumerates subcommands
 
-**argv** exposes `{args: string[], stdin?: string, timeout?: integer}`. The description states that arguments are passed verbatim as separate argv entries and that no shell is involved. The author's `--help` capture (D6) and the workspace's skills (e.g. `piano-snowflake-cli`) carry the usage knowledge, which is exactly how Claude Code, Codex and the "CLIs over MCP" practice work today — the schema cannot go stale because it does not describe the CLI.
+**argv** exposes `{args: string[], stdin?: string, timeout?: integer}`. The description states that arguments are passed verbatim as separate argv entries and that no shell is involved. The author's `--help` capture (D6) and the workspace's skills (e.g. `warehouse-cli`) carry the usage knowledge, which is exactly how Claude Code, Codex and the "CLIs over MCP" practice work today — the schema cannot go stale because it does not describe the CLI.
 
 **structured** exposes the manifest's own `parameters` / `required` as the input schema and renders them onto a fixed `argv` template. This is the lock-down mode: the model never sees a flag, so `snow_dcs(query)` cannot pick another connection, add `-x`, or point at a file. It is deliberately small (D4) — a manifest author who finds themselves modelling a whole CLI should write a skill instead.
 
@@ -148,10 +148,10 @@ The scenario-builder runners and the incident investigator take the structured t
 
 1. Land this change in the opencode fork (feature is dormant without manifests); release `v0.22.0`.
 2. c2-agent: bump the opencode pin (routine release); no other image change — `snow` is already installed and connections rendered.
-3. piano-developer MR: add `.agents/tools/snow*.yaml` (+ `.gitignore` re-include, CI `yaml-configs-parse` coverage, `opencode tools list --strict` job), switch `piano-snowflake-explorer` and `piano-incident-investigator` to the tools (`tools: {snow_dcs: true, …}`, `bash` withheld again), add `cli-tools` to `.agents/mcp/servers.json`, teach `sync_claude_agents.py` to emit `mcpServers: [cli-tools]` for granted CLI tools, update `piano-snowflake-cli` to name the tools. Merge after step 2 is live.
+3. demo-developer MR: add `.agents/tools/snow*.yaml` (+ `.gitignore` re-include, CI `yaml-configs-parse` coverage, `opencode tools list --strict` job), switch `data-explorer` and `demo-incident-investigator` to the tools (`tools: {snow_dcs: true, …}`, `bash` withheld again), add `cli-tools` to `.agents/mcp/servers.json`, teach `sync_claude_agents.py` to emit `mcpServers: [cli-tools]` for granted CLI tools, update `warehouse-cli` to name the tools. Merge after step 2 is live.
 4. scenario-builder (!180 follow-up) and team repos adopt the same manifests; the `"snow *"` bash allows and the per-type `"snow *": deny` lines go away as each type moves.
 5. Rollback: delete the manifests (or `cliTools.disabled: true`) — agents fall back to whatever their `tools:` grants; no data or schema migration is involved.
 
 ## Open Questions
 
-- Whether the harness wants a third, `logging`-only structured manifest on the investigator or keeps it on `snow_dcs` only — a manifest-authoring choice in the piano-developer MR; nothing here depends on it.
+- Whether the harness wants a third, `logging`-only structured manifest on the investigator or keeps it on `snow_dcs` only — a manifest-authoring choice in the demo-developer MR; nothing here depends on it.

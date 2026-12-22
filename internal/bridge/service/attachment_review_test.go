@@ -3,13 +3,15 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"github.com/opencode-ai/opencode/internal/app"
-	"github.com/opencode-ai/opencode/internal/bridge"
-	"github.com/opencode-ai/opencode/internal/inbox"
-	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/opencode-ai/opencode/internal/app"
+	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/inbox"
 )
 
 func TestAttachmentAddressedFilesOnlyEvictionFailsReceiptAndNotifies(t *testing.T) {

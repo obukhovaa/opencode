@@ -67,3 +67,26 @@ func TestHTTPPendingQuestionOneTextOnlyItemStaysQueued(t *testing.T) {
 	require.Equal(t, [][]string{{item.ID}}, acks.Acks())
 	require.Zero(t, s.attachmentBytes.Load())
 }
+
+func TestAddressedFileStoreFailureDoesNotSettleQuestion(t *testing.T) {
+	s, r, _, _ := newInboxTestService(t, false)
+	q, _ := pendingReplyRequest(t, s)
+	r.handleNewRequest(context.Background(), q)
+	_, conn := newOrchestratorForTest(t)
+	s.app.FlowRuns = flowrun.New(conn, bridgeFlowQueries{db.New(conn)}, "proj", "sqlite")
+	require.NoError(t, conn.Close())
+	adapter := &batchFailureAdapter{stubAdapter: newStubAdapter(extPeer.Channel, extPeer.Identity)}
+	s.adapters[adapterKey(extPeer.Channel, extPeer.Identity)] = adapter
+	in := fileInbound("")
+	in.Peer = extPeer
+	in.QuestionRequestID = q.ID
+	in.Text = ""
+	in.AttachmentReservation, _ = s.reserveAttachments(in.Attachments)
+	require.True(t, s.routeRequestQuestionReply(context.Background(), "S1", in))
+	require.Equal(t, 1, adapter.failures)
+	require.Empty(t, adapter.ids)
+	require.Empty(t, adapter.Sends())
+	require.Len(t, s.app.Questions.List(), 1)
+	require.Empty(t, r.settledReplies)
+	require.Zero(t, s.attachmentBytes.Load())
+}

@@ -118,8 +118,12 @@ func (s *Service) cmdAgent(ctx context.Context, in bridge.Inbound) *bridge.Comma
 	args := strings.TrimSpace(in.CommandArgs)
 	if args == "" {
 		names := s.app.PrimaryAgentKeys
+		title, activeLabel, empty := "Available agents", "active", "No primary agents registered."
+		if russianBridge() {
+			title, activeLabel, empty = "Доступные агенты", "активен", "Нет доступных агентов."
+		}
 		if len(names) == 0 {
-			return replyText("No primary agents registered.")
+			return replyText(empty)
 		}
 		active := s.app.ActiveAgentName()
 		// Build both text fallback and structured hint.
@@ -129,15 +133,15 @@ func (s *Service) cmdAgent(ctx context.Context, in bridge.Inbound) *bridge.Comma
 			marker := ""
 			textMarker := ""
 			if n == active {
-				marker = "active"
-				textMarker = " (active)"
+				marker = activeLabel
+				textMarker = " (" + activeLabel + ")"
 			}
 			textLines[i] = fmt.Sprintf("- %s%s", n, textMarker)
 			items[i] = bridge.ListItem{Label: n, Marker: marker}
 		}
 		return &bridge.CommandReply{
-			Text: "Available agents:\n" + strings.Join(textLines, "\n"),
-			Hint: bridge.NewListHint("Available agents", items, "active"),
+			Text: title + ":\n" + strings.Join(textLines, "\n"),
+			Hint: bridge.NewListHint(title, items, activeLabel),
 		}
 	}
 	target := config.AgentName(args)

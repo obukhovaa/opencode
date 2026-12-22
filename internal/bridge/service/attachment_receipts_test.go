@@ -6,15 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/opencode-ai/opencode/internal/bridge/store"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/stretchr/testify/require"
+
+	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/bridge/store"
 )
 
 func fileInbound(id string) bridge.Inbound {

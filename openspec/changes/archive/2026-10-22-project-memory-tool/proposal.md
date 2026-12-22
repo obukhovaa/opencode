@@ -23,4 +23,4 @@ None.
 
 Changes prompt/session context assembly, existing file-tool result feedback, configuration/schema, docs and tests. Removes the memory tool, its grants, reserved name and native-provider branches. No session database migration or new external service.
 
-Tracking: [GENAI-518](https://tinypass.atlassian.net/browse/GENAI-518).
+Tracking: GENAI-518.

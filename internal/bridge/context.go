@@ -11,13 +11,8 @@ import "context"
 // (ContextWithSessionID) because it applies to every outbound send, not
 // only questions.
 //
-// Rationale for propagating via context.Context rather than widening the
-// Adapter/InteractiveQuestionSender interfaces: those interfaces are also
-// implemented by the Slack and Mattermost adapters, and changing their
-// signatures would touch both for a value only the "external" channel
-// reads. Every other adapter simply never reads these context keys, so
-// stamping them unconditionally at the call sites (service/send.go,
-// service/question.go) is a no-op everywhere except this package.
+// The Mattermost adapter also uses RequestID when signing ordinary daemon
+// buttons. ConversationID distinguishes a managed flow from a chat turn.
 type ExternalQuestionContext struct {
 	ConversationID string
 	RequestID      string

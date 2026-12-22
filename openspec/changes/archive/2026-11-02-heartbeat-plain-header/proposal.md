@@ -14,4 +14,4 @@ None.
 - bridge-heartbeat: the report header, failure line and skip notice are plain-text notes with no emoji.
 
 ## Impact
-`internal/heartbeat` strings, bridge heartbeat tests, `docs/cron-and-heartbeat.md` and `docs/bridge.md`. No config, schema, migration or stored-data change. Agent prompts that mention a `💓 Heartbeat` header (for example `AGENTS.neo.md` in piano-developer) should be updated once this ships.
+`internal/heartbeat` strings, bridge heartbeat tests, `docs/cron-and-heartbeat.md` and `docs/bridge.md`. No config, schema, migration or stored-data change. Agent prompts that mention a `💓 Heartbeat` header (for example `AGENTS.neo.md` in demo-developer) should be updated once this ships.

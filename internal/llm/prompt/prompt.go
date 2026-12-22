@@ -337,7 +337,7 @@ type AgentPromptOptions struct {
 	// builder re-fetches the ORIGINAL registry entry via reg.Get, which
 	// does NOT carry it. Without this flag a non-interactive flow step on
 	// an agent type that declares no STATIC output schema (e.g. a general
-	// piano-developer / coder agent) never receives the structuredOutputPrompt
+	// demo-developer / coder agent) never receives the structuredOutputPrompt
 	// instruction, so the model may answer in prose and strand the flow
 	// (its routing rules see no output fields). Callers that pass through
 	// the AgentInfo from NewAgent should set this to

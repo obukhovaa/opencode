@@ -242,7 +242,7 @@ func (s *Service) tryFlowQuestionReply(ctx context.Context, conversation string,
 		if len(in.Attachments) > 0 {
 			return false
 		}
-		s.replyToPeer(ctx, in.Peer, "That question is no longer waiting for an answer; queued input may already be in progress.", true, conversation)
+		s.replyToPeer(ctx, in.Peer, questionText("That question is no longer waiting for an answer; queued input may already be in progress.", "Вопрос уже закрыт. Возможно, следующее сообщение уже обрабатывается."), true, conversation)
 	}
 	return true
 }

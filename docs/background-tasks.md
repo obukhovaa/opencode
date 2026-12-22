@@ -167,7 +167,7 @@ Scope guards:
 
 ### Subagents drain too
 
-Subagents launched by the `task` tool — synchronous or `async` — inherit the caller's `NonInteractive` marker. Under a flow step a subagent therefore holds its own turn open until its background tasks finish and has its foreground sleeps redirected, exactly like the step's primary agent; in the TUI nothing changes. Before this, every subagent was launched through the zero-value `Run` shim, which switched both halves of the no-poll contract off: a `piano-coder` subagent would start a 3-minute build and answer 3 seconds later, and a subagent with nothing but `tasklist` and `sleep 1` to wait with sat spinning for 18 minutes — a pattern stall detection cannot see, since polling emits a steady stream of progress signals (GENAI-140).
+Subagents launched by the `task` tool — synchronous or `async` — inherit the caller's `NonInteractive` marker. Under a flow step a subagent therefore holds its own turn open until its background tasks finish and has its foreground sleeps redirected, exactly like the step's primary agent; in the TUI nothing changes. Before this, every subagent was launched through the zero-value `Run` shim, which switched both halves of the no-poll contract off: a `demo-coder` subagent would start a 3-minute build and answer 3 seconds later, and a subagent with nothing but `tasklist` and `sleep 1` to wait with sat spinning for 18 minutes — a pattern stall detection cannot see, since polling emits a steady stream of progress signals (GENAI-140).
 
 ### Detached subagents are bounded by the step
 

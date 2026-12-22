@@ -1,6 +1,6 @@
 ## Why
 
-External tools like [RTK](https://github.com/rtk-ai/rtk) (a Rust binary that rewrites Bash commands such as `git status` → `rtk git status` to reduce token-heavy output) cannot integrate with our Go opencode fork today — we have no extension surface for third-party processes to inspect or mutate tool calls. Piano's CD-4682 motivates this directly: RTK would cut LLM-cost on noisy build/test output, but requires a `PreToolUse`-style hook the fork doesn't expose.
+External tools like [RTK](https://github.com/rtk-ai/rtk) (a Rust binary that rewrites Bash commands such as `git status` → `rtk git status` to reduce token-heavy output) cannot integrate with our Go opencode fork today — we have no extension surface for third-party processes to inspect or mutate tool calls. One use case from CD-4682 is the following. RTK would cut LLM-cost on noisy build/test output, but requires a `PreToolUse`-style hook the fork doesn't expose.
 
 Dax opencode (TypeScript) and Claude Code each ship plugin/hook systems, but both impose unwanted runtime dependencies (Bun + TS for dax; a specific shell environment for Claude Code's full surface). We want **the Claude Code hook contract** (POSIX subprocesses, JSON over stdin/stdout, exit codes for decisions) implemented natively in Go — so any plugin authored for Claude Code (RTK first, others later) drops in unchanged, without Bun or a JS engine in our process. RTK works against Claude Code today via `PreToolUse` + Bash matcher + JSON `updatedInput`; mirroring that contract gets us drop-in compatibility for free.
 

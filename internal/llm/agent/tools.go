@@ -371,7 +371,7 @@ func NewToolSet(
 		defer logging.RecoverPanic("LSP-goroutine", nil)
 		defer wg.Done()
 		cfg := config.Get()
-		if len(install.ResolveServers(cfg)) > 0 && reg.IsToolEnabled(agentID, tools.LSPToolName) {
+		if cfg != nil && reg.IsToolEnabled(agentID, tools.LSPToolName) && len(install.ResolveServers(cfg)) > 0 {
 			result <- maybeDefer(tools.NewLspTool(lspService))
 		}
 	}()

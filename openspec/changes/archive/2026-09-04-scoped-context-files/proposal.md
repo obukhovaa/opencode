@@ -7,7 +7,7 @@ per-agent, per-flow-step, per-session, or environment variation. This has two
 consequences:
 
 1. **One workspace, two audiences, one file.** The canonical motivating case:
-   `piano/agents/scenario-builder` runs opencode for two disjoint activities —
+   `example/agents/scenario-builder` runs opencode for two disjoint activities —
    *authoring* the workspace (designing flows, skills, agent types; "circuit 2") and
    *executing* the authored flows at runtime ("circuit 3"). Its root `AGENTS.md` is
    ~6 k tokens and ~85-90 % circuit-2 authoring material (three-circuits model, agent

@@ -91,8 +91,8 @@ else
 fi
 
 # ── 3. custom_rule ───────────────────────────────────────────────────
-run_scenario custom_rule '{"telemetry":{"redaction":{"rules":[{"name":"PianoInternalID","pattern":"PI-[0-9]{12}"}]}}}'
-if jqv custom_rule '.markers | join(",")' | grep -q 'REDACTED:PianoInternalID'; then
+run_scenario custom_rule '{"telemetry":{"redaction":{"rules":[{"name":"ExampleInternalID","pattern":"EX-[0-9]{12}"}]}}}'
+if jqv custom_rule '.markers | join(",")' | grep -q 'REDACTED:ExampleInternalID'; then
   log_pass "custom_rule: user rule survived viper and fired"
 else
   log_fail "custom_rule: rule did not apply" "$(jqv custom_rule '.markers | join(\",\")')"

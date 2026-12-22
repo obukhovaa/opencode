@@ -140,7 +140,7 @@ func (s *Service) handleInbound(w http.ResponseWriter, r *http.Request) {
 
 // validateInboundBody checks that an inbound carries either a messages
 // batch or text/attachments, never both and never neither, and that every
-// batch entry has a non-empty id and text. It returns "" for a valid body.
+// batch entry has a non-empty id and text or files. It returns "" for a valid body.
 func validateInboundBody(in bridge.Inbound) string {
 	if in.QuestionRequestID != "" && (len(in.Messages) > 0 || in.Text == "" && len(in.Attachments) == 0) {
 		return "request-bound question reply must carry text or attachments"

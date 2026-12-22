@@ -51,6 +51,9 @@ func (s *Service) prepareAttachmentInput(ctx context.Context, in *bridge.Inbound
 		return false, false
 	}
 	in.BatchSize = len(in.Messages)
+	if !batchHasAttachments(*in) {
+		return false, false
+	}
 	children := make([]bridge.Inbound, len(in.Messages))
 	order := make([]int, len(children))
 	for i, m := range in.Messages {
@@ -115,6 +118,7 @@ func (s *Service) prepareAttachmentInput(ctx context.Context, in *bridge.Inbound
 			fresh = append(fresh, item)
 		}
 	}
+	clear(in.Messages[len(fresh):])
 	in.Messages = fresh
 	if len(fresh) == 0 {
 		return true, false

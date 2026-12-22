@@ -3,10 +3,12 @@ package service
 import (
 	"bytes"
 	"context"
-	"github.com/opencode-ai/opencode/internal/bridge"
-	"github.com/stretchr/testify/require"
 	"log/slog"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/opencode-ai/opencode/internal/bridge"
 )
 
 func TestAttachmentFailureDiagnosticsExcludeInput(t *testing.T) {

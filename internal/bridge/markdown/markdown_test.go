@@ -23,8 +23,8 @@ func TestNormalizeSlackLinks(t *testing.T) {
 		},
 		{
 			name: "bare link",
-			in:   "See <https://gitlab.com/piano/x/-/merge_requests/1> for details.",
-			want: "See https://gitlab.com/piano/x/-/merge_requests/1 for details.",
+			in:   "See <https://gitlab.com/example/x/-/merge_requests/1> for details.",
+			want: "See https://gitlab.com/example/x/-/merge_requests/1 for details.",
 		},
 		{
 			name: "empty label",

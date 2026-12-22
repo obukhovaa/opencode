@@ -12,7 +12,7 @@ import (
 // its answerBeforeQuestion after the real loader path, not just json.Unmarshal.
 func TestConfig_AnswerBeforeQuestionViperRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	body := `{"agents":{"PianoAI":{"model":"claude-4-sonnet","answerBeforeQuestion":true},"coder":{"model":"claude-4-sonnet"}}}`
+	body := `{"agents":{"DemoAI":{"model":"claude-4-sonnet","answerBeforeQuestion":true},"coder":{"model":"claude-4-sonnet"}}}`
 	if err := os.WriteFile(filepath.Join(dir, ".opencode.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -29,12 +29,12 @@ func TestConfig_AnswerBeforeQuestionViperRoundTrip(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
-	piano, ok := cfg.Agents["pianoai"]
+	demo, ok := cfg.Agents["demoai"]
 	if !ok {
-		t.Fatalf("agent 'pianoai' not loaded under its case-folded key; agents: %v", cfg.Agents)
+		t.Fatalf("agent 'demoai' not loaded under its case-folded key; agents: %v", cfg.Agents)
 	}
-	if piano.AnswerBeforeQuestion == nil || !*piano.AnswerBeforeQuestion {
-		t.Error("pianoai answerBeforeQuestion = false, want true")
+	if demo.AnswerBeforeQuestion == nil || !*demo.AnswerBeforeQuestion {
+		t.Error("demoai answerBeforeQuestion = false, want true")
 	}
 	if cfg.Agents[AgentCoder].AnswerBeforeQuestion != nil {
 		t.Error("coder answerBeforeQuestion = true, want false (unset is off)")

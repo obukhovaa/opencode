@@ -20,12 +20,12 @@ import (
 // It is the failure that ended a daemon run on 2026-11-18 at 14:59:33Z
 // with nothing in Slack but "✗ Run failed · 7 tool calls · …".
 var gateway502 = fmt.Errorf("failed to process events: %w", errors.New(
-	`POST "https://litellm.ai.pianocore.net/bedrock/v1/messages": 502 Bad Gateway <html>`+"\r\n"+
+	`POST "https://gateway.example.invalid/bedrock/v1/messages": 502 Bad Gateway <html>`+"\r\n"+
 		`<head><title>502 Bad Gateway</title></head>`+"\r\n"+
 		`<body>`+"\r\n"+`<center><h1>502 Bad Gateway</h1></center>`+"\r\n"+
 		`<hr><center>nginx</center>`+"\r\n"+`</body>`+"\r\n"+`</html>`+"\r\n"))
 
-const gateway502Reason = `failed to process events: POST "https://litellm.ai.pianocore.net/bedrock/v1/messages": 502 Bad Gateway`
+const gateway502Reason = `failed to process events: POST "https://gateway.example.invalid/bedrock/v1/messages": 502 Bad Gateway`
 
 func TestSanitizeRunError(t *testing.T) {
 	t.Parallel()

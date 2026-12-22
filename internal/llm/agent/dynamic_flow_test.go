@@ -35,7 +35,7 @@ func TestDynamicFlowToolRegistration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			info := agentregistry.AgentInfo{ID: "planner", Mode: tc.mode, DynamicFlow: &config.DynamicFlow{Enabled: tc.enabled}}
 			found := false
-			for tool := range NewToolSet(&info, dynamicFlowRegistry{deny: tc.deny}, nil, nil, nil, nil, nil, nil, &lateHeartbeatFactory{}, "") {
+			for tool := range NewToolSet(&info, dynamicFlowRegistry{deny: tc.deny}, nil, nil, nil, nil, nil, noMCP{}, &lateHeartbeatFactory{}, "") {
 				found = found || tool.Info().Name == tools.FlowToolName
 			}
 			if found != tc.want {

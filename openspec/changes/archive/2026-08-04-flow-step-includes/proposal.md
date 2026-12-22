@@ -3,7 +3,7 @@
 ## Why
 
 A flow step is only definable inline, so a step reused across flows is
-copy-pasted. In the Piano unified workspace that has produced a measured
+copy-pasted. In the shared workspace that has produced a measured
 divergence problem: the `resolve-team` guard is duplicated across **seven** flows,
 ~460 lines in total, and the two richest variants are 65 of 65 lines identical
 with four lines differing. Every rule added to it during GENAI-103 had to be
@@ -59,13 +59,13 @@ runtime capability — nothing about execution, scheduling or state changes.
   `parseFlowFile`, before `$ref` resolution and `validateFlow`.
 - `internal/flow/flow.go` — `Step` gains `Extends`; a template type is added.
 
-**`piano/ai-agents/piano-developer`** (separate change, separate MR)
+**`example/agents/developer`** (separate change, separate MR)
 
 - The `resolve-team` step moves to a shared template under `.agents/steps/`, and
   the seven flows extend it. That migration is where the benefit is realised; it
   is deliberately not in this change, which only makes it expressible.
 
-**`piano/composer/tools/c2-agent`**
+**`example/tools/orchestrator`**
 
 - **No changes, by design.** It parses the same flow files with its own structs
   and is built separately (cloned at a pinned tag into the agent image), so it

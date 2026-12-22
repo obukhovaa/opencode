@@ -46,7 +46,7 @@ steps:
 //
 // It parses a real flow definition and asserts the prompt builder appends the
 // struct_output instruction for a step with an output schema (and not for one
-// without), against a schemaless agent type (the piano-developer shape: a
+// without), against a schemaless agent type (the demo-developer shape: a
 // custom prompt, no static output schema). The flag it feeds is the SAME
 // schema-presence predicate the factory computes — AgentFactory.NewAgent sets
 // infoCopy.Output from step.Output.Schema and newAgent passes

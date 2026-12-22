@@ -18,8 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/spf13/viper"
+
+	"github.com/opencode-ai/opencode/internal/config"
 )
 
 func mediaKeyFor(mime string, b []byte) mediaKey { return mediaKey{mime, sha256.Sum256(b)} }

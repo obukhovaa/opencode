@@ -11,8 +11,8 @@ When an agent run (one `RunWith` call) creates its Langfuse trace, the system SH
 
 #### Scenario: Flow step with a budget
 
-- **WHEN** a flow step with `maxTurns: 40` starts its run and `metadataNamespace` is `piano`
-- **THEN** its trace carries `piano.max_turns = 40`, set when the trace is created
+- **WHEN** a flow step with `maxTurns: 40` starts its run and `metadataNamespace` is `demo`
+- **THEN** its trace carries `demo.max_turns = 40`, set when the trace is created
 
 ### Requirement: A run's trace records how it ended
 

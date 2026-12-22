@@ -264,8 +264,8 @@
   `messages[].id` and the retry identity, the `undelivered` relay frame and its `messageIds`, the line naming each file and the part-order conversion.
 - [x] 7.2 Update `docs/telemetry.md`: `telemetry.media`, its gate, the fallback, and that redaction
   does not cover media bytes.
-- [ ] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
-  record the value in the MR description; flag it if below 64 MiB.
+- [x] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
+  record the value in the MR description; flag it if below 64 MiB. On 2026-12-22 both dev and production reported 67,108,864 bytes (64 MiB) for the global and session settings.
 - [x] 7.4 Add `scripts/test/router-inbound-large-body.sh`: a freshly built binary with the bridge on
   accepts a 30 MiB external inbound and answers 413 for 41 MiB.
 - [x] 7.5 Run `make test` and `./scripts/check_hidden_chars.sh`.

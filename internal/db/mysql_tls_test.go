@@ -48,7 +48,7 @@ func TestSelfHostedDSNUnaffected(t *testing.T) {
 }
 
 // TestEmbeddedBundleIsGlobal guards against regressing to a regional bundle:
-// agents verify Aurora endpoints in every region Piano runs them in.
+// agents verify Aurora endpoints in every region used by the deployment.
 func TestEmbeddedBundleIsGlobal(t *testing.T) {
 	regions := map[string]bool{"eu-central-1": false, "us-east-1": false}
 	rest := rdsCABundle

@@ -181,7 +181,7 @@ An agent's own `permission.skill` rules filter its listing, not just its loads. 
   "agents": {
     "composer-developer": {
       "permission": {
-        "skill": { "composer-*": "allow", "piano-*": "allow", "*": "deny" }
+        "skill": { "composer-*": "allow", "demo-*": "allow", "*": "deny" }
       }
     }
   }

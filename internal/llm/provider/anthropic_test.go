@@ -1098,7 +1098,7 @@ func TestConvertMessagesReplaysThinkingInOrderWithToolSearch(t *testing.T) {
 		{
 			// Regression for the real subagent turn that failed on v0.14.5
 			// (session toolu_bdrk_016uvBvwojhDhNbMEaMxNMQF seq 7,
-			// piano-repository-discoverer): four reasoning blocks and three
+			// demo-repository-discoverer): four reasoning blocks and three
 			// searches, all with offsets, but two searches lost their references
 			// (multiple server-searches in one turn — refs not captured from the
 			// stream). Under the loose offset-only guard this took the

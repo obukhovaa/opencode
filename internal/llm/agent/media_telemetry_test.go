@@ -27,8 +27,9 @@ func TestMediaTelemetryHistoryAndDrainedInput(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer server.Close()
+	setLangfuseClient(t, false)
 	langfuse.Init("test-public", "test-secret", server.URL, "")
-	defer func() { langfuse.ShutdownGlobal(); langfuse.Init("", "", "", "") }()
+	defer langfuse.ShutdownGlobal()
 	ctx := langfuse.Get().TraceStart(context.Background(), langfuse.TraceParams{Name: "files"})
 	defer langfuse.EndTrace(ctx)
 	a := &agent{agentID: config.AgentName("file-agent")}

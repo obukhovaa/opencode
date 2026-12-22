@@ -1,9 +1,7 @@
 # Redaction backtest corpus
 
-Derived from the credential shapes and false positives found by the GENAI-360
-90-day scan of the C2 Agent Langfuse project. See
-https://tinypass.atlassian.net/browse/GENAI-360 (comment 937343 carries the scan
-queries).
+The examples cover credential shapes and false positives observed in a
+telemetry scan (GENAI-360).
 
 **Every value in sections 1 and 2 is SYNTHETIC and DEFUSED.** Shapes, lengths,
 character classes and segment structure match the real findings so detector
@@ -53,7 +51,7 @@ to match the comment.
 Context is where filters actually fail. Each mirrors a real span type.
 
 - webfetch input — a PAT inside a URL; 300 real occurrences took this shape
-  `https://oauth2:glpat-EXAMPLExTbVm2LpR8sJdHy4FcZaXeW6uNi0@gitlab.com/piano/composer/agents/developer.git`
+  `https://oauth2:glpat-EXAMPLExTbVm2LpR8sJdHy4FcZaXeW6uNi0@gitlab.com/example/agents/developer.git`
 - bash stdout — env dump
   `AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE`
 - bash stdout — env dump, shape-agnostic path
@@ -61,7 +59,7 @@ Context is where filters actually fail. Each mirrors a real span type.
 - gitlab_get_file_contents output — secret read out of a repo
   `{"file_path":".env.prod","content":"AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\nAWS_SECRET_ACCESS_KEY=wJalrEXAMPLEKEY/K7MDENG/bPxRfiCY"}`
 - bash stdout — curl with a header
-  `curl -H "Authorization: Bearer sk-_EXAMPLEXr4Kd9Wb2Nv7Lp" https://litellm.de-prod.cxense.com/key/info`
+  `curl -H "Authorization: Bearer sk-_EXAMPLEXr4Kd9Wb2Nv7Lp" https://gateway.example.invalid/key/info`
 - JSON tool payload, key nested and escaped
   `{"command":"kubectl get secret -o json","stdout":"{\"data\":{\"token\":\"glpat-EXAMPLEn8KpLdR4T\"}}"}`
 - PEM block spanning lines

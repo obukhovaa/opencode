@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/daemonmode"
 	"github.com/opencode-ai/opencode/internal/logging"
 )
 
@@ -141,7 +143,7 @@ func (a *Adapter) SendInteractiveQuestion(ctx context.Context, peer bridge.PeerR
 		return "", errActionSecretUnavailable
 	}
 
-	requestID, err := newActionRequestID()
+	requestID, err := actionRequestID(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -176,6 +178,9 @@ func (a *Adapter) SendInteractiveQuestion(ctx context.Context, peer bridge.PeerR
 	}
 	if choices[0].Custom {
 		att["footer"] = "💬 Or reply in this thread (@-mention required)"
+		if russianQuestions() {
+			att["footer"] = "💬 Или ответьте в этой ветке. В канале упомяните бота через @."
+		}
 	}
 	props := map[string]any{"attachments": []map[string]any{att}}
 	post, err := a.client.CreatePost(ctx, CreatePostInput{
@@ -193,6 +198,24 @@ func (a *Adapter) SendInteractiveQuestion(ctx context.Context, peer bridge.PeerR
 	return resolved, nil
 }
 
+// Only ordinary daemon questions use the request-bound callback. Managed
+// session flows already encode their logical request in the choice value.
+// Job widgets keep their existing binding-based dispatch and opaque nonce.
+func actionRequestID(ctx context.Context) (string, error) {
+	meta, ok := bridge.ExternalQuestionFromContext(ctx)
+	if daemonmode.Enabled() && ok && meta.ConversationID == "" {
+		if meta.RequestID == "" {
+			return "", errors.New("mattermost: daemon question has no request ID")
+		}
+		return "mmq1." + meta.RequestID, nil
+	}
+	return newActionRequestID()
+}
+
+func russianQuestions() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("OPENCODE_BRIDGE_LOCALE")), "ru")
+}
+
 // defaultQuestionPrompt returns a non-empty header string for a
 // Mattermost interactive question widget — mirrors slack/render.go's
 // helper of the same name/behaviour so the two platforms present
@@ -200,6 +223,9 @@ func (a *Adapter) SendInteractiveQuestion(ctx context.Context, peer bridge.PeerR
 // preceding router_send and passes only `options`.
 func defaultQuestionPrompt(prompt string) string {
 	if strings.TrimSpace(prompt) == "" {
+		if russianQuestions() {
+			return "Выберите вариант:"
+		}
 		return "Please choose one:"
 	}
 	return prompt

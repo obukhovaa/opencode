@@ -4,7 +4,7 @@
 
 `webfetch` is the only tool in the harness that can inject an unbounded, model-visible payload into the context with no per-call ceiling. It reads up to 5MB of a response body, converts it (HTML → markdown by default) and returns the **entire** result via `NewTextResponse`. The only guard is the global `MaxToolResponseTokens = 300_000` backstop (~1.2MB) — head-only truncation with no way to recover the rest. A modern documentation page converts to hundreds of KB of markdown, so two or three fetches can consume a whole context window.
 
-This is not hypothetical. Langfuse trace [`f486ce10…0320daa`](https://langfuse.de-prod.cxense.com/project/cmmvv6oi3000bui07fzm1qx7f/traces?peek=f486ce107382427f871e7f77c0320daa) — session `1789984476-developer-review-merge-request-resolve-team`, flow `developer-review-merge-request`, step `review-code`, agent `piano-code-reviewer` on `eu-claude-sonnet-5`, opencode v0.19.1 — shows three `webfetch` calls taking the step from 104,914 to 303,851 input tokens:
+A recorded run of flow `developer-review-merge-request`, step `review-code`, agent `demo-code-reviewer` on `eu-claude-sonnet-5`, opencode v0.19.1 shows three `webfetch` calls taking the step from 104,914 to 303,851 input tokens:
 
 | # | URL | input tokens before → after | delta |
 |---|---|---|---|

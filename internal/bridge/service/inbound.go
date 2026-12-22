@@ -27,7 +27,11 @@ func runeCount(s string) int {
 // logInboundAudit records bounded operational metadata only. Full input remains
 // available in the permitted message history and telemetry copies.
 func (s *Service) logInboundAudit(in bridge.Inbound) {
-	logging.Info("bridge: inbound", "status", "received", "fileCount", len(in.Attachments), "messageCount", len(in.Messages), "messageId", in.MessageID)
+	count := len(in.Attachments)
+	for _, item := range in.Messages {
+		count += len(item.Attachments)
+	}
+	logging.Info("bridge: inbound", "status", "received", "fileCount", count, "messageCount", len(in.Messages), "messageId", in.MessageID)
 }
 
 // dispatchInbound resolves an inbound message to its session, applies the
@@ -61,7 +65,7 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 
 	// Slash-command interception happens before session resolution: the
 	// command may not be tied to a session (e.g. /help has no agent run).
-	if in.BatchSize == 0 && in.Text != "" && in.Text[0] == '/' {
+	if in.BatchSize == 0 && len(in.Attachments) == 0 && in.Text != "" && in.Text[0] == '/' {
 		in.Command, in.CommandArgs = splitChatCommand(in.Text)
 		if reply := s.handleChatCommand(ctx, in); !reply.IsEmpty() {
 			s.replyToPeerWithHint(ctx, in.Peer, reply)

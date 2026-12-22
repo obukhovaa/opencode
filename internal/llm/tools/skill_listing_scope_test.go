@@ -26,7 +26,7 @@ func teamSkills(entries map[string]string) []skill.Info {
 	return out
 }
 
-var piano = map[string]string{
+var demo = map[string]string{
 	"bdata-events":    "bdata/skills",
 	"bdata-y":         "bdata/skills",
 	"composer-devops": "composer/skills",
@@ -36,7 +36,7 @@ var piano = map[string]string{
 var composerOnly = []string{".agents/skills/**", "composer/skills/**"}
 
 func TestSkillListing_UnscopedIsUnchanged(t *testing.T) {
-	all := teamSkills(piano)
+	all := teamSkills(demo)
 	tool := &skillTool{registry: &scopedRegistry{}, agentID: "coder"}
 	full, other := tool.splitByListingScope(all)
 	if len(full) != len(all) || other != nil {
@@ -50,7 +50,7 @@ func TestSkillListing_UnscopedIsUnchanged(t *testing.T) {
 
 func TestSkillListing_TwoTiers(t *testing.T) {
 	tool := &skillTool{registry: &scopedRegistry{}, agentID: "coder", listingScope: composerOnly}
-	full, other := tool.splitByListingScope(teamSkills(piano))
+	full, other := tool.splitByListingScope(teamSkills(demo))
 	block := renderSkillListing(full, skillListingLimits{maxDescriptionChars: 500}, other)
 
 	for _, name := range []string{"composer-devops", "shared-one"} {
@@ -75,7 +75,7 @@ func TestSkillListing_TwoTiers(t *testing.T) {
 func TestSkillListing_DeniedSkillInNeitherTier(t *testing.T) {
 	reg := &scopedRegistry{deniedFor: map[string]map[string]bool{"coder": {"bdata-events": true}}}
 	tool := &skillTool{registry: reg, agentID: "coder", listingScope: composerOnly}
-	full, other := tool.splitByListingScope(tool.filterSkillsByPermission(teamSkills(piano)))
+	full, other := tool.splitByListingScope(tool.filterSkillsByPermission(teamSkills(demo)))
 	block := renderSkillListing(full, skillListingLimits{}, other)
 	if strings.Contains(block, "bdata-events") {
 		t.Fatalf("a denied skill must not appear, not even by name:\n%s", block)
@@ -87,7 +87,7 @@ func TestSkillListing_DeniedSkillInNeitherTier(t *testing.T) {
 
 func TestSkillListing_BudgetKeepsEveryName(t *testing.T) {
 	tool := &skillTool{registry: &scopedRegistry{}, agentID: "coder", listingScope: composerOnly}
-	all := teamSkills(piano)
+	all := teamSkills(demo)
 	for i := range all {
 		// Entries longer than the partial-listing note, so a drop is possible.
 		all[i].Description = strings.Repeat(all[i].Name+" ", 60)

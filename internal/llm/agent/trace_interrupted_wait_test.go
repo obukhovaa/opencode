@@ -35,7 +35,7 @@ func (p *tracedStreamingProvider) StreamResponse(ctx context.Context, msgs []mes
 	return p.streamingProvider.StreamResponse(ctx, msgs, ts)
 }
 
-// answerThenCall is a Piano AI-shaped turn: the answer as reply text, then a
+// answerThenCall is a chat assistant turn: the answer as reply text, then a
 // tool call (a follow-up question, a lookup).
 func answerThenCall(text string, call message.ToolCall) *provider.ProviderResponse {
 	return &provider.ProviderResponse{Content: text, ToolCalls: []message.ToolCall{call}, FinishReason: message.FinishReasonToolUse}
@@ -82,7 +82,7 @@ func traceRun(t *testing.T, ctx context.Context, tool tools.BaseTool, call messa
 	loadConfigIn(t, ".")
 	recorder := setLangfuseClient(t, true)
 	config.Get().Telemetry = &config.TelemetryConfig{
-		MetadataNamespace: "piano",
+		MetadataNamespace: "demo",
 		Generations:       &config.GenerationTelemetryConfig{Enabled: true, LogOutput: []string{"*"}},
 	}
 	withFreshTaskRegistry(t)
@@ -103,7 +103,7 @@ func traceRun(t *testing.T, ctx context.Context, tool tools.BaseTool, call messa
 	md := spanMetadata(t, recorder, p.span, "langfuse.trace.")
 	return tracedRun{
 		res:          res,
-		finishReason: md["metadata.piano.finish_reason"],
+		finishReason: md["metadata.demo.finish_reason"],
 		output:       md["output"],
 		toolSpan:     endedToolSpan(t, recorder, p.span, call.Name),
 	}
@@ -116,7 +116,7 @@ func questionTool(ask func(context.Context) ([][]string, error)) tools.BaseTool 
 	return tools.NewQuestionTool(svc, permission.NewPermissionService())
 }
 
-// CD-5615: the piano-ai daemon got SIGTERM for a redeploy while a question
+// CD-5615: the demo-ai daemon got SIGTERM for a redeploy while a question
 // was open. The trace read finish_reason=canceled, the question at level
 // ERROR and the output "error: context canceled", so the frustration watch
 // filed "the agent's only reply was an error". The person had read the
@@ -137,7 +137,7 @@ func TestTraceRecordsAQuestionCutOffByShutdownAsInterrupted(t *testing.T) {
 		t.Fatalf("run error = %v, want the cancellation", run.res.Error)
 	}
 	if run.finishReason != "interrupted" {
-		t.Errorf("piano.finish_reason = %q, want interrupted", run.finishReason)
+		t.Errorf("demo.finish_reason = %q, want interrupted", run.finishReason)
 	}
 	if run.output != interruptedAnswer {
 		t.Errorf("trace output = %q, want the answer the person read, %q", run.output, interruptedAnswer)
@@ -167,7 +167,7 @@ func TestTraceKeepsRealToolFailuresAsErrors(t *testing.T) {
 		run := traceRun(t, ctx, tool, message.ToolCall{ID: "q-1", Name: tools.QuestionToolName, Input: followUpQuestion, Finished: true})
 
 		if run.finishReason != "error" {
-			t.Errorf("piano.finish_reason = %q, want error", run.finishReason)
+			t.Errorf("demo.finish_reason = %q, want error", run.finishReason)
 		}
 		if level := spanAttr(run.toolSpan, "langfuse.observation.level"); level != "ERROR" {
 			t.Errorf("question span level = %q, want ERROR", level)
@@ -189,7 +189,7 @@ func TestTraceKeepsRealToolFailuresAsErrors(t *testing.T) {
 		run := traceRun(t, ctx, tool, message.ToolCall{ID: "x-1", Name: "export_report", Input: `{}`, Finished: true})
 
 		if run.finishReason != "canceled" {
-			t.Errorf("piano.finish_reason = %q, want canceled", run.finishReason)
+			t.Errorf("demo.finish_reason = %q, want canceled", run.finishReason)
 		}
 		if level := spanAttr(run.toolSpan, "langfuse.observation.level"); level != "ERROR" {
 			t.Errorf("export_report span level = %q, want ERROR", level)
@@ -210,7 +210,7 @@ func TestTraceKeepsRealToolFailuresAsErrors(t *testing.T) {
 			t.Fatalf("run error = %v; a failed tool call is reported to the model", run.res.Error)
 		}
 		if run.finishReason != "end_turn" {
-			t.Errorf("piano.finish_reason = %q, want end_turn", run.finishReason)
+			t.Errorf("demo.finish_reason = %q, want end_turn", run.finishReason)
 		}
 		if level := spanAttr(run.toolSpan, "langfuse.observation.level"); level != "ERROR" {
 			t.Errorf("lookup_plan span level = %q, want ERROR", level)

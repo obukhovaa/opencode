@@ -26,7 +26,7 @@ func writeFile(t *testing.T, path, body string) {
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
 }
 
-// listingScopeWorkspace lays out a Piano-style workspace: shared skills and
+// listingScopeWorkspace lays out a multi-team workspace: shared skills and
 // subagent types under .agents, and two team repos with their own.
 func listingScopeWorkspace(t *testing.T) *agentFactory {
 	t.Helper()
@@ -167,9 +167,9 @@ func TestInheritStepToolShaping_CopiesScopeOntoDetachedCtx(t *testing.T) {
 
 func TestStepCacheKey_ListingScopeMisses(t *testing.T) {
 	f := &agentFactory{stepCache: map[stepCacheKey]Service{}}
-	base := stepCacheKey{stepID: "implement", agentID: "piano-developer", listing: tools.ListingScopeKey(composerScope)}
+	base := stepCacheKey{stepID: "implement", agentID: "demo-developer", listing: tools.ListingScopeKey(composerScope)}
 	f.stepCache[base] = nil
-	if _, ok := f.stepCache[stepCacheKey{stepID: "implement", agentID: "piano-developer"}]; ok {
+	if _, ok := f.stepCache[stepCacheKey{stepID: "implement", agentID: "demo-developer"}]; ok {
 		t.Error("an unscoped arrival must not reuse the scoped agent")
 	}
 }

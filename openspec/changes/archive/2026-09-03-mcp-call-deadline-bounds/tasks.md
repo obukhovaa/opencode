@@ -125,7 +125,7 @@
 - [ ] 7.3 Note on GENAI-270 that the drain-timeout fix originally proposed there is
   deliberately NOT part of this change, and why (contradicts the standing
   `background-tasks` requirement; the real gap is the unset deadline source on the
-  Piano deployment side)
+  deployment side)
 
 ## Completion notes
 

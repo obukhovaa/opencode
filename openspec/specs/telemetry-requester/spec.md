@@ -34,8 +34,8 @@ Every Langfuse trace SHALL carry a `requester` metadata field (namespaced like e
 
 #### Scenario: Namespaced key
 
-- **WHEN** `telemetry.metadataNamespace` is set (e.g. `piano`)
-- **THEN** the requester is exported as `piano.requester` and no flat `requester` key is written
+- **WHEN** `telemetry.metadataNamespace` is set (e.g. `demo`)
+- **THEN** the requester is exported as `demo.requester` and no flat `requester` key is written
 
 ### Requirement: Chat turns are attributed to the message author
 

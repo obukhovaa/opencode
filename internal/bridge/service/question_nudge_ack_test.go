@@ -204,3 +204,55 @@ func TestFormatNudge(t *testing.T) {
 		t.Errorf("nudge = %q", got)
 	}
 }
+
+func TestRussianQuestionMessages(t *testing.T) {
+	t.Setenv("OPENCODE_BRIDGE_LOCALE", " ru ")
+	options := []question.Option{{Label: "Да"}, {Label: "Нет"}}
+	prompts := []question.Prompt{{Question: "Связь есть?", Options: options}}
+	reminder := formatNudge(prompts)
+	if !strings.Contains(reminder, "Жду вашего ответа") || !strings.Contains(reminder, "> Связь есть?") || !strings.Contains(reminder, "номер варианта") || !strings.Contains(reminder, "свой ответ") || strings.Contains(reminder, "Reply with") {
+		t.Fatal(reminder)
+	}
+	if text := renderQuestionPrompt(prompts); !strings.Contains(text, "1) Да") || !strings.HasSuffix(text, "Отправьте номер варианта или напишите свой ответ.") {
+		t.Fatal(text)
+	}
+	disabled := false
+	prompts[0].Custom = &disabled
+	if n := formatNudge(prompts); strings.Contains(n, "свой ответ") {
+		t.Fatal(n)
+	}
+	if text := renderQuestionPrompt(prompts); !strings.HasSuffix(text, "Отправьте номер варианта.") {
+		t.Fatal(text)
+	}
+	prompts[0].Options = nil
+	if n := formatNudge(prompts); strings.Contains(n, "номер") || !strings.Contains(n, "Ответьте в этой ветке.") {
+		t.Fatal(n)
+	}
+	if formatNudge(nil) != "" || formatNudge([]question.Prompt{{Question: " "}}) != "" || formatAnswerAck([][]string{{"  "}}) != "" {
+		t.Fatal("empty prompt or answer should stay silent")
+	}
+	if got := formatAnswerAck([][]string{{" Да "}, {"API/v2"}}); got != "👍 Ответ принят — «Да, API/v2». Продолжаю работу…" {
+		t.Fatal(got)
+	}
+	r, ad := newAckRouter(t)
+	in := bridge.Inbound{Peer: bridge.PeerRef{Channel: "slack", Identity: "default", PeerID: "D1"}, Source: bridge.InboundSourceMessage}
+	r.maybeAckAnswer(context.Background(), in, [][]string{{"Да"}}, "S1")
+	in.Source = bridge.InboundSourceButton
+	r.maybeAckAnswer(context.Background(), in, [][]string{{"Да"}}, "S1")
+	if sends := ad.Sends(); len(sends) != 1 || sends[0].Text != "👍 Ответ принят — «Да». Продолжаю работу…" {
+		t.Fatalf("expected one localized typed reply, got %d messages", len(sends))
+	}
+	if answerRecorded() != "Ответ принят." || !strings.Contains(noPendingFlowQuestion(), "нет вопросов") || !strings.Contains(staleQuestionAnswer(), "уже закрыт") {
+		t.Fatal("missing flow translations")
+	}
+	t.Setenv("OPENCODE_BRIDGE_LOCALE", "unknown")
+	if answerRecorded() != "Answer recorded." || noPendingFlowQuestion() != "No pending flow question." || staleQuestionAnswer() != "That question is no longer waiting for this answer." {
+		t.Fatal("changed English flow messages")
+	}
+	if got := formatAnswerAck([][]string{{"Да"}}); got != "👍 Got it — recorded your answer: Да. Working on it…" {
+		t.Fatal(got)
+	}
+	if !strings.Contains(formatNudge(prompts), "Still waiting") {
+		t.Fatal("expected English fallback")
+	}
+}

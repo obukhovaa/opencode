@@ -2,7 +2,7 @@
 
 ## Why
 
-A person chatting with the agent (an onboarding run's interactive step, or a Piano AI daemon
+A person chatting with the agent (an onboarding run's interactive step, or a chat daemon
 conversation) has no way to stop only the agent's current turn (CD-6443). The `/stop` text commands
 answer in chat, are subject to the channel's command allowlist, fail an interactive flow step (its
 `runStep` reads the cancelled run as a failed attempt) and leave inbox items that the next run would

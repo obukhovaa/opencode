@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/stretchr/testify/require"
+
+	"github.com/opencode-ai/opencode/internal/bridge"
 )
 
 type countedBody struct {

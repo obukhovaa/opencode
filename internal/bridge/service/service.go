@@ -38,7 +38,7 @@ import (
 // background work has drained.
 type Service struct {
 	receiptMu          sync.Mutex
-	attachmentReceipts map[string]attachmentReceipt
+	attachmentReceipts map[string]*attachmentReceipt
 	bindingGenerations map[string]uint64
 	attachmentBytes    atomic.Int64
 	flowCardMu         sync.Mutex

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/opencode-ai/opencode/internal/app"
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/daemonmode"
@@ -19,7 +21,6 @@ import (
 	"github.com/opencode-ai/opencode/internal/message"
 	"github.com/opencode-ai/opencode/internal/permission"
 	"github.com/opencode-ai/opencode/internal/question"
-	"github.com/stretchr/testify/require"
 )
 
 func postFileBatch(t *testing.T, s *Service, items ...bridge.InboundMessage) int {
@@ -358,11 +359,13 @@ func (c rejectingBatchFlow) QueueFlowMessages(context.Context, string, []app.Flo
 }
 
 type batchFailureAdapter struct {
+	failures int
 	*stubAdapter
 	ids []string
 }
 
 func (a *batchFailureAdapter) SendUndelivered(_ context.Context, _ bridge.PeerRef, ids []string) error {
+	a.failures++
 	a.ids = append(a.ids, ids...)
 	return nil
 }
@@ -429,4 +432,50 @@ func TestAttachmentPanicAfterPersistencePreservesAcceptedReceipt(t *testing.T) {
 	replay, full = s.admitAttachment(context.Background(), &retry)
 	require.True(t, replay)
 	require.False(t, full)
+}
+
+func TestFileCaptionIsLiteralInput(t *testing.T) {
+	for _, tc := range []struct {
+		caption string
+		bound   bool
+	}{
+		{"fq0:my caption", false},
+		{"/help", true},
+	} {
+		t.Run(tc.caption, func(t *testing.T) {
+			s, r, _, _ := newInboxTestService(t, false)
+			answer := pendingBatchQuestion(t, s, r)
+			item := fileItem("entry", tc.caption, "file")
+			if tc.bound {
+				in := bridge.Inbound{Peer: extPeer, QuestionRequestID: s.app.Questions.List()[0].ID, Text: item.Text, Attachments: item.Attachments}
+				raw, err := json.Marshal(in)
+				require.NoError(t, err)
+				w := httptest.NewRecorder()
+				s.handleInbound(w, httptest.NewRequest("POST", "/router/inbound", bytes.NewReader(raw)))
+				require.Equal(t, 202, w.Code)
+			} else {
+				require.Equal(t, 202, postFileBatch(t, s, item))
+			}
+			s.dispatchInbound(context.Background(), receiveBatch(t, s))
+			got := takeBatchAnswer(t, answer)
+			require.NoError(t, got.err)
+			require.Equal(t, [][]string{{tc.caption}}, got.answers)
+			require.NotNil(t, got.followup)
+			require.Equal(t, []byte("file"), got.followup.Attachments[0].Data)
+			got.followup.Release()
+			require.Zero(t, s.attachmentBytes.Load())
+		})
+	}
+}
+
+func TestRejectedReplacementKeepsAcceptedReceipt(t *testing.T) {
+	s, _ := newOrchestratorForTest(t)
+	first := fileItem("same", "caption", "one")
+	require.Equal(t, 202, postFileBatch(t, s, first))
+	original := receiveBatch(t, s)
+	defer original.DiscardAttachments()
+	s.attachmentBytes.Store(inboundAttachmentBudget)
+	require.Equal(t, 429, postFileBatch(t, s, fileItem("same", "caption", "two")))
+	require.Equal(t, 202, postFileBatch(t, s, first))
+	require.Empty(t, s.inboundCh)
 }

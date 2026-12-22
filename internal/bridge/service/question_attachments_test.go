@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
-	"github.com/opencode-ai/opencode/internal/bridge"
-	"github.com/opencode-ai/opencode/internal/question"
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/question"
 )
 
 func TestAttachmentQuestionTypedAnswerIgnoresCustomRestriction(t *testing.T) {

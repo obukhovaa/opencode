@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/logging"
 )
@@ -22,11 +23,17 @@ func (s *Service) rejectAcceptedInput(ctx context.Context, conversation string, 
 	}
 	types := make([]string, 0, len(in.Attachments))
 	sizes := make([]int, 0, len(in.Attachments))
-	for _, a := range in.Attachments {
-		types = append(types, safeMediaType(a.MimeType))
-		sizes = append(sizes, len(a.Content))
+	describe := func(files []bridge.Attachment) {
+		for _, a := range files {
+			types = append(types, safeMediaType(a.MimeType))
+			sizes = append(sizes, len(a.Content))
+		}
 	}
-	logging.Warn("bridge: accepted input rejected", "status", "rejected", "reason", "flow_input_rejected", "conversation", conversation, "messageIds", ids, "fileCount", len(in.Attachments), "mediaTypes", types, "sizes", sizes)
+	describe(in.Attachments)
+	for _, m := range in.Messages {
+		describe(m.Attachments)
+	}
+	logging.Warn("bridge: accepted input rejected", "status", "rejected", "reason", "flow_input_rejected", "conversation", conversation, "messageIds", ids, "fileCount", len(sizes), "mediaTypes", types, "sizes", sizes)
 	if notifier, ok := s.Adapter(in.Peer.Channel, in.Peer.Identity).(bridge.InputFailureNotifier); ok {
 		_ = notifier.SendUndelivered(bridge.ContextWithSessionID(ctx, conversation), in.Peer, ids)
 	} else {

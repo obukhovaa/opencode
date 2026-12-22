@@ -338,7 +338,7 @@ flow:
 ```yaml
 # .agents/steps/resolve-team.yaml
 .resolve-team:
-  agent: piano-manager
+  agent: demo-manager
   maxTurns: 15
   prompt: |
     # Resolve the owning team
@@ -426,7 +426,7 @@ with no flow edit, no image build and no deploy.
 flow:
   steps:
     - id: prepare-plan
-      agent: piano-developer
+      agent: demo-developer
       langfusePromptPath: flows/react-on-jira/prepare-plan   # slashes render as folders in the Langfuse UI
       langfusePromptLabel: staging                           # optional; defaults to "production"
 ```
@@ -746,14 +746,14 @@ The step's `agent`, `model` and `reasoningEffort` fields accept the same `${args
 
 ```yaml
 - id: estimate
-  agent: piano-complexity-gate
+  agent: demo-complexity-gate
   prompt: "Size the task and pick a tier."
   output:
     schema: { type: object, required: [impl_model, impl_effort], properties: { impl_model: { type: string }, impl_effort: { type: string } } }
   rules:
     - then: implement
 - id: implement
-  agent: piano-developer
+  agent: demo-developer
   model: ${args.impl_model}             # e.g. bedrock.eu-claude-sonnet-5
   reasoningEffort: ${args.impl_effort}  # low | medium | high | xhigh | max
   prompt: "Implement it."
@@ -775,7 +775,7 @@ A model pool spreads a step over several models: each seed (an MR, say) runs on 
 
 ```yaml
 - id: review-code
-  agent: piano-code-reviewer
+  agent: demo-code-reviewer
   model: ${args.review_model}                 # used when the pool is inactive
   reasoningEffort: ${args.review_effort}      # default effort for pool entries
   modelPool: ${args.review_pool}              # [{"model": "...", "weight": 70}, ...]

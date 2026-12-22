@@ -1,12 +1,15 @@
 package provider
 
 import (
+	"encoding/base64"
 	"encoding/json"
-	"github.com/opencode-ai/opencode/internal/message"
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/opencode-ai/opencode/internal/message"
 )
 
 func TestAttachmentProviderPartOrderAndNameIndependence(t *testing.T) {
@@ -62,11 +65,15 @@ func TestAttachmentProviderPartOrderAndNameIndependence(t *testing.T) {
 // Frozen payloads were captured from the pre-implementation public base
 // a24f59a06502f77544f586ed8109270ddc0d55bb using the pinned SDKs.
 func TestLegacyAttachmentProviderPayloadParity(t *testing.T) {
+	// Use the exact PNG encoded in the frozen requests. The same pixels
+	// can compress to different bytes across Go toolchain versions.
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGL5z4AATAxEcQABAAD//zRtAQqfxpGAAAAAAElFTkSuQmCC")
+	require.NoError(t, err)
 	for _, fixture := range []struct {
 		name, mime string
 		data       []byte
 	}{
-		{"image", "image/png", testPNG(t)}, {"pdf", "application/pdf", []byte("%PDF-1.7")}, {"csv", "text/csv", []byte("a,b\n1,2")},
+		{"image", "image/png", png}, {"pdf", "application/pdf", []byte("%PDF-1.7")}, {"csv", "text/csv", []byte("a,b\n1,2")},
 	} {
 		renderers := map[string]func([]message.Message) any{
 			"anthropic": func(input []message.Message) any {

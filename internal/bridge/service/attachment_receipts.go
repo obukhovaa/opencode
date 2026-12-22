@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/opencode-ai/opencode/internal/bridge"
 )
 
@@ -17,6 +18,7 @@ const inboundReceiptCap = 256
 
 type attachmentReceipt struct {
 	accepted         bool
+	failed           bool
 	complete         chan struct{}
 	id               string
 	digest           string
@@ -64,7 +66,7 @@ func (s *Service) admitAttachment(ctx context.Context, in *bridge.Inbound) (repl
 	for {
 		s.receiptMu.Lock()
 		if s.attachmentReceipts == nil {
-			s.attachmentReceipts = map[string]attachmentReceipt{}
+			s.attachmentReceipts = map[string]*attachmentReceipt{}
 		}
 		key := digestIdentity([]any{peer, in.MessageID})
 		if in.MessageID == "" {
@@ -76,7 +78,8 @@ func (s *Service) admitAttachment(ctx context.Context, in *bridge.Inbound) (repl
 				delete(s.attachmentReceipts, k)
 			}
 		}
-		if r, ok := s.attachmentReceipts[key]; ok {
+		previous := s.attachmentReceipts[key]
+		if r := previous; r != nil {
 			if !r.accepted {
 				s.receiptMu.Unlock()
 				select {
@@ -95,35 +98,39 @@ func (s *Service) admitAttachment(ctx context.Context, in *bridge.Inbound) (repl
 			s.receiptMu.Unlock()
 			return false, true
 		}
-		r := attachmentReceipt{id: uuid.NewString(), digest: content, at: now, complete: make(chan struct{})}
+		r := &attachmentReceipt{id: uuid.NewString(), digest: content, at: now, complete: make(chan struct{})}
 		s.attachmentReceipts[key] = r
 		in.AttachmentReceiptID = r.id
 		in.AttachmentFailed = func() {
 			s.receiptMu.Lock()
 			defer s.receiptMu.Unlock()
-			if current := s.attachmentReceipts[key]; current.id == r.id {
+			r.failed = true
+			if s.attachmentReceipts[key] != r {
+				return
+			}
+			// Rolling back a provisional replacement must not evict an
+			// earlier accepted upload whose sender may retry a lost 202.
+			if previous != nil && !previous.failed && time.Since(previous.at) < inboundReplayWindow {
+				s.attachmentReceipts[key] = previous
+			} else {
 				delete(s.attachmentReceipts, key)
-				if !current.accepted {
-					close(current.complete)
-				}
+			}
+			if !r.accepted {
+				close(r.complete)
 			}
 		}
 		in.AttachmentAccepted = func() {
 			s.receiptMu.Lock()
 			defer s.receiptMu.Unlock()
-			if current := s.attachmentReceipts[key]; current.id == r.id && !current.accepted {
-				current.accepted = true
-				s.attachmentReceipts[key] = current
-				close(current.complete)
+			if s.attachmentReceipts[key] == r && !r.accepted {
+				r.accepted = true
+				close(r.complete)
 			}
 		}
 		in.AttachmentAnswered = func(id string) {
 			s.receiptMu.Lock()
 			defer s.receiptMu.Unlock()
-			if current := s.attachmentReceipts[key]; current.id == r.id {
-				current.answeredQuestion = id
-				s.attachmentReceipts[key] = current
-			}
+			r.answeredQuestion = id
 		}
 		s.receiptMu.Unlock()
 		return false, false
