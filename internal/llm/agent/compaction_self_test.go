@@ -893,7 +893,7 @@ func TestCompactSessionToolRegistration(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			found := false
-			for tool := range NewToolSet(&tc.info, tc.reg, nil, nil, nil, nil, nil, nil, &lateHeartbeatFactory{}, "") {
+			for tool := range NewToolSet(&tc.info, tc.reg, nil, nil, nil, nil, nil, noMCP{}, &lateHeartbeatFactory{}, "") {
 				if tool.Info().Name == tools.CompactSessionToolName {
 					found = true
 				}

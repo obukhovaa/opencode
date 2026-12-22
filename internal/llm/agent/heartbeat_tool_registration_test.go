@@ -47,7 +47,7 @@ func heartbeatToolOf(t *testing.T, reg agentregistry.Registry, f AgentFactory) t
 	t.Helper()
 	info := &agentregistry.AgentInfo{ID: "daemon", Mode: config.AgentModeAgent}
 	var found tools.BaseTool
-	for tool := range NewToolSet(info, reg, nil, nil, nil, nil, nil, nil, f, "") {
+	for tool := range NewToolSet(info, reg, nil, nil, nil, nil, nil, noMCP{}, f, "") {
 		if tool.Info().Name == tools.HeartbeatToolName {
 			found = tool
 		}
