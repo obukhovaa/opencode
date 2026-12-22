@@ -53,6 +53,21 @@ A compaction failure SHALL be logged as a warning and the turn SHALL continue. O
 - **WHEN** the pre-turn check compacts the session
 - **THEN** the in-loop check does not compact again before the first model call of the same cycle
 
+### Requirement: A forked flow step starts from its parent's summary
+
+The system SHALL, when a flow step with `session.fork` copies a session that has a summary message, record the copy of that summary as the fork's summary message, so the fork's model requests start from the summary as the parent's do. A fork of a session without a summary SHALL have no summary message.
+
+#### Scenario: Fork of a compacted step
+
+- **WHEN** a flow step with `session.fork` starts after the previous step's session was compacted
+- **THEN** the step's session holds a copy of every message of the previous session
+- **AND** its first model request starts with the copy of the summary, not with the history the summary replaced
+
+#### Scenario: Fork of an uncompacted step
+
+- **WHEN** a flow step with `session.fork` starts after a previous step whose session was never compacted
+- **THEN** the step's session has no summary message and its first model request carries the whole copied history
+
 ### Requirement: Compaction threshold is configurable per agent
 
 The system SHALL accept `agents.<name>.compactionThreshold` in `.opencode.json` and `compactionThreshold` in agent markdown frontmatter, a number in (0, 1]. A value outside that range SHALL be warned about and ignored. The effective threshold SHALL be: the flow step's `compact.threshold` when set, else the agent's `compactionThreshold` when set, else 0.95. The per-agent value SHALL NOT enable compaction when `autoCompact` is off. The field SHALL appear in the generated configuration JSON schema.

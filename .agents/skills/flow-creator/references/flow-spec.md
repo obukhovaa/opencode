@@ -39,7 +39,7 @@ flow:               # flow specification (required)
   denyTools: array       # tool-name globs removed from this step's agent and its subagents; struct_output is never denied; literal only, not in dynamic flows (optional)
   bestEffort: bool       # a failure ends this branch without failing the run; events carry bestEffort: true (optional)
   session:
-    fork: bool           # copy message history from previous step, same agent only (optional)
+    fork: bool           # copy message history from previous step (optional)
   prompt: string         # prompt template with ${args.*} and ${step.*} placeholders (required)
   output:
     schema: object       # JSON Schema for structured output (optional)
@@ -322,7 +322,7 @@ If two parallel branches route to the same step, the first arrival runs it. The 
 **Self-loops are exempt** — a step routing back to itself re-enters intentionally. The guard only applies to routes coming from a different step. See [Self-Loops](#self-loops).
 
 ### Session Forking
-`session.fork: true` copies message history from the previous step's session. Only works when both steps use the same agent. If agents differ, a fresh session is created and the previous step's output is prepended to the prompt instead.
+With `session.fork: true`, a new step session copies the previous step's message history, even when the steps use different agents. Resuming an existing session reuses its history without copying it again.
 
 ### Running State Guard
 If a flow invocation finds steps in `running` status from a previous interrupted run, it returns existing states without invoking agents and exits (no new work scheduled). This is the cross-process replay path — another opencode process is presumed to be executing the flow concurrently. Use `-D` to force a fresh start (which wipes flow_states and the session tree, then runs from step 0).
