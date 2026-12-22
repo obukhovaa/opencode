@@ -70,13 +70,13 @@ func TestMemoryReminderCapabilities(t *testing.T) {
 			if slices.Contains(m.WriteTools, "edit") && !reg.tools["read"] {
 				t.Fatal("edit offered without the read tool it depends on")
 			}
-			if strings.Contains(text, "consult the index") != tc.read || strings.Contains(text, "Memory capture is enabled") != tc.write {
+			if (strings.Contains(text, "consult the index") || strings.Contains(text, "Skip the initial read")) != tc.read || strings.Contains(text, "Memory capture is enabled") != tc.write {
 				t.Fatalf("%s", text)
 			}
 			if !tc.read && text != "" {
 				t.Fatal("prompt polluted without memory capability")
 			}
-			if tc.write && !strings.Contains(text, "Before editing, re-read the current file with "+tc.readTool) {
+			if tc.write && !strings.Contains(text, "Before editing an existing file, re-read it with "+tc.readTool) {
 				t.Fatalf("writer not told to re-read with %s: %s", tc.readTool, text)
 			}
 			if !tc.write && (strings.Contains(text, "Maintain MEMORY.md") || strings.Contains(text, "For a new project, create")) {
@@ -225,4 +225,111 @@ func TestMemoryAbsentIndexMustBeAuthorizedAfterCreation(t *testing.T) {
 	if got := ResolveMemoryContext(cfg, reg, "a").Snapshot(); !strings.Contains(got, "new index") {
 		t.Fatal("next turn did not authorize and load the new index")
 	}
+}
+
+func TestMemoryFirstUseReminder(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		for _, dirExists := range []bool{false, true} {
+			name := map[bool]string{true: "writer", false: "reader"}[write] + "/" + map[bool]string{true: "directory", false: "fresh"}[dirExists]
+			t.Run(name, func(t *testing.T) {
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				root := t.TempDir()
+				t.Setenv(config.MemoryHomeEnv, root)
+				cfg := &config.Config{WorkingDir: t.TempDir(), Memory: &config.MemoryConfig{Enabled: true, ProjectID: "example"}}
+				reg := memoryRegistry{tools: map[string]bool{"read": true, "write": write}, perms: map[string]any{"read": "allow"}}
+				dir := filepath.Join(root, "projects", memory.Key("example"), "memory")
+				if dirExists {
+					if err := os.MkdirAll(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, "topic.md"), []byte("existing"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				old := ResolveMemoryContext(cfg, reg, "a")
+				reminder := MemoryReminder(cfg, reg, "a")
+				if !strings.Contains(reminder, "Skip the initial read") || strings.Contains(reminder, "consult the index") || !strings.Contains(reminder, "existing topic") || !strings.Contains(reminder, "project.json") || !strings.Contains(reminder, "later") {
+					t.Fatalf("missing first-use guidance: %s", reminder)
+				}
+				if old.Preload || old.Snapshot() != "" || strings.Contains(reminder, "first useful note") != write {
+					t.Fatalf("wrong first-use capabilities: %s", reminder)
+				}
+				if _, err := os.Lstat(old.IndexPath); !os.IsNotExist(err) {
+					t.Fatalf("index created: %v", err)
+				}
+				if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), "project.json")); !os.IsNotExist(err) {
+					t.Fatalf("metadata created: %v", err)
+				}
+				if !dirExists {
+					if _, err := os.Lstat(filepath.Join(root, "projects")); !os.IsNotExist(err) {
+						t.Fatalf("project directory created: %v", err)
+					}
+				}
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(old.IndexPath, []byte(strings.Repeat("fresh entry\n", 250)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if old.Snapshot() != "" {
+					t.Fatal("old context loaded newly created file")
+				}
+				current := ResolveMemoryContext(cfg, reg, "a")
+				if got := current.Snapshot(); strings.Count(got, "fresh entry") != 200 || !strings.Contains(MemoryReminder(cfg, reg, "a"), "consult the index") {
+					t.Fatal("newly authorized turn did not see bounded index")
+				}
+			})
+		}
+	}
+}
+
+func TestMemoryFirstUseRequiresConfirmedAbsence(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(config.MemoryHomeEnv, root)
+	cfg := &config.Config{WorkingDir: t.TempDir(), Memory: &config.MemoryConfig{Enabled: true, ProjectID: "example"}}
+	reg := memoryRegistry{tools: map[string]bool{"read": true}}
+	check := func(label string) {
+		t.Helper()
+		if got := MemoryReminder(cfg, reg, "a"); strings.Contains(got, "Skip the initial read") {
+			t.Errorf("%s misreported missing: %s", label, got)
+		}
+		if got := ResolveMemoryContext(cfg, reg, "a").Snapshot(); got != "" {
+			t.Errorf("%s preloaded: %s", label, got)
+		}
+	}
+	for _, action := range []string{"deny", "ask"} {
+		reg.perms = map[string]any{"read": action}
+		check(action)
+	}
+	reg.perms = map[string]any{"read": "allow"}
+	m := ResolveMemoryContext(cfg, reg, "a")
+	if err := os.MkdirAll(m.Directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.IndexPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("empty file")
+	if err := os.Remove(m.IndexPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), m.IndexPath); err != nil {
+		t.Skip(err)
+	}
+	check("dangling index link")
+	if err := os.RemoveAll(m.Directory); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), m.Directory); err != nil {
+		t.Fatal(err)
+	}
+	check("linked parent")
+	if err := os.Remove(m.Directory); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.Directory, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("non-directory parent")
 }

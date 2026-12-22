@@ -183,3 +183,14 @@ func TestReadTextFileStopsOnceCancelled(t *testing.T) {
 		t.Fatalf("live ctx: linesRead=%d lineCount=%d err=%v", linesRead, lineCount, err)
 	}
 }
+
+func TestReadMissingMemoryAndOrdinaryFilesNotFound(t *testing.T) {
+	for _, name := range []string{"MEMORY.md", "topic.md", "other.txt"} {
+		t.Run(name, func(t *testing.T) {
+			resp := runRead(t, newLargeFileReadTool(t), map[string]any{"file_path": filepath.Join(t.TempDir(), name)})
+			if !resp.IsError || !strings.Contains(resp.Content, "File not found") {
+				t.Fatalf("expected a missing file error, got %+v", resp)
+			}
+		})
+	}
+}

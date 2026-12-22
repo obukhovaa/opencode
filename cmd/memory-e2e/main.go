@@ -21,17 +21,18 @@ import (
 )
 
 type report struct {
-	Root          string `json:"root"`
-	ProjectID     string `json:"project_id"`
-	ProjectKey    string `json:"project_key"`
-	Directory     string `json:"directory"`
-	CanRead       bool   `json:"can_read"`
-	CanWrite      bool   `json:"can_write"`
-	Reminder      bool   `json:"reminder"`
-	ReminderDir   bool   `json:"reminder_names_directory"`
-	Snapshot      string `json:"snapshot"`
-	PromptStable  bool   `json:"prompt_stable"`
-	SnapshotFresh bool   `json:"snapshot_has_marker"`
+	Root            string `json:"root"`
+	ProjectID       string `json:"project_id"`
+	ProjectKey      string `json:"project_key"`
+	Directory       string `json:"directory"`
+	CanRead         bool   `json:"can_read"`
+	CanWrite        bool   `json:"can_write"`
+	Reminder        bool   `json:"reminder"`
+	SkipInitialRead bool   `json:"skip_initial_read"`
+	ReminderDir     bool   `json:"reminder_names_directory"`
+	Snapshot        string `json:"snapshot"`
+	PromptStable    bool   `json:"prompt_stable"`
+	SnapshotFresh   bool   `json:"snapshot_has_marker"`
 }
 
 func main() {
@@ -51,14 +52,15 @@ func main() {
 	second := prompt.GetAgentPrompt(config.AgentCoder, models.ProviderAnthropic)
 
 	r := report{
-		Root:         m.Root,
-		ProjectID:    m.ID,
-		Directory:    m.Directory,
-		CanRead:      m.CanRead,
-		CanWrite:     m.CanWrite,
-		Reminder:     strings.Contains(first, "Project memory: "),
-		PromptStable: first == second,
-		Snapshot:     m.Snapshot(),
+		Root:            m.Root,
+		ProjectID:       m.ID,
+		Directory:       m.Directory,
+		CanRead:         m.CanRead,
+		CanWrite:        m.CanWrite,
+		Reminder:        strings.Contains(first, "Project memory: "),
+		PromptStable:    first == second,
+		SkipInitialRead: strings.Contains(first, "Skip the initial read"),
+		Snapshot:        m.Snapshot(),
 	}
 	if m.ID != "" {
 		r.ProjectKey = memory.Key(m.ID)

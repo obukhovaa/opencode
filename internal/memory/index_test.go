@@ -130,3 +130,24 @@ func TestMemoryCanonicalIdentityKeepsIPv6HostAndPortDistinct(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryIndexAbsent(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "new", "store")
+	relative := filepath.Join("projects", "key", "memory", "MEMORY.md")
+	if !IndexAbsent(root, relative) {
+		t.Fatal("missing store should count as first use")
+	}
+	if _, err := os.Stat(filepath.Join(base, "new")); !os.IsNotExist(err) {
+		t.Fatalf("probe created a directory: %v", err)
+	}
+	if IndexAbsent(base, "../MEMORY.md") {
+		t.Fatal("traversal classified as missing")
+	}
+	if err := os.Symlink(filepath.Join(base, "missing"), filepath.Join(base, "new")); err != nil {
+		t.Skip(err)
+	}
+	if IndexAbsent(root, relative) || IndexAbsent(filepath.Join(base, "new"), relative) {
+		t.Fatal("broken store link classified as missing")
+	}
+}
