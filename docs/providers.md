@@ -7,13 +7,34 @@ An agent's `model` is a model ID such as `vertexai.claude-opus-4-6` or `kimi.kim
 | Provider | Models |
 |----------|--------|
 | **OpenAI** | GPT-6.3 Astra, GPT-6.2 Sol |
-| **Anthropic** | Claude 5.5 Opus (1M), Claude 5 Opus (1M), Claude Fable 5.1 (1M), Claude Fable 5 (1M), Claude 4.8 Opus (1M), Claude 4.7 Opus (1M), Claude 5.5 Sonnet (1M), Claude 5 Sonnet (1M), Claude 4.6 Sonnet (1M), Claude 4.6 Opus (1M), Claude 5.5 Haiku (1M), Claude 4.5 Haiku |
+| **Anthropic** | Claude 5.6 Opus (1M), Claude 5.6 Sonnet (1M), Claude 5.5 Opus (1M), Claude 5 Opus (1M), Claude Fable 5.1 (1M), Claude Fable 5 (1M), Claude 4.8 Opus (1M), Claude 4.7 Opus (1M), Claude 5.5 Sonnet (1M), Claude 5 Sonnet (1M), Claude 4.6 Sonnet (1M), Claude 4.6 Opus (1M), Claude 5.5 Haiku (1M), Claude 4.5 Haiku |
 | **Google Gemini** | Gemini 3.0 Pro, Gemini 3.0 Flash |
-| **AWS Bedrock** | Claude 5.5 Opus (1M)(EU/Global), Claude 5 Opus (1M)(EU/Global), Claude Fable 5.1 (1M)(EU/Global), Claude Fable 5 (1M)(EU/Global), Claude 4.8 Opus (1M)(EU/Global), Claude 4.7 Opus (1M)(EU/Global), Claude 5.5 Sonnet (1M)(EU/Global), Claude 5 Sonnet (1M)(EU/Global), Claude 4.6 Sonnet (1M)(EU/Global), Claude 4.6 Opus (1M)(EU/Global), Claude 5.5 Haiku (1M)(EU/Global), Claude 4.5 Haiku (EU/Global), Kimi K3.1 (1M)(US/Global), Kimi K3 (1M)(US/Global), GPT-6.3 Astra (US/Global), GPT-6.2 Sol (US/Global), GPT-6.1 Sol (US/Global), GPT-6.1 Terra (US/Global) |
-| **VertexAI** | Gemini 3.0 Pro, Gemini 3.0 Flash, Claude 5.5 Opus (1M), Claude 5 Opus (1M), Claude Fable 5.1 (1M), Claude Fable 5 (1M), Claude 4.8 Opus (1M), Claude 4.7 Opus (1M), Claude 5.5 Sonnet (1M), Claude 5 Sonnet (1M), Claude 4.6 Sonnet (1M), Claude 4.6 Opus (1M), Claude 5.5 Haiku (1M), Claude 4.5 Haiku |
+| **AWS Bedrock** | Claude 5.6 Opus (1M, global/US), Claude 5.6 Sonnet (1M, global/US/India), Claude 5.5 Opus (1M)(EU/Global), Claude 5 Opus (1M)(EU/Global), Claude Fable 5.1 (1M)(EU/Global), Claude Fable 5 (1M)(EU/Global), Claude 4.8 Opus (1M)(EU/Global), Claude 4.7 Opus (1M)(EU/Global), Claude 5.5 Sonnet (1M)(EU/Global), Claude 5 Sonnet (1M)(EU/Global), Claude 4.6 Sonnet (1M)(EU/Global), Claude 4.6 Opus (1M)(EU/Global), Claude 5.5 Haiku (1M)(EU/Global), Claude 4.5 Haiku (EU/Global), Kimi K3.1 (1M)(US/Global), Kimi K3 (1M)(US/Global), GPT-6.3 Astra (US/Global), GPT-6.2 Sol (US/Global), GPT-6.1 Sol (US/Global), GPT-6.1 Terra (US/Global) |
+| **VertexAI** | Claude 5.6 Opus (1M), Claude 5.6 Sonnet (1M), Gemini 3.0 Pro, Gemini 3.0 Flash, Claude 5.5 Opus (1M), Claude 5 Opus (1M), Claude Fable 5.1 (1M), Claude Fable 5 (1M), Claude 4.8 Opus (1M), Claude 4.7 Opus (1M), Claude 5.5 Sonnet (1M), Claude 5 Sonnet (1M), Claude 4.6 Sonnet (1M), Claude 4.6 Opus (1M), Claude 5.5 Haiku (1M), Claude 4.5 Haiku |
 | **YandexCloud** | Alice AI LLM, YandexGPT Pro 5.1, YandexGPT Pro 5, YandexGPT Lite 5, DeepSeek V3.2, Qwen3 235B, Qwen3.5 35B, gpt-oss-120b |
-| **Kimi (Moonshot)** | Kimi K3.1 Pro (1M), Kimi K3.1 Pro Highspeed (1M), Kimi K3 (1M), Kimi K2.7 Code, Kimi K2.7 Code Highspeed |
+| **Kimi (Moonshot)** | Kimi K3.2 Flash (1M), Kimi K3.1 Pro (1M), Kimi K3.1 Pro Highspeed (1M), Kimi K3 (1M), Kimi K2.7 Code, Kimi K2.7 Code Highspeed |
 | **Local** | Any OpenAI-compatible API |
+
+## Claude Opus 5.6 and Sonnet 5.6
+
+| Route | Opus | Sonnet |
+|---|---|---|
+| Anthropic | `claude-5.6-opus` | `claude-5.6-sonnet` |
+| Bedrock global | `bedrock.claude-opus-5-6` | `bedrock.claude-sonnet-5-6` |
+| Bedrock US | `bedrock.us-claude-opus-5-6` | `bedrock.us-claude-sonnet-5-6` |
+| Bedrock India | — | `bedrock.in-claude-sonnet-5-6` |
+| Vertex AI | `vertexai.claude-opus-5-6` | `vertexai.claude-sonnet-5-6` |
+
+Both models use a 1,000,000-token context window and up to 128,000 output tokens. Adaptive thinking is always on. Choose `low`, `medium` (default), `high`, `xhigh` or `max`. Both support attachments, task budgets and tool search. Forced tool choice is unavailable, so rescue turns keep automatic tool choice.
+
+Standard USD per million tokens, with five-minute cache writes:
+
+| Model | Input | Output | Cache write | Cache read |
+|---|---:|---:|---:|---:|
+| [Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) | 4 | 20 | 5 | 0.20 |
+| [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview) | 2 | 10 | 2.50 | 0.10 |
+
+Bedrock sends the full inference profile ID, such as `global.anthropic.claude-sonnet-5-6`. The catalog applies the [10% geographic premium](https://platform.claude.com/docs/en/about-claude/pricing) to US and India profiles. Vertex AI uses standard global rates and the undated identifiers `claude-opus-5-6` and `claude-sonnet-5-6`. Check the [Bedrock Opus](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html) and [Sonnet](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-6.html) cards for region availability. Neither has a listed EU inference profile at launch.
 
 ## Config-defined models
 
@@ -139,6 +160,31 @@ export YANDEXCLOUD_FOLDER_ID="b1g..."
 The folder ID is required for constructing model URIs (`gpt://<folder_id>/<model_path>`). If not set, the provider will fail with a clear error message.
 
 ## Kimi (Moonshot)
+
+### K3.2 Flash
+
+Use `kimi.kimi-k3.2-flash` with the Kimi provider. It sends `kimi-k3.2-flash` over the Messages API. For a Kimi Code subscription set `providers.kimi.baseURL` to `https://api.kimi.ai/coding` and supply the matching key through the environment. The [Kimi Code](https://www.kimi.com/code/docs/en/) and public API platform rollouts are separate.
+
+[Flash](https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart) supports images, tools, streaming and a 1,048,576-token context. Its default output limit is 131,072. Thinking is always on with `low`, `medium`, `high`, `xhigh` or `max` (default) effort. Use automatic tool choice. [Standard prices per million tokens](https://platform.kimi.ai/docs/pricing/chat) are $0.30 input, $1.20 output, $0.30 per five-minute cache write and $0.006 per cache read.
+
+**Preparing for Bedrock.** AWS has not published a Flash profile or rates. If a deployment offers Flash via the Kimi Chat Completions wire, supply the confirmed profile and four USD rates to this command and merge the resulting entry into [customModels](#config-defined-models). Check the model limits and test the profile with `scripts/probe_bedrock_tools.sh "$PROFILE"` before routing traffic. The Bedrock route has only been checked offline.
+
+```bash
+jq -n --arg profile "$PROFILE" --argjson input "$INPUT" --argjson output "$OUTPUT" \
+  --argjson write "$CACHE_WRITE" --argjson read "$CACHE_READ" '{
+  customModels: [{
+    id:"bedrock.kimi-k3.2-flash", name:"Bedrock: Kimi K3.2 Flash",
+    provider:"bedrock", wire:"openai-chat", apiModel:$profile,
+    costPer1MIn:$input, costPer1MOut:$output,
+    costPer1MInCached:$write, costPer1MOutCached:$read,
+    contextWindow:1048576, defaultMaxTokens:131072, supportsAttachments:true,
+    canReason:true, supportsMaximumThinking:true, supportsXHighThinking:true,
+    defaultReasoningEffort:"max"
+  }]
+}'
+```
+
+### Other Kimi models
 
 Kimi K3 is served through Moonshot's Anthropic-compatible endpoint (`https://api.moonshot.ai/anthropic`) — the same integration path Moonshot documents for Claude Code — so it gets streaming thinking, tool-call streaming, vision, and reasoning replay out of the box:
 

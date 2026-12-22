@@ -11,9 +11,11 @@ const (
 	VertexAIOpus47        ModelID = "vertexai.claude-opus-4-7"
 	VertexAIOpus48        ModelID = "vertexai.claude-opus-4-8"
 	VertexAIOpus5         ModelID = "vertexai.claude-opus-5"
+	VertexAIOpus56        ModelID = "vertexai.claude-opus-5-6"
 	VertexAIOpus55        ModelID = "vertexai.claude-opus-5-5"
 	VertexAISonnet46      ModelID = "vertexai.claude-sonnet-4-6"
 	VertexAISonnet5       ModelID = "vertexai.claude-sonnet-5"
+	VertexAISonnet56      ModelID = "vertexai.claude-sonnet-5-6"
 	VertexAISonnet55      ModelID = "vertexai.claude-sonnet-5-5"
 	VertexAIHaiku45       ModelID = "vertexai.claude-haiku-4-5"
 	VertexAIHaiku55       ModelID = "vertexai.claude-haiku-5-5"
@@ -142,6 +144,7 @@ var VertexAIAnthropicModels = map[ModelID]Model{
 		SupportsTaskBudget:       AnthropicModels[Claude5Opus].SupportsTaskBudget,
 		SupportsToolSearch:       AnthropicModels[Claude5Opus].SupportsToolSearch,
 	},
+	VertexAIOpus56: vertexClaude56(VertexAIOpus56, AnthropicModels[Claude56Opus]),
 	VertexAIOpus55: {
 		ID:                       VertexAIOpus55,
 		Name:                     "VertexAI: Claude Opus 5.5",
@@ -236,6 +239,7 @@ var VertexAIAnthropicModels = map[ModelID]Model{
 		SupportsTaskBudget:       AnthropicModels[Claude5Sonnet].SupportsTaskBudget,
 		SupportsToolSearch:       AnthropicModels[Claude5Sonnet].SupportsToolSearch,
 	},
+	VertexAISonnet56: vertexClaude56(VertexAISonnet56, AnthropicModels[Claude56Sonnet]),
 	VertexAISonnet55: {
 		ID:                       VertexAISonnet55,
 		Name:                     "VertexAI: Claude Sonnet 5.5",
@@ -293,4 +297,11 @@ var VertexAIAnthropicModels = map[ModelID]Model{
 		RejectsForcedToolChoice:   AnthropicModels[Claude55Haiku].RejectsForcedToolChoice,
 		DefaultReasoningEffort:    AnthropicModels[Claude55Haiku].DefaultReasoningEffort,
 	},
+}
+
+// Vertex uses the same undated identifiers and standard global prices.
+func vertexClaude56(id ModelID, m Model) Model {
+	m.ID, m.Provider = id, ProviderVertexAI
+	m.Name = "VertexAI: " + m.Name
+	return m
 }

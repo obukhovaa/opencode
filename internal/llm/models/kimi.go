@@ -7,6 +7,7 @@ package models
 const (
 	ProviderKimi ModelProvider = "kimi"
 
+	KimiK32Flash        ModelID = "kimi.kimi-k3.2-flash"
 	KimiK31Pro          ModelID = "kimi.kimi-k3.1-pro"
 	KimiK31ProHighspeed ModelID = "kimi.kimi-k3.1-pro-highspeed"
 
@@ -16,6 +17,27 @@ const (
 )
 
 var KimiModels = map[ModelID]Model{
+	// Moonshot's default 5-minute cache writes cost the same as input.
+	// https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart
+	KimiK32Flash: {
+		ID:                       KimiK32Flash,
+		Name:                     "Kimi K3.2 Flash",
+		Provider:                 ProviderKimi,
+		APIModel:                 "kimi-k3.2-flash",
+		CostPer1MIn:              0.30,
+		CostPer1MOut:             1.20,
+		CostPer1MInCached:        0.30,
+		CostPer1MOutCached:       0.006,
+		ContextWindow:            1_048_576,
+		DefaultMaxTokens:         131_072,
+		CanReason:                true,
+		SupportsAdaptiveThinking: true,
+		SupportsMaximumThinking:  true,
+		SupportsXHighThinking:    true,
+		SupportsAttachments:      true,
+		RejectsForcedToolChoice:  true,
+		DefaultReasoningEffort:   ReasoningEffortMax,
+	},
 	// Official USD rates: https://platform.kimi.ai/ (2026-10-25).
 	// Cache creation uses the default 5-minute TTL; cached reads are $0.20
 	// for BOTH variants. Pricing is flat across the full context window.

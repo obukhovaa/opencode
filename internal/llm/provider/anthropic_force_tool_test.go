@@ -65,12 +65,14 @@ func TestPreparedMessages_ForceStructOutput(t *testing.T) {
 	})
 }
 
-// TestPreparedMessages_ForceStructOutputRejectedByModel: Claude Opus 5.5,
-// Claude Sonnet 5.5 and Claude Fable 5.1 answer tool_choice "tool"/"any" with a 400, so the forcing
-// signal must degrade to a normal auto turn on every provider that serves
-// them rather than guarantee a failed request.
+// Models with mandatory thinking can reject a forced tool choice. Keep
+// the normal adaptive turn when the model explicitly disallows forcing.
 func TestPreparedMessages_ForceStructOutputRejectedByModel(t *testing.T) {
 	for _, id := range []models.ModelID{
+		models.Claude56Opus, models.Claude56Sonnet,
+		models.BedrockOpus56, models.BedrockUSOpus56,
+		models.BedrockSonnet56, models.BedrockUSSonnet56, models.BedrockINSonnet56,
+		models.VertexAIOpus56, models.VertexAISonnet56, models.KimiK32Flash,
 		models.Claude55Opus,
 		models.BedrockOpus55,
 		models.BedrockEUOpus55,
