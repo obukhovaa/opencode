@@ -2434,13 +2434,23 @@ func (s *service) ensureStepEntryRow(ctx context.Context, f *Flow, step Step, se
 	return nil
 }
 
+// copySessionMessages copies the parent's whole history and, when the parent
+// was compacted, points the fork at its copy of the summary. Without that the
+// agent's summary filter finds nothing on the fork and sends the full
+// pre-compaction history again: over the window, so every fork of a compacted
+// step fails its first call and compacts on its own.
 func (s *service) copySessionMessages(ctx context.Context, fromSessionID, toSessionID string) error {
+	from, err := s.sessions.Get(ctx, fromSessionID)
+	if err != nil {
+		return fmt.Errorf("reading session %s: %w", fromSessionID, err)
+	}
 	msgs, err := s.messages.List(ctx, fromSessionID)
 	if err != nil {
 		return fmt.Errorf("listing messages from %s: %w", fromSessionID, err)
 	}
+	summaryCopyID := ""
 	for _, msg := range msgs {
-		_, err := s.messages.Create(ctx, toSessionID, message.CreateMessageParams{
+		copied, err := s.messages.Create(ctx, toSessionID, message.CreateMessageParams{
 			Role:  msg.Role,
 			Parts: msg.Parts,
 			Model: msg.Model,
@@ -2449,6 +2459,15 @@ func (s *service) copySessionMessages(ctx context.Context, fromSessionID, toSess
 		if err != nil {
 			return fmt.Errorf("copying message to %s: %w", toSessionID, err)
 		}
+		if from.SummaryMessageID != "" && msg.ID == from.SummaryMessageID {
+			summaryCopyID = copied.ID
+		}
+	}
+	if summaryCopyID == "" {
+		return nil
+	}
+	if _, err := s.sessions.RecordCompaction(ctx, toSessionID, session.CompactionUpdate{SummaryMessageID: summaryCopyID}); err != nil {
+		return fmt.Errorf("recording the copied summary on %s: %w", toSessionID, err)
 	}
 	return nil
 }
