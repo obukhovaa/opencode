@@ -1,5 +1,11 @@
 # OpenCode Development Guide
 
+## Keep the repository independent of customer deployments
+
+Use generic language in source code, user-facing messages, comments, tests, fixtures, examples, documentation and OpenSpec artifacts. Omit customer and internal product names, employee identities, deployment-specific agent IDs, private hosts, registry paths and other business details. Use fictional roles and reserved example domains such as `example.invalid`. Keep deployment values in external configuration. Preserve public dependency names and protocol identifiers required for interoperability.
+
+Before committing, review the entire diff, including generated files and text imported from other branches. Check runtime messages in every supported locale. Describe only confirmed outcomes and never claim that someone was alerted without a notification receipt.
+
 ## Build/Test Commands
 - **Build**: `./scripts/snapshot` (uses goreleaser)
 - **Test**: `go test ./...` (all packages) or `go test ./internal/llm/agent` (single package)

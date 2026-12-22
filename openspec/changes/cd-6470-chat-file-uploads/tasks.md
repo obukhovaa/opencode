@@ -264,19 +264,19 @@
   `messages[].id` and the retry identity, the `undelivered` relay frame and its `messageIds`, the line naming each file and the part-order conversion.
 - [x] 7.2 Update `docs/telemetry.md`: `telemetry.media`, its gate, the fallback, and that redaction
   does not cover media bytes.
-- [x] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the C3 agents use and
+- [x] 7.3 Check, read-only, the `max_allowed_packet` of the MySQL database the deployed agents use and
   record the value in the MR description; flag it if below 64 MiB. On 2026-12-22 both dev and production reported 67,108,864 bytes (64 MiB) for the global and session settings.
 - [x] 7.4 Add `scripts/test/router-inbound-large-body.sh`: a freshly built binary with the bridge on
   accepts a 30 MiB external inbound and answers 413 for 41 MiB.
 - [x] 7.5 Run `make test` and `./scripts/check_hidden_chars.sh`.
 
-## 8. Self-hosted Langfuse media storage (open task, routed by the C3 Chief of Staff)
+## 8. Self-hosted Langfuse media storage (open task, routed by the deployment owner)
 
-- [ ] 8.1 Confirm with AI Platform that media upload is enabled on the self-hosted Langfuse
-  (`langfuse.ai.pianocore.net`): `LANGFUSE_S3_MEDIA_UPLOAD_*` set, the bucket host publicly
+- [ ] 8.1 Confirm with the infrastructure team that media upload is enabled on the self-hosted Langfuse
+  instance with `LANGFUSE_S3_MEDIA_UPLOAD_*` set, the bucket host publicly
   resolvable, which bucket and region (EU), and `LANGFUSE_S3_MEDIA_MAX_CONTENT_LENGTH` of at least
-  20 MiB, the per-message maximum. The implementer does not contact AI Platform; the C3 Chief of Staff routes the question.
-- [ ] 8.2 After 8.1, enable `telemetry.media` for `piano-ai` and `scenario-runner-acp` in their
+  20 MiB, the per-message maximum. The implementer does not contact the infrastructure team; the deployment owner routes the question.
+- [ ] 8.2 After 8.1, enable `telemetry.media` for the selected agents in their
   deployment config (outside this repo).
 
 ## 9. Cross-track alignment
@@ -286,28 +286,28 @@
 - [x] 9.2 Confirm how the orchestrator reports 413 and 429 from `POST /router/inbound` on external
   inbound, and that its forward retry span fits in the 5-minute window of D11; no orchestrator change
   is expected beyond the batch-item passthrough of CD-6518.
-- [x] 9.3 No engine work for the per-chat file budget: Evolution owns and enforces it (CD-6463 D3).
-  Arne set it at 20 MiB in total for all files of one chat, kept as a setting; the engine's
+- [x] 9.3 No engine work for the per-chat file budget: the chat backend owns and enforces it (CD-6463 D3).
+  The budget is 20 MiB in total for all files of one chat, kept as a setting; the engine's
   per-message and memory limits do not refer to it and stay as they are.
 - [x] 9.4 Confirm the `undelivered` relay frame fields (D10), including that `messageIds` carries
-  the batch item ids (`messages[].id`, C3 chat entry ids), with the chat backend track (CD-6463), which renders
-  "Something went wrong. Piano has been alerted.".
+  the batch item ids (`messages[].id`, chat entry ids), with the chat backend track (CD-6463), which renders
+  its own generic delivery failure message.
 - [x] 9.5 Before release, check that the cross-track contract's "Typed text plus files on a pending
-  question" bullet reads word for word the same in CD-6463, CD-6470 and CD-6471 (Arne's decision:
+  question" bullet reads word for word the same in CD-6463, CD-6470 and CD-6471 (agreed rule:
   typed text with files is the answer, files follow it; files without text close the question
   unanswered).
 
 - [ ] 9.6 Rollout prerequisite: c2-agent forwarding batch items with attachments unchanged (CD-6518, c2-agent MR !365) belongs
   to the Chief of Staff's track, which this change neither drives nor implements. Before any chat
   upload setting is switched on, confirm that CD-6518 has landed; until then the settings stay off.
-- [x] 9.7 No engine work for Evolution's sender outcome (design "Sender outcome and the receiver's
+- [x] 9.7 No engine work for the chat backend's sender outcome (design "Sender outcome and the receiver's
   recovery boundary"): the persisted `unconfirmed` outcome, its single budget reservation and the
   no-forward replay are CD-6463's. The engine's retry identities keep their current scopes, its
   inbox recovery (4.4) needs no sender retry, and no durable cross-track receipt is built in v1.
 
 ## 10. Test plan (dev and internal apps only; read-only on client production apps)
 
-- [ ] 10.1 Piano AI page chat on a dev app: send a brand book PDF of 10 to 18 MB, two screenshots
+- [ ] 10.1 Assistant page chat on a dev app: send a brand book PDF of 10 to 18 MB, two screenshots
   (PNG and JPEG) and a price CSV, one message each and then all in one message. The agent reads each
   file; the client sees no engine-written text.
 - [ ] 10.2 Onboarding step chat on a dev app: while the agent waits on a question, send typed text
@@ -325,7 +325,7 @@
 - [ ] 10.6 After CD-6518 has landed, on a dev app: send the same file twice as two chat messages
   (both reach the agent), and retry one send with the same chat entry id (the agent gets it once).
 
-Task 9.4 contract acknowledgement: CD-6463 comment 982133, corrected by comment 982143, confirms `{kind:undelivered, undelivered:{messageIds:[...], reason:flow_input_rejected}}` with batch item ids. Evolution intentionally ignores the reason and renders its existing generic failure copy. This acknowledgement is not a downstream runtime test.
+Task 9.4 contract acknowledgement: CD-6463 comment 982133, corrected by comment 982143, confirms `{kind:undelivered, undelivered:{messageIds:[...], reason:flow_input_rejected}}` with batch item ids. The chat backend intentionally ignores the reason and renders its existing generic failure copy. This acknowledgement is not a downstream runtime test.
 
 Amendment checks: all file-item receipts and delivered-cache checks compare text and attachment digests;
 there is no batch-level receipt. Multi-item delivery preserves ordered per-item attachments and exactly-once

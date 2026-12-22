@@ -23,15 +23,15 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - The inbound route bounds how many large bodies it reads and decodes at once, and the attachment
   bytes it holds in memory until they are stored, delivered or dropped. Past either bound it answers
   429 with `Retry-After`, as it already does when the queue is full.
-- Each batch item carries its sole identity in `messages[].id` (C3's chat entry id), and its own
-  text and attachments. C3 sends every file message as a one-item batch; c2-agent forwards items
+- Each batch item carries its sole identity in `messages[].id` (the client's chat entry id), and its own
+  text and attachments. The chat client sends every file message as a one-item batch; c2-agent forwards items
   unchanged (CD-6518, a separate track). There is no top-level `messageId` or batch-level receipt.
   The engine keys each file-bearing item's retry receipt on its id: within the receiver's existing retry scopes
   (the 5-minute receipt, and the
   stored steering row while the run holds it) the same id is a transport retry and delivers the
   files once, a new id with
   identical text and files is a deliberate resend and is delivered again, and a different file under
-  the same id is a conflict, not a replay. This is the engine's receiver dedup only; Evolution never
+  the same id is a conflict, not a replay. This is the engine's receiver dedup only; the chat backend never
   re-forwards a message whose verdict a crash left `unconfirmed`. Without an id the retry identity is derived from the peer,
   the text and the (type, SHA-256) of the files, as before; a files-only retry inside the window
   stays suppressed even when the agent has asked a newer question. Chat upload settings stay off
@@ -39,7 +39,7 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - A request-bound inbound reply (`questionRequestId`) may carry attachments. A reply for a request
   that has already settled meets that request's receipt: an identical retry is a replay and a
   reply with other text or files is a `reply_conflict`; it never reaches a newer question.
-- Typed text with files counts as the answer (Arne's decision, shared with CD-6463 and CD-6471):
+- Typed text with files counts as the answer (shared with CD-6463 and CD-6471):
   on a pending question the text answers, for a one-item file batch or an in-pod reply with or without `questionRequestId`, and
   in a session flow too, on the request it names or the question the chat shows; text that selects
   no option is recorded as typed, even where the question takes no free text, never as an option
@@ -104,7 +104,7 @@ gaps stop the files on the other paths or hide them from the people who debug th
 - Docs: `docs/bridge.md`, `docs/telemetry.md`.
 - Storage: no migration. Steering payloads and session messages already hold attachment bytes as
   JSON; they now hold larger ones. Flow delivery events hold no attachment bytes.
-- Session history: Evolution's per-chat file budget covers the chats Evolution mediates. History
+- Session history: the chat backend's per-chat file budget covers the chats the chat backend mediates. History
   of chats through the in-pod Slack and Telegram adapters has no per-chat budget and can exceed a
   provider's request limit as files accumulate (design Risks); the engine adds no budget or
   eviction, as already settled.

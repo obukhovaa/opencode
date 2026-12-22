@@ -12,6 +12,7 @@ import (
 )
 
 func TestAttachmentFailureDiagnosticsExcludeInput(t *testing.T) {
+	t.Setenv("OPENCODE_BRIDGE_LOCALE", "")
 	var buf bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
@@ -27,5 +28,22 @@ func TestAttachmentFailureDiagnosticsExcludeInput(t *testing.T) {
 	require.Contains(t, buf.String(), "flow_input_rejected")
 	sends := ad.Sends()
 	require.Len(t, sends, 1)
-	require.Equal(t, inputFailureCopy, sends[0].Text)
+	require.Equal(t, "Could not deliver your message. Please try again.", sends[0].Text)
+}
+
+func TestInputFailureLocale(t *testing.T) {
+	for _, tc := range []struct{ locale, want string }{
+		{"ru", "Не удалось доставить сообщение. Попробуйте ещё раз."},
+		{"unknown", "Could not deliver your message. Please try again."},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			t.Setenv("OPENCODE_BRIDGE_LOCALE", tc.locale)
+			r, ad := newAckRouter(t)
+			in := bridge.Inbound{Peer: bridge.PeerRef{Channel: "slack", Identity: "default", PeerID: "C1"}, Text: "PRIVATE"}
+			r.svc.rejectAcceptedInput(context.Background(), "opaque-session", in)
+			sends := ad.Sends()
+			require.Len(t, sends, 1)
+			require.Equal(t, tc.want, sends[0].Text)
+		})
+	}
 }
