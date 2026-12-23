@@ -32,6 +32,18 @@ import (
 	"github.com/opencode-ai/opencode/internal/session"
 )
 
+// Allow a controller to miss multiple heartbeats before recovering a
+// completed job. Only explicitly configured auto-flow runs wait longer.
+func validateExitGrace(grace time.Duration) error {
+	if grace < 0 {
+		return fmt.Errorf("--flow-exit-grace must be ≥ 0 (got %s)", grace)
+	}
+	if grace > 180*time.Second {
+		return fmt.Errorf("--flow-exit-grace must be ≤ 180s (got %s)", grace)
+	}
+	return nil
+}
+
 var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start the OpenCode HTTP API server",
@@ -369,11 +381,8 @@ Authentication can be enabled by setting the OPENCODE_SERVER_PASSWORD environmen
 			flowRecoverRunning, _ := cmd.Flags().GetBool("flow-recover-running")
 			flowStartDelay, _ := cmd.Flags().GetDuration("flow-start-delay")
 			if flowExit {
-				if flowExitGrace < 0 {
-					return fmt.Errorf("--flow-exit-grace must be ≥ 0 (got %s)", flowExitGrace)
-				}
-				if flowExitGrace > 60*time.Second {
-					return fmt.Errorf("--flow-exit-grace must be ≤ 60s (got %s)", flowExitGrace)
+				if err := validateExitGrace(flowExitGrace); err != nil {
+					return err
 				}
 			}
 			if flowStartDelay < 0 {
@@ -738,7 +747,7 @@ func init() {
 	serveCmd.Flags().String("flow", "", "Auto-start the named flow once the server is healthy (k8s Job entrypoint pattern)")
 	serveCmd.Flags().String("flow-args", "", "Path to a JSON file with flow arguments (e.g. reviewers, ticket IDs)")
 	serveCmd.Flags().Bool("flow-exit", false, "Exit the process when the auto-started flow completes (only honored with --flow)")
-	serveCmd.Flags().Duration("flow-exit-grace", 5*time.Second, "Hold the HTTP server up this long after the auto-flow terminates so an external reconciler (e.g. orchestrator GET /flow/status) can land before shutdown. Capped at 60s. Only honored with --flow-exit. Default 5s.")
+	serveCmd.Flags().Duration("flow-exit-grace", 5*time.Second, "Hold the HTTP server up this long after the auto-flow terminates so an external reconciler (e.g. orchestrator GET /flow/status) can land before shutdown. Capped at 180s. Only honored with --flow-exit. Default 5s.")
 	serveCmd.Flags().Bool("flow-fresh", false, "Discard any existing per-step session state when auto-starting the flow (equivalent to `opencode -F <flow> -D`).")
 	serveCmd.Flags().Bool("flow-recover-running", false, "Treat `running` flow_states rows as crash-recovery work when auto-starting the flow: the process that left them is known to be dead (an orchestrator saw its pod killed), so their steps are resumed instead of replayed (same as `recoverRunning` on POST /flow).")
 	serveCmd.Flags().Duration("flow-start-delay", 0, "Wait this long after the HTTP server is healthy BEFORE auto-starting the flow. Gives external SSE subscribers (e.g. orchestrators) time to connect and start consuming flow.* events from the very first one. Capped at 30s. Default 0 (no extra delay beyond the 250ms boot wait).")
