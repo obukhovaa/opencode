@@ -819,6 +819,111 @@ func TestHeartbeatSchedulerSkipsMediatedAdapters(t *testing.T) {
 	}
 }
 
+func TestHeartbeatAssignedMediatedDaemon(t *testing.T) {
+	for _, channel := range []string{"slack", "mattermost"} {
+		t.Run(channel, func(t *testing.T) {
+			h := newHeartbeatHarness(t)
+			ctx := context.Background()
+			h.peer.Channel = channel
+			h.ad = newStubAdapter(channel, "default")
+			h.svc.adapters = map[string]bridge.Adapter{adapterKey(channel, "default"): mediatedStubAdapter{directStubAdapter{h.ad}}}
+			_, err := h.svc.store.UpsertBinding(ctx, store.Binding{
+				ProjectID: "proj", Channel: channel, IdentityID: "default", PeerID: "D1", SessionID: "S1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.svc.SetRemoteJobID("runtime-1")
+			h.svc.heartbeat.owner = "runtime-1/" + channel + "/default"
+			h.writeAgenda(t, "- Check the example report\n")
+			h.svc.heartbeatTick(ctx)
+			if len(h.sentTexts()) != 0 {
+				t.Fatal("mediated adapter sent a setup reminder")
+			}
+			if got := h.command(t, "on every 30m"); strings.Contains(got, "Scheduled beats do not run") {
+				t.Fatalf("refused assigned daemon: %q", got)
+			}
+			h.svc.heartbeatTick(ctx)
+			if n := h.drain(); n != 1 {
+				t.Fatalf("queued %d scheduled beats", n)
+			}
+			h.svc.heartbeatTick(ctx)
+			if n := h.drain(); n != 0 || len(h.sentTexts()) != 0 {
+				t.Fatal("duplicate beat or visible silent acknowledgement")
+			}
+			row, err := h.svc.store.GetHeartbeat(ctx, "proj", channel, "default", "D1")
+			if err != nil || !row.NextBeatAt.Equal(h.clock.Add(30*time.Minute)) {
+				t.Fatalf("unexpected next beat %v, err %v", row.NextBeatAt, err)
+			}
+		})
+	}
+}
+
+func TestHeartbeatAssignmentIsExact(t *testing.T) {
+	h := newHeartbeatHarness(t)
+	h.svc.SetRemoteJobID("runtime-1")
+	h.svc.adapters[adapterKey("slack", "default")] = mediatedStubAdapter{directStubAdapter{h.ad}}
+	h.writeAgenda(t, "- Check the example report\n")
+	h.command(t, "on")
+	for _, owner := range []string{"", "runtime-2/slack/default", "runtime-1/mattermost/default", "runtime-1/slack/other", "runtime-1/slack/*", "runtime-1/slack/default/extra"} {
+		h.svc.heartbeat.owner = owner
+		h.svc.heartbeatTick(context.Background())
+		if h.drain() != 0 || !h.row(t).NextBeatAt.Equal(h.clock) {
+			t.Fatalf("mismatched assignment %q consumed a slot", owner)
+		}
+	}
+	h.svc.heartbeat.owner = "runtime-1/external/default"
+	if h.svc.assignedHeartbeatOwner(newStubAdapter("external", "default")) {
+		t.Fatal("external relay accepted")
+	}
+	h.svc.heartbeat.owner = "runtime-1/slack/default"
+	h.svc.poolMode = true
+	h.svc.heartbeatTick(context.Background())
+	if h.drain() != 0 {
+		t.Fatal("pool scheduled a heartbeat")
+	}
+	h.svc.poolMode = false
+	h.svc.app.Sessions.(*stubSessions).root = "parent"
+	h.svc.heartbeatTick(context.Background())
+	if h.drain() != 0 {
+		t.Fatal("child session received a heartbeat")
+	}
+}
+
+func TestHeartbeatMediatedOwnerWaitsForIdentityLock(t *testing.T) {
+	h := newHeartbeatHarness(t)
+	ctx := context.Background()
+	h.svc.adapters[adapterKey("slack", "default")] = mediatedStubAdapter{directStubAdapter{h.ad}}
+	h.svc.SetRemoteJobID("runtime-1")
+	h.svc.heartbeat.owner = "runtime-1/slack/default"
+	h.writeAgenda(t, "- Check the example report\n")
+	h.command(t, "on")
+	dir := t.TempDir()
+	first, err := store.NewIdentityLockManager(config.ProviderSQLite, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if _, err := first.Lock(ctx, "proj", "slack", "default"); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.lockMgr, err = store.NewIdentityLockManager(config.ProviderSQLite, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc.heartbeatTick(ctx)
+	if h.drain() != 0 || !h.row(t).NextBeatAt.Equal(h.clock) {
+		t.Fatal("contention must leave the slot due")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.heartbeatTick(ctx)
+	if n := h.drain(); n != 1 {
+		t.Fatalf("got %d beats after handoff", n)
+	}
+}
+
 // TestHeartbeatNowRunsBehindTheCurrentTurn: /heartbeat now sent mid-turn,
 // and the heartbeat tool's now (always called inside the session's own
 // turn), queue the beat behind that turn instead of refusing it.

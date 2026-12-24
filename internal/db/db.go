@@ -30,6 +30,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addSessionCostStmt, err = db.PrepareContext(ctx, addSessionCost); err != nil {
 		return nil, fmt.Errorf("error preparing query AddSessionCost: %w", err)
 	}
+	if q.claimBridgeHeartbeatStmt, err = db.PrepareContext(ctx, claimBridgeHeartbeat); err != nil {
+		return nil, fmt.Errorf("error preparing query ClaimBridgeHeartbeat: %w", err)
+	}
 	if q.claimCronJobForFiringStmt, err = db.PrepareContext(ctx, claimCronJobForFiring); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimCronJobForFiring: %w", err)
 	}
@@ -286,6 +289,11 @@ func (q *Queries) Close() error {
 	if q.addSessionCostStmt != nil {
 		if cerr := q.addSessionCostStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addSessionCostStmt: %w", cerr)
+		}
+	}
+	if q.claimBridgeHeartbeatStmt != nil {
+		if cerr := q.claimBridgeHeartbeatStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing claimBridgeHeartbeatStmt: %w", cerr)
 		}
 	}
 	if q.claimCronJobForFiringStmt != nil {
@@ -734,6 +742,7 @@ type Queries struct {
 	tx                                   *sql.Tx
 	addBridgeAllowlistEntryStmt          *sql.Stmt
 	addSessionCostStmt                   *sql.Stmt
+	claimBridgeHeartbeatStmt             *sql.Stmt
 	claimCronJobForFiringStmt            *sql.Stmt
 	clearStaleFiringStmt                 *sql.Stmt
 	countActiveCronJobsBySessionStmt     *sql.Stmt
@@ -823,6 +832,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                                   tx,
 		addBridgeAllowlistEntryStmt:          q.addBridgeAllowlistEntryStmt,
 		addSessionCostStmt:                   q.addSessionCostStmt,
+		claimBridgeHeartbeatStmt:             q.claimBridgeHeartbeatStmt,
 		claimCronJobForFiringStmt:            q.claimCronJobForFiringStmt,
 		clearStaleFiringStmt:                 q.clearStaleFiringStmt,
 		countActiveCronJobsBySessionStmt:     q.countActiveCronJobsBySessionStmt,

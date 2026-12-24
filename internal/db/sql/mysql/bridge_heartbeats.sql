@@ -31,3 +31,27 @@ ON DUPLICATE KEY UPDATE
     last_error    = VALUES(last_error),
     reminded_at   = VALUES(reminded_at),
     updated_at    = VALUES(updated_at);
+
+-- name: ClaimBridgeHeartbeat :execrows
+UPDATE bridge_heartbeats
+SET next_beat_at = sqlc.narg(next_slot), updated_at = sqlc.arg(now_ms)
+WHERE bridge_heartbeats.project_id = sqlc.arg(project_id)
+  AND bridge_heartbeats.channel = sqlc.arg(channel)
+  AND bridge_heartbeats.identity_id = sqlc.arg(identity_id)
+  AND bridge_heartbeats.peer_id = sqlc.arg(peer_id)
+  AND bridge_heartbeats.state = 'on'
+  AND bridge_heartbeats.next_beat_at = sqlc.narg(due_slot)
+  AND bridge_heartbeats.every_seconds <=> sqlc.narg(every_seconds)
+  AND bridge_heartbeats.window_start <=> sqlc.narg(window_start)
+  AND bridge_heartbeats.window_end <=> sqlc.narg(window_end)
+  AND bridge_heartbeats.weekdays_only = sqlc.arg(weekdays_only)
+  AND bridge_heartbeats.model <=> sqlc.narg(model)
+  AND bridge_heartbeats.agenda_file <=> sqlc.narg(agenda_file)
+  AND EXISTS (
+    SELECT 1 FROM bridge_sessions AS binding
+    WHERE binding.project_id = bridge_heartbeats.project_id
+      AND binding.channel = bridge_heartbeats.channel
+      AND binding.identity_id = bridge_heartbeats.identity_id
+      AND binding.peer_id = bridge_heartbeats.peer_id
+      AND binding.session_id = sqlc.arg(session_id)
+  );

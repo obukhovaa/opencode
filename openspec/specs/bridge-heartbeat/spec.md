@@ -258,20 +258,22 @@ The reminder SHALL reach only conversations this daemon serves: top-level direct
 - **WHEN** `.opencode.json` sets `router.heartbeatReminder: false`
 - **THEN** no reminder is posted, and `/heartbeat` still works
 
-### Requirement: Only the process that owns a bot schedules its beats
+### Requirement: Exactly one daemon schedules a chat's beats
 
-The scheduler SHALL queue beats only for bindings of an adapter that is registered and inbound-active in this process, so the identity lock that admits one such adapter per identity also admits one scheduler per heartbeat. Bindings of a mediated adapter (inbound disabled, which takes no identity lock and may be held by several processes) and of the `external` relay SHALL NOT be scheduled.
+A daemon SHALL schedule an enabled chat only on a registered inbound-active adapter or when explicitly designated for that exact mediated chat identity by its operator. A mediated scheduler SHALL hold the bridge identity lock for its scheduling pass, keep inbound disabled and skip setup reminders. The external relay is ineligible. A scheduled slot MUST be claimed once against the current binding and settings before queueing.
 
-#### Scenario: Mediated daemon
+#### Scenario: Mediated daemon without an assignment
+- **WHEN** a chat enables a schedule on a mediated adapter with no matching assignment
+- **THEN** the response explains the limitation, no scheduled beat runs and a manual beat is still available
 
-**Background for all scenarios in this requirement**
+#### Scenario: One managed daemon with an external listener
+- **WHEN** the configured runtime ID, channel and identity match a mediated Slack or Mattermost adapter in daemon mode and an ordinary bound chat is due
+- **THEN** a successful lock and slot claim queue one beat without opening a platform listener or sending a setup reminder
 
-Turning such a binding's heartbeat on SHALL reply that scheduled beats do not run for it; `/heartbeat now` SHALL still run a beat.
-
-**Example**
-
-- **WHEN** a daemon's only bot is mediated by the orchestrator and a peer runs `/heartbeat on`
-- **THEN** the reply says scheduled beats do not run for this chat, and no scheduled beat is ever queued for it
+#### Scenario: Handoff and contention
+- **WHEN** another process holds the identity lock, or the slot, binding or settings have changed
+- **THEN** the losing scheduler queues no beat and leaves the winning state intact
+- **AND** a later pass can claim a still-due slot after the lock is released
 
 ### Requirement: Heartbeats exist only in daemon mode
 

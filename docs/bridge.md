@@ -410,7 +410,7 @@ Any non-command message is forwarded as a prompt.
 
 ## Heartbeat
 
-In daemon mode a chat can give its agent a heartbeat: on a schedule the bridge wakes the bound session, the agent works through its agenda file (`HEARTBEAT.md`), and only what is new is posted, under a plain-text `Heartbeat started at HH:MMZ and ran` header (no emoji). Off per chat until `/heartbeat on`; beats run only for bots this process serves inbound (not `"inbound": "disabled"`). Commands, scheduling rules, the setup reminder and `router.heartbeatReminder`: [Cron and heartbeat](./cron-and-heartbeat.md#heartbeat).
+In daemon mode a chat can give its agent a heartbeat: on a schedule the bridge wakes the bound session, the agent works through its agenda file (`HEARTBEAT.md`), and only what is new is posted, under a plain-text `Heartbeat started at HH:MMZ and ran` header (no emoji). Each chat opts in with `/heartbeat on`. Direct adapters own scheduling by default. A mediated Slack or Mattermost identity can [delegate scheduling to one daemon](./cron-and-heartbeat.md#scheduling-behind-an-orchestrator). Commands, scheduling rules, the setup reminder and `router.heartbeatReminder`: [Cron and heartbeat](./cron-and-heartbeat.md#heartbeat).
 
 ## In-process agent tool: `router_send`
 

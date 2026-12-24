@@ -167,6 +167,31 @@ func (s *sqliteStore) PutHeartbeat(ctx context.Context, h Heartbeat) error {
 	return errWithContext("PutHeartbeat", bindingKey(h.ProjectID, h.Channel, h.IdentityID, h.PeerID), err)
 }
 
+func (s *sqliteStore) ClaimHeartbeat(ctx context.Context, h Heartbeat, sessionID string, next time.Time) (bool, error) {
+	c := h.columns()
+	var weekdays int64
+	if c.weekdaysOnly {
+		weekdays = 1
+	}
+	n, err := s.queries.ClaimBridgeHeartbeat(ctx, db.ClaimBridgeHeartbeatParams{
+		ProjectID:    h.ProjectID,
+		Channel:      h.Channel,
+		IdentityID:   h.IdentityID,
+		PeerID:       h.PeerID,
+		SessionID:    nullString(sessionID),
+		NextSlot:     nullInt64(unixMilli(next)),
+		DueSlot:      c.nextBeatAt,
+		EverySeconds: c.everySeconds,
+		WindowStart:  c.windowStart,
+		WindowEnd:    c.windowEnd,
+		WeekdaysOnly: weekdays,
+		Model:        c.model,
+		AgendaFile:   c.agendaFile,
+		NowMs:        time.Now().UnixMilli(),
+	})
+	return n == 1, errWithContext("ClaimHeartbeat", bindingKey(h.ProjectID, h.Channel, h.IdentityID, h.PeerID), err)
+}
+
 func (s *sqliteStore) ListHeartbeats(ctx context.Context, projectID string) ([]Heartbeat, error) {
 	rows, err := s.queries.ListBridgeHeartbeats(ctx, projectID)
 	if err != nil {
@@ -244,6 +269,28 @@ func (s *mysqlStore) PutHeartbeat(ctx context.Context, h Heartbeat) error {
 		UpdatedAt:    time.Now().UnixMilli(),
 	})
 	return errWithContext("PutHeartbeat", bindingKey(h.ProjectID, h.Channel, h.IdentityID, h.PeerID), err)
+}
+
+func (s *mysqlStore) ClaimHeartbeat(ctx context.Context, h Heartbeat, sessionID string, next time.Time) (bool, error) {
+	c := h.columns()
+
+	n, err := s.queries.ClaimBridgeHeartbeat(ctx, mysqldb.ClaimBridgeHeartbeatParams{
+		ProjectID:    h.ProjectID,
+		Channel:      h.Channel,
+		IdentityID:   h.IdentityID,
+		PeerID:       h.PeerID,
+		SessionID:    nullString(sessionID),
+		NextSlot:     nullInt64(unixMilli(next)),
+		DueSlot:      c.nextBeatAt,
+		EverySeconds: nullInt32(c.everySeconds),
+		WindowStart:  nullInt32(c.windowStart),
+		WindowEnd:    nullInt32(c.windowEnd),
+		WeekdaysOnly: c.weekdaysOnly,
+		Model:        c.model,
+		AgendaFile:   c.agendaFile,
+		NowMs:        time.Now().UnixMilli(),
+	})
+	return n == 1, errWithContext("ClaimHeartbeat", bindingKey(h.ProjectID, h.Channel, h.IdentityID, h.PeerID), err)
 }
 
 func (s *mysqlStore) ListHeartbeats(ctx context.Context, projectID string) ([]Heartbeat, error) {

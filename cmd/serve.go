@@ -256,19 +256,20 @@ Authentication can be enabled by setting the OPENCODE_SERVER_PASSWORD environmen
 			}
 
 			s, err := bridgesvc.New(bridgesvc.Dependencies{
-				App:             application,
-				DB:              conn,
-				ProviderType:    cfg.SessionProvider.Type,
-				ProjectID:       db.GetProjectID(cwd),
-				DataDir:         cfg.Data.Directory,
-				RouterCfg:       cfg.Router,
-				RemoteRegistrar: registrar,
-				RemoteSelfHost:  selfHost,
-				RemoteSelfPort:  selfPort,
-				RemoteJobID:     remoteJobID,
-				RemoteProjectID: remoteProj,
-				PoolMode:        poolMode,
-				Heartbeat:       daemonMode,
+				App:                    application,
+				DB:                     conn,
+				ProviderType:           cfg.SessionProvider.Type,
+				ProjectID:              db.GetProjectID(cwd),
+				DataDir:                cfg.Data.Directory,
+				RouterCfg:              cfg.Router,
+				RemoteRegistrar:        registrar,
+				RemoteSelfHost:         selfHost,
+				RemoteSelfPort:         selfPort,
+				RemoteJobID:            remoteJobID,
+				RemoteProjectID:        remoteProj,
+				PoolMode:               poolMode,
+				Heartbeat:              daemonMode,
+				MediatedHeartbeatOwner: os.Getenv("OPENCODE_MEDIATED_HEARTBEAT_OWNER"),
 			})
 			if err != nil {
 				logging.Error("Bridge orchestrator init failed", "error", err)

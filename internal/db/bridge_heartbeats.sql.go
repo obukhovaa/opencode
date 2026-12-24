@@ -10,6 +10,71 @@ import (
 	"database/sql"
 )
 
+const claimBridgeHeartbeat = `-- name: ClaimBridgeHeartbeat :execrows
+UPDATE bridge_heartbeats
+SET next_beat_at = ?1, updated_at = ?2
+WHERE bridge_heartbeats.project_id = ?3
+  AND bridge_heartbeats.channel = ?4
+  AND bridge_heartbeats.identity_id = ?5
+  AND bridge_heartbeats.peer_id = ?6
+  AND bridge_heartbeats.state = 'on'
+  AND bridge_heartbeats.next_beat_at = ?7
+  AND bridge_heartbeats.every_seconds IS ?8
+  AND bridge_heartbeats.window_start IS ?9
+  AND bridge_heartbeats.window_end IS ?10
+  AND bridge_heartbeats.weekdays_only = ?11
+  AND bridge_heartbeats.model IS ?12
+  AND bridge_heartbeats.agenda_file IS ?13
+  AND EXISTS (
+    SELECT 1 FROM bridge_sessions AS binding
+    WHERE binding.project_id = bridge_heartbeats.project_id
+      AND binding.channel = bridge_heartbeats.channel
+      AND binding.identity_id = bridge_heartbeats.identity_id
+      AND binding.peer_id = bridge_heartbeats.peer_id
+      AND binding.session_id = ?14
+  )
+`
+
+type ClaimBridgeHeartbeatParams struct {
+	NextSlot     sql.NullInt64  `json:"next_slot"`
+	NowMs        int64          `json:"now_ms"`
+	ProjectID    string         `json:"project_id"`
+	Channel      string         `json:"channel"`
+	IdentityID   string         `json:"identity_id"`
+	PeerID       string         `json:"peer_id"`
+	DueSlot      sql.NullInt64  `json:"due_slot"`
+	EverySeconds sql.NullInt64  `json:"every_seconds"`
+	WindowStart  sql.NullInt64  `json:"window_start"`
+	WindowEnd    sql.NullInt64  `json:"window_end"`
+	WeekdaysOnly int64          `json:"weekdays_only"`
+	Model        sql.NullString `json:"model"`
+	AgendaFile   sql.NullString `json:"agenda_file"`
+	SessionID    sql.NullString `json:"session_id"`
+}
+
+func (q *Queries) ClaimBridgeHeartbeat(ctx context.Context, arg ClaimBridgeHeartbeatParams) (int64, error) {
+	result, err := q.exec(ctx, q.claimBridgeHeartbeatStmt, claimBridgeHeartbeat,
+		arg.NextSlot,
+		arg.NowMs,
+		arg.ProjectID,
+		arg.Channel,
+		arg.IdentityID,
+		arg.PeerID,
+		arg.DueSlot,
+		arg.EverySeconds,
+		arg.WindowStart,
+		arg.WindowEnd,
+		arg.WeekdaysOnly,
+		arg.Model,
+		arg.AgendaFile,
+		arg.SessionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getBridgeHeartbeat = `-- name: GetBridgeHeartbeat :one
 SELECT project_id, channel, identity_id, peer_id, state, every_seconds, window_start, window_end, weekdays_only, model, agenda_file, next_beat_at, last_beat_at, last_status, last_error, reminded_at, updated_at
 FROM bridge_heartbeats

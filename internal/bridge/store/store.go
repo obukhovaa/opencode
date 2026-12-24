@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
 	"github.com/opencode-ai/opencode/internal/config"
@@ -155,6 +156,10 @@ type Store interface {
 	// PutHeartbeat writes the whole heartbeat row for its binding key,
 	// creating it when absent.
 	PutHeartbeat(ctx context.Context, h Heartbeat) error
+
+	// ClaimHeartbeat advances an enabled slot only if its settings, deadline
+	// and current session still match the scheduler's snapshot.
+	ClaimHeartbeat(ctx context.Context, h Heartbeat, sessionID string, next time.Time) (bool, error)
 
 	// ListHeartbeats returns every heartbeat row of a project.
 	ListHeartbeats(ctx context.Context, projectID string) ([]Heartbeat, error)
