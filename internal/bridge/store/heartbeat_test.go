@@ -65,3 +65,52 @@ func heartbeatRoundTrip(t *testing.T, s Store) {
 		t.Fatalf("other project sees %d rows", len(other))
 	}
 }
+
+func TestHeartbeatSlotClaim(t *testing.T) {
+	s, _ := newTestStore(t)
+	heartbeatSlotClaim(t, s)
+}
+
+// Exercise both the default NULL values and explicit settings on each backend.
+func heartbeatSlotClaim(t *testing.T, s Store) {
+	t.Helper()
+	ctx := context.Background()
+	h := Heartbeat{ProjectID: "proj", Channel: "mattermost", IdentityID: "default", PeerID: "peer-1"}
+	h.State = heartbeat.StateOn
+	h.NextBeatAt = time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	if _, err := s.UpsertBinding(ctx, Binding{ProjectID: h.ProjectID, Channel: h.Channel, IdentityID: h.IdentityID, PeerID: h.PeerID, SessionID: "S1"}); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(row Heartbeat, sessionID string, want bool) {
+		t.Helper()
+		claimed, err := s.ClaimHeartbeat(ctx, row, sessionID, row.NextBeatAt.Add(time.Hour))
+		if err != nil || claimed != want {
+			t.Fatalf("claim = %t, %v; want %t", claimed, err, want)
+		}
+	}
+	if err := s.PutHeartbeat(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	claim(h, "other", false)
+	claim(h, "S1", true)
+	claim(h, "S1", false)
+	h.NextBeatAt = h.NextBeatAt.Add(time.Hour)
+	stale := h
+	h.Every = 30 * time.Minute
+	h.AgendaFile = "reports.md"
+	h.Window = &heartbeat.Window{Start: 180, End: 1250}
+	h.WeekdaysOnly = true
+	h.Model = "test-model"
+	if err := s.PutHeartbeat(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	claim(stale, "S1", false)
+	claim(h, "S1", true)
+	h.NextBeatAt = h.NextBeatAt.Add(time.Hour)
+	off := h
+	off.State = heartbeat.StateOff
+	if err := s.PutHeartbeat(ctx, off); err != nil {
+		t.Fatal(err)
+	}
+	claim(h, "S1", false)
+}

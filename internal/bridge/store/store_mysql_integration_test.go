@@ -237,3 +237,37 @@ func TestMySQLListSessionIDsByChannel(t *testing.T) {
 		t.Errorf("telegram sessions = %v, want none", none)
 	}
 }
+
+func TestMySQLHeartbeatSlotClaim(t *testing.T) {
+	s, _ := newMySQLTestStore(t)
+	heartbeatSlotClaim(t, s)
+}
+
+func TestMySQLHeartbeatIdentityHandoff(t *testing.T) {
+	_, conn := newMySQLTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	acquire := func() IdentityLockManager {
+		t.Helper()
+		mgr, err := NewIdentityLockManager(config.ProviderMySQL, "", conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mgr.Close() })
+		return mgr
+	}
+	first, second := acquire(), acquire()
+	lock, err := first.Lock(ctx, "proj", "mattermost", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = second.Lock(ctx, "proj", "mattermost", "default"); !errors.Is(err, ErrIdentityLocked) {
+		t.Fatalf("second scheduler unexpectedly admitted: %v", err)
+	}
+	if err = lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = second.Lock(ctx, "proj", "mattermost", "default"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -88,8 +88,22 @@ On a schedule the chat bridge wakes the bound session with a heartbeat turn; the
 ### Requirements
 
 - **Daemon mode**: `opencode serve` without `--flow` or `--pool-mode`. Flow runners and pool pods have no scheduler.
-- **An inbound-active bot.** Scheduled beats and the reminder run only for chats of an adapter this process serves inbound (it holds the bot's connection and identity lock). A bot with `"inbound": "disabled"` (inbound mediated by an orchestrator) and the `external` channel get neither; `/heartbeat on` there says so, and `/heartbeat now` still runs a beat.
+- **A scheduling owner.** Direct adapters own the bot connection and the identity lock. A managed Slack or Mattermost daemon can be selected explicitly as described below. An unassigned mediated adapter and the external relay only support manual beats where the command is available.
 - **An agenda file** (default `HEARTBEAT.md` in the working directory). A missing file, or one with only headings, empty list items or checkboxes, rules, code fences and one-line HTML comments, skips the beat without a model call. Keep it on a persistent volume where the working directory is wiped on redeploy.
+
+### Scheduling behind an orchestrator
+
+When the orchestrator receives platform messages, keep the adapter's `inbound` set to `"disabled"`. Assign the resident daemon by setting `OPENCODE_MEDIATED_HEARTBEAT_OWNER` to the exact runtime ID, channel and identity separated by slashes. For example, for a daemon with `OPENCODE_BRIDGE_JOB_ID=runtime-1` and Mattermost identity `default`, set:
+
+```sh
+export OPENCODE_MEDIATED_HEARTBEAT_OWNER=runtime-1/mattermost/default
+```
+
+Use the runtime ID stamped by your orchestrator. Each process accepts one exact assignment. An unset, mismatched or incomplete assignment leaves mediated scheduling off. Pool and flow runners cannot schedule beats. The daemon keeps outbound posting available and opens no platform listener. Weekly setup reminders remain exclusive to direct connections.
+
+Before enabling an assignment, check existing schedules and agenda paths. An enabled binding can have an overdue slot from a previous deployment. The scheduler takes the project, channel and identity lock before processing due beats. Contention leaves them due for a later pass. A conditional database update claims each slot against its original settings and session before queueing. Allow room in the MySQL pool for a lock connection alongside normal queries. SQLite deployments sharing a database must share its data directory.
+
+To stop one chat, use `/heartbeat off`. To withdraw the assignment, remove the variable and restart the daemon. This preserves chat settings and manual `/heartbeat now` support.
 
 ### Turning it on
 

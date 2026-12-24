@@ -229,6 +229,10 @@ type Dependencies struct {
 	// mode: flow runners and pool pods also run the bridge, but a
 	// heartbeat there would run the default agent on a flow's session.
 	Heartbeat bool
+
+	// MediatedHeartbeatOwner selects one daemon runtime ID, channel and
+	// identity to schedule while its inbound listener lives elsewhere.
+	MediatedHeartbeatOwner string
 }
 
 // New constructs a Service from the given dependencies. It does NOT start
@@ -274,8 +278,12 @@ func New(deps Dependencies) (*Service, error) {
 		poolMode:        deps.PoolMode,
 	}
 	svc.remoteJobID.Store(deps.RemoteJobID)
-	if deps.Heartbeat {
-		svc.heartbeat = &heartbeatState{reminded: map[string]bool{}, agents: map[string]agent.Service{}}
+	if deps.Heartbeat && !deps.PoolMode {
+		svc.heartbeat = &heartbeatState{
+			owner:    deps.MediatedHeartbeatOwner,
+			reminded: map[string]bool{},
+			agents:   map[string]agent.Service{},
+		}
 	}
 	mode, ok := bridge.NormalizeToolUpdateVerbosity(deps.RouterCfg.ToolUpdateVerbosity)
 	if !ok {

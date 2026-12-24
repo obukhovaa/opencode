@@ -12,6 +12,7 @@ import (
 type Querier interface {
 	AddBridgeAllowlistEntry(ctx context.Context, arg AddBridgeAllowlistEntryParams) (sql.Result, error)
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
+	ClaimBridgeHeartbeat(ctx context.Context, arg ClaimBridgeHeartbeatParams) (int64, error)
 	// Atomically marks a cron job as firing only if it is still due. Returns the
 	// number of rows affected; 0 means another worker already claimed it or the
 	// row's next_run_at moved into the future.

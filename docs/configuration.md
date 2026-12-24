@@ -173,6 +173,7 @@ Provider credentials (`ANTHROPIC_API_KEY`, `VERTEXAI_PROJECT`, `AWS_REGION`, …
 | `OPENCODE_DISABLE_CLAUDE_SKILLS` | `false` | Disable `.claude/skills/` discovery |
 | `OPENCODE_DISABLE_CRON` | | Disable cron scheduling entirely ([guide](cron-and-heartbeat.md)) |
 | `RUN_AS_DAEMON` | | `true` enables daemon provider policy and authenticated [idle restart leases](server.md#idle-daemon-restart) |
+| `OPENCODE_MEDIATED_HEARTBEAT_OWNER` | unset | Select a single managed daemon for [scheduled chat checks](./cron-and-heartbeat.md#scheduling-behind-an-orchestrator). Format `<OPENCODE_BRIDGE_JOB_ID>/<slack or mattermost>/<identity>`. |
 | `OPENCODE_DAEMON_PROVIDER` | `bedrock` | One inference provider for the daemon, either `bedrock` or `kimi` |
 
 ### Daemon inference

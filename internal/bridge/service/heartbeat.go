@@ -33,12 +33,8 @@ import (
 // (see dispatch.go) and reports the outcome back through
 // recordHeartbeatOutcome.
 //
-// Only identities whose adapter is registered in THIS process and owns
-// the bot's platform connection are scheduled (see servesHeartbeats):
-// the identity lock that guarantees one such adapter per identity across
-// processes therefore also guarantees one scheduler per heartbeat. A
-// mediated adapter (inbound disabled) takes no lock, so several processes
-// can hold it at once; none of them schedules its beats.
+// Direct adapters already own their identity lock. A designated mediated
+// daemon takes it for the scheduling pass, without starting a listener.
 
 var (
 	// heartbeatTickInterval is how often the scheduler looks for due beats.
@@ -59,7 +55,8 @@ const heartbeatPreemptedReason = "preempted by a message"
 
 // heartbeatState is the Service's heartbeat bookkeeping.
 type heartbeatState struct {
-	mu sync.Mutex
+	owner string // exact runtime-id/channel/identity, empty by default
+	mu    sync.Mutex
 	// reminded records identities whose setup reminder pass already ran
 	// in this process, keyed by adapterKey.
 	reminded map[string]bool
@@ -73,11 +70,9 @@ func (s *Service) HeartbeatsEnabled() bool {
 	return s.heartbeat != nil
 }
 
-// servesHeartbeats reports whether this process schedules beats and posts
-// the setup reminder for the chats of adapter a: a chat platform adapter
-// (not the external relay) that is inbound-active, i.e. owns the bot's
-// own connection and its identity lock (see RegisterAdapter).
-func servesHeartbeats(a bridge.Adapter) bool {
+// directHeartbeatOwner also controls setup reminders. A scheduler-only
+// assignment must never enable those reminders on shared bindings.
+func directHeartbeatOwner(a bridge.Adapter) bool {
 	if a == nil || a.Channel() == "external" {
 		return false
 	}
@@ -85,6 +80,29 @@ func servesHeartbeats(a bridge.Adapter) bool {
 		return false
 	}
 	return true
+}
+
+// Only an exact assignment can turn on a mediated scheduler. One environment
+// may be shared by several daemon identities and by short-lived workers.
+func (s *Service) assignedHeartbeatOwner(a bridge.Adapter) bool {
+	if s.heartbeat == nil || s.poolMode || a == nil || (a.Channel() != "mattermost" && a.Channel() != "slack") {
+		return false
+	}
+	id := s.RemoteJobID()
+	return id != "" && a.Identity() != "" && strings.Count(s.heartbeat.owner, "/") == 2 &&
+		s.heartbeat.owner == id+"/"+a.Channel()+"/"+a.Identity()
+}
+
+// A failed election defers this identity until the next pass. It must not
+// prevent normal chat delivery or another adapter's scheduled turns.
+func (s *Service) lockHeartbeatOwner(ctx context.Context, a bridge.Adapter) store.LockHandle {
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	lock, err := s.lockMgr.Lock(lockCtx, s.projectID, a.Channel(), a.Identity())
+	if err != nil && !errors.Is(err, store.ErrIdentityLocked) {
+		logging.Warn("bridge: heartbeat identity lock unavailable", "err", err)
+	}
+	return lock
 }
 
 // runHeartbeats is the scheduler loop.
@@ -113,6 +131,9 @@ func (s *Service) runHeartbeats(ctx context.Context) {
 // firing. A session bound to several chats gets one beat per slot: once
 // one of its rows has used the slot, its other due rows move on with it.
 func (s *Service) heartbeatTick(ctx context.Context) {
+	if s.heartbeat == nil || s.poolMode {
+		return
+	}
 	now := heartbeatNow().UTC()
 	s.remindNewIdentities(ctx, now)
 
@@ -122,15 +143,36 @@ func (s *Service) heartbeatTick(ctx context.Context) {
 		return
 	}
 	beaten := map[string]bool{}
+	// Only one identity can be selected. Bound the pass so a dedicated
+	// MySQL lock connection cannot starve the store on a small pool.
+	var tried bool
+	var ownerLock store.LockHandle
 	for _, row := range rows {
-		if row.State != heartbeat.StateOn || !servesHeartbeats(s.Adapter(row.Channel, row.IdentityID)) {
+		if row.State != heartbeat.StateOn || row.NextBeatAt.After(now) {
 			continue
+		}
+		adapter := s.Adapter(row.Channel, row.IdentityID)
+		mediated := !directHeartbeatOwner(adapter)
+		if mediated {
+			if !s.assignedHeartbeatOwner(adapter) {
+				continue
+			}
+			if !tried {
+				tried = true
+				ownerLock = s.lockHeartbeatOwner(ctx, adapter)
+				if ownerLock != nil {
+					defer ownerLock.Release()
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, heartbeatTickInterval)
+					defer cancel()
+				}
+			}
+			if ownerLock == nil {
+				continue
+			}
 		}
 		if row.NextBeatAt.IsZero() {
 			s.rescheduleHeartbeat(ctx, row, heartbeat.NextBeat(now, row.Settings))
-			continue
-		}
-		if row.NextBeatAt.After(now) {
 			continue
 		}
 		if !heartbeat.InWindow(now, row.Settings) {
@@ -139,6 +181,9 @@ func (s *Service) heartbeatTick(ctx context.Context) {
 		}
 		binding, err := s.store.GetBinding(ctx, s.projectID, row.Channel, row.IdentityID, row.PeerID)
 		if err != nil || binding.SessionID == "" {
+			continue
+		}
+		if mediated && !s.rootChatSession(ctx, binding.SessionID, false) {
 			continue
 		}
 		if beaten[binding.SessionID] {
@@ -171,7 +216,7 @@ func (s *Service) updateHeartbeat(ctx context.Context, snapshot store.Heartbeat,
 	case err != nil:
 		return false, err
 	}
-	if !cur.Settings.Equal(snapshot.Settings) {
+	if !cur.Settings.Equal(snapshot.Settings) || !cur.NextBeatAt.Equal(snapshot.NextBeatAt) {
 		return false, nil
 	}
 	set(&cur)
@@ -232,6 +277,17 @@ func (s *Service) fireHeartbeat(ctx context.Context, row store.Heartbeat, bindin
 	next := row.NextBeatAt
 	if !manual {
 		next = nextSlot(now, row.Settings)
+		// The identity lock may have changed hands since ListHeartbeats.
+		// Claim the exact slot and binding before a notification or model turn.
+		claimed, err := s.store.ClaimHeartbeat(ctx, row, binding.SessionID, next)
+		if err != nil {
+			logging.Warn("bridge: heartbeat claim failed", "peer", row.PeerID, "err", err)
+			return false, "could not save the schedule"
+		}
+		if !claimed {
+			return false, "the heartbeat changed meanwhile; not firing"
+		}
+		row.NextBeatAt = next
 	}
 	agenda := row.EffectiveAgendaFile()
 	if empty, why := agendaEmpty(agenda); empty {
@@ -240,9 +296,6 @@ func (s *Service) fireHeartbeat(ctx context.Context, row store.Heartbeat, bindin
 			// Notify when scheduled beats start being skipped for this
 			// reason, not on every skip.
 			notify = !manual && !(h.LastStatus == heartbeat.OutcomeSkipped && h.LastError == why)
-			if !manual {
-				h.NextBeatAt = next
-			}
 			h.LastBeatAt, h.LastStatus, h.LastError = now, heartbeat.OutcomeSkipped, why
 		})
 		switch {
@@ -255,16 +308,6 @@ func (s *Service) fireHeartbeat(ctx context.Context, row store.Heartbeat, bindin
 		}
 		logging.Info("bridge: heartbeat skipped", "session", binding.SessionID, "reason", why)
 		return true, "skipped: " + why
-	}
-	if !manual {
-		ok, err := s.updateHeartbeat(ctx, row, func(h *store.Heartbeat) { h.NextBeatAt = next })
-		if err != nil {
-			logging.Warn("bridge: heartbeat write failed; not firing", "peer", row.PeerID, "err", err)
-			return false, "could not save the schedule"
-		}
-		if !ok {
-			return false, "the heartbeat changed meanwhile; not firing"
-		}
 	}
 	queued = true
 	disp.pushInbound(bridge.Inbound{
@@ -383,7 +426,7 @@ func (s *Service) remindNewIdentities(ctx context.Context, now time.Time) {
 		s.heartbeat.reminded[adapterKey(channel, identity)] = true
 		s.heartbeat.mu.Unlock()
 		direct, ok := a.(bridge.DirectPeerChecker)
-		if done || !ok || !servesHeartbeats(a) {
+		if done || !ok || !directHeartbeatOwner(a) {
 			continue
 		}
 		bindings, err := s.store.ListBindingsByIdentity(ctx, s.projectID, channel, identity)
@@ -411,7 +454,7 @@ func (s *Service) remindNewIdentities(ctx context.Context, now time.Time) {
 // agent lacks the heartbeat tool or is still loading its tools, so the caller
 // leaves the adapter unmarked and a later tick decides.
 func (s *Service) remindBinding(ctx context.Context, direct bridge.DirectPeerChecker, b store.Binding, now time.Time) (deferred bool) {
-	if b.SessionID == "" || strings.Contains(b.PeerID, "|") || !s.remindableSession(ctx, b.SessionID) {
+	if b.SessionID == "" || strings.Contains(b.PeerID, "|") || !s.rootChatSession(ctx, b.SessionID, true) {
 		return false
 	}
 	if has, known := s.heartbeatToolState(ctx, b.SessionID); !known || !has {
@@ -446,16 +489,14 @@ func (s *Service) remindBinding(ctx context.Context, direct bridge.DirectPeerChe
 	return false
 }
 
-// remindableSession reports whether a bound session is a daemon
-// conversation the setup reminder is for: it has messages, it is not a
-// flow step's or subagent's session (whose root is another session), and
-// no interactive flow step owns it.
-func (s *Service) remindableSession(ctx context.Context, sessionID string) bool {
+// A managed scheduler shares storage with other workers. Exclude flow
+// steps and subagents. Only setup reminders require prior conversation.
+func (s *Service) rootChatSession(ctx context.Context, sessionID string, requireMessages bool) bool {
 	if s.app == nil || s.app.Sessions == nil {
 		return false
 	}
 	sess, err := s.app.Sessions.Get(ctx, sessionID)
-	if err != nil || sess.MessageCount == 0 {
+	if err != nil || requireMessages && sess.MessageCount == 0 {
 		return false
 	}
 	if sess.RootSessionID != "" && sess.RootSessionID != sess.ID {
@@ -641,8 +682,9 @@ func (s *Service) applyHeartbeat(ctx context.Context, peer bridge.PeerRef, cmd h
 			if empty, why := agendaEmpty(row.EffectiveAgendaFile()); empty {
 				notes = append(notes, fmt.Sprintf("Beats are skipped until the agenda has something in it (%s).", why))
 			}
-			if !servesHeartbeats(s.Adapter(peer.Channel, peer.Identity)) {
-				notes = append(notes, "Scheduled beats do not run for this chat: this process does not own the bot's connection (its inbound is mediated), and only the owner schedules beats. /heartbeat now still works.")
+			adapter := s.Adapter(peer.Channel, peer.Identity)
+			if !directHeartbeatOwner(adapter) && !s.assignedHeartbeatOwner(adapter) {
+				notes = append(notes, "Scheduled beats do not run for this chat on this process. /heartbeat now still works.")
 			}
 		}
 	}
