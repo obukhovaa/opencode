@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines what happens when an MCP server answers a tool call with a task instead of a result (the `io.modelcontextprotocol/tasks` extension): how the task is followed and stopped, and how its result reaches the calling session in every runtime mode, across input requests, forgotten tasks and process restarts.
+Defines what happens when an MCP server answers a tool call with a task instead of a result (the `io.modelcontextprotocol/tasks` extension): how the task is followed and stopped, and how its result reaches the calling session in every runtime mode, across input requests, error answers, forgotten tasks and process restarts.
 
 ## ADDED Requirements
 
@@ -22,8 +22,27 @@ When a `tools/call` to a server whose tasks extension is in use is answered with
 
 #### Scenario: Task already terminal
 
-- **WHEN** the task in the answer already has status `completed`
+- **WHEN** the task in the answer already has status `completed` and carries no result
 - **THEN** the client fetches its result with one `tasks/get` and returns it as the tool result, without an acknowledgement
+
+### Requirement: Task results are read by status
+
+Results of `tasks/get`, `tasks/update` and `tasks/cancel` SHALL be dispatched on the task's `status` and SHALL be accepted with `resultType` `complete`, `task` or absent. A task answer or a poll result that is terminal and carries its `result` or `error` inline SHALL be used as it is, with no further request for it.
+
+#### Scenario: Poll result typed as a task
+
+- **WHEN** `tasks/get` returns `status: "completed"` with `resultType: "task"` and an inline result
+- **THEN** the report carries that result, exactly as for `resultType: "complete"`
+
+#### Scenario: Inline result in the task answer
+
+- **WHEN** a `tools/call` is answered with `resultType: "task"`, status `completed` and the tool result inline
+- **THEN** that result is returned as the tool result and no `tasks/get` is sent
+
+#### Scenario: Inline error in the task answer
+
+- **WHEN** a `tools/call` is answered with `resultType: "task"`, status `failed` and an inline `error`
+- **THEN** the tool result is an error stating that code and message, and no `tasks/get` is sent
 
 ### Requirement: A task answer outside the extension is an invalid response
 
@@ -36,7 +55,7 @@ A result with `resultType: "task"` on a request that did not declare the tasks e
 
 ### Requirement: A followed task is polled within bounds
 
-The client SHALL poll `tasks/get` under the connection identity of the call that created the task, at the interval the server last gave, clamped to between 1 and 60 seconds, and every 5 seconds when the server gives none. Each poll SHALL be bounded to 30 seconds. A poll that fails in transport SHALL be retried with a backoff of at most 60 seconds. The client SHALL NOT depend on `notifications/tasks`.
+The client SHALL poll `tasks/get` under the connection identity of the call that created the task, at the interval the server last gave, clamped to between 1 second and 10 minutes, and every 5 seconds when the server gives none. Each poll SHALL be bounded to 30 seconds. A poll that fails in transport SHALL be retried with a backoff of at most 60 seconds. The client SHALL NOT depend on `notifications/tasks`.
 
 #### Scenario: Fast interval
 
@@ -45,8 +64,13 @@ The client SHALL poll `tasks/get` under the connection identity of the call that
 
 #### Scenario: Slow interval
 
-- **WHEN** a task carries `pollIntervalMs: 600000`
-- **THEN** the client polls once a minute
+- **WHEN** a task carries `pollIntervalMs: 300000`
+- **THEN** the client polls every five minutes, not sooner
+
+#### Scenario: Interval above the ceiling
+
+- **WHEN** a task carries `pollIntervalMs: 3600000`
+- **THEN** the client polls every ten minutes
 
 #### Scenario: Interval changes
 
@@ -57,6 +81,30 @@ The client SHALL poll `tasks/get` under the connection identity of the call that
 
 - **WHEN** three polls fail to connect and the fourth succeeds
 - **THEN** the task is still followed and no report was delivered for the failures
+
+### Requirement: An error answer to a poll backs off or ends the task
+
+A `tasks/get` answered with `-32603`, `-32025`, HTTP 429 or HTTP 5xx SHALL be retried with the transport backoff. A `tasks/get` answered three times in a row with `-32021`, `-32601`, `-32022`, HTTP 401, HTTP 403 or any other JSON-RPC error except `-32602` SHALL end the task with a failed report that names the code.
+
+#### Scenario: Rate limited
+
+- **WHEN** two polls are answered with HTTP 429 and the third with `working`
+- **THEN** the task is still followed and the polls after a 429 were spaced by the backoff
+
+#### Scenario: Extension withdrawn
+
+- **WHEN** three consecutive polls are answered with `-32021`
+- **THEN** the session gets one failed report naming `-32021` and no further poll is sent
+
+#### Scenario: Method no longer offered
+
+- **WHEN** three consecutive polls on a 2026-07-28 HTTP connection are answered with status 404
+- **THEN** the session gets one failed report saying the server no longer offers the method, and the client stays pooled
+
+#### Scenario: Credentials rejected
+
+- **WHEN** three consecutive polls are answered with HTTP 403
+- **THEN** the session gets one failed report naming the status
 
 ### Requirement: A terminal task delivers one report
 
@@ -93,7 +141,7 @@ While a task runs, its latest remote status and status message SHALL be shown by
 
 ### Requirement: Stopping a task asks the server to cancel it
 
-Stopping the background task SHALL send `tasks/cancel` once, bounded to 10 seconds, stop polling, and deliver a killed report whether or not the server acknowledged. A result the server produces afterwards SHALL NOT be delivered. Deleting the owning session SHALL stop its tasks the same way, without a report.
+Stopping the background task SHALL end the local task at once and stop polling. Its follower SHALL then send `tasks/cancel` once, bounded to 10 seconds, and deliver a killed report that says whether the server confirmed. A result the server produces afterwards SHALL NOT be delivered. Deleting the owning session SHALL stop its tasks the same way, without a report.
 
 #### Scenario: Stop while working
 
@@ -109,6 +157,11 @@ Stopping the background task SHALL send `tasks/cancel` once, bounded to 10 secon
 
 - **WHEN** the task completes on the server while it is being stopped
 - **THEN** exactly one report is delivered
+
+#### Scenario: Stop from a chat command
+
+- **WHEN** a chat peer sends `/stop` while two remote tasks of the session are `working`
+- **THEN** the command is answered without waiting for the server, and each task's `tasks/cancel` and killed report follow
 
 ### Requirement: Interactive runs continue and are resumed by the report
 
@@ -131,7 +184,7 @@ In an interactive run (the TUI, an API session, a chat turn) the acknowledgement
 
 ### Requirement: Non-interactive runs wait for the report
 
-In a non-interactive run (a headless prompt, an ACP prompt, a flow step) a pending remote task SHALL hold the run open like any pending background task: the run waits for the report, continues with it and cannot return successfully while the task is pending. Only the run's own deadline bounds the wait.
+In a non-interactive run (a headless prompt, an ACP prompt, a flow step) a pending remote task SHALL hold the run open like any pending background task: the run waits for the report, continues with it and cannot return successfully while the task is pending. Only the run's own deadline bounds the wait. A report of a task that such a run created SHALL never start a turn by itself.
 
 #### Scenario: Headless prompt
 
@@ -148,6 +201,12 @@ In a non-interactive run (a headless prompt, an ACP prompt, a flow step) a pendi
 - **WHEN** the run's deadline passes while the task is pending
 - **THEN** the wait-timeout note lists the task with its kind `mcp`, and the run does not claim the task succeeded
 
+#### Scenario: ACP session between prompts
+
+- **GIVEN** an ACP prompt whose deadline passed while its remote task was pending
+- **WHEN** the task completes while no prompt is in flight
+- **THEN** the report is written, no run starts, and the next prompt's first model request contains the report
+
 ### Requirement: A flow step's task ends with the step
 
 A remote task started under a flow step SHALL never start a turn by itself. When the step's run ends with the task still pending, the client SHALL send `tasks/cancel` and deliver a failed report that names the end of the step.
@@ -159,7 +218,7 @@ A remote task started under a flow step SHALL never start a turn by itself. When
 
 ### Requirement: A subagent's call waits for the task
 
-A call made in a session that has a parent session SHALL NOT be acknowledged. The client SHALL follow the task inside the call and return its final result as the tool result, within the server's per-call timeout. On that timeout the client SHALL send `tasks/cancel` and return the timeout error. The task SHALL be listed and stoppable from the parent session meanwhile.
+A call made in a session that has a parent session SHALL NOT be acknowledged. The client SHALL follow the task inside the call and return its final result as the tool result, within the server's per-call timeout. When that timeout passes or the call is cancelled, the client SHALL send `tasks/cancel` and return the error. The task SHALL be listed and stoppable from the parent session meanwhile.
 
 #### Scenario: Subagent receives the final result
 
@@ -170,6 +229,11 @@ A call made in a session that has a parent session SHALL NOT be acknowledged. Th
 
 - **WHEN** the task is still `working` when the server's per-call timeout elapses
 - **THEN** the call returns the timeout error and the server receives `tasks/cancel`
+
+#### Scenario: Call cancelled
+
+- **WHEN** the parent session's run is aborted while the subagent's call follows a task
+- **THEN** the call ends with the cancellation and the server receives `tasks/cancel`
 
 ### Requirement: A chat-bound session is woken through the bridge
 
@@ -201,17 +265,22 @@ When a task reports `input_required`, the client SHALL answer each outstanding `
 
 ### Requirement: A task the server forgot ends as failed
 
-When `tasks/get` answers `-32602` for a followed task, the client SHALL keep polling for 5 minutes and then deliver a failed report saying the server no longer knows the task and its result cannot be retrieved. When the task's `ttlMs` has elapsed since its creation, the report SHALL be delivered at the first such answer.
+When `tasks/get` answers `-32602` for a followed task, the client SHALL keep polling for 5 minutes and then deliver a failed report saying the server no longer knows the task and its result cannot be retrieved. When the task's latest `ttlMs`, counted from the moment the client received the task answer, has elapsed, the report SHALL be delivered at the first such answer.
 
 #### Scenario: Forgotten before its time to live
 
-- **WHEN** the server answers `-32602` for a task created one minute ago with `ttlMs` of one hour, and keeps doing so
+- **WHEN** the server answers `-32602` for a task received one minute ago with `ttlMs` of one hour, and keeps doing so
 - **THEN** the failed report is delivered five minutes after the first such answer
 
 #### Scenario: Expired
 
 - **WHEN** the server answers `-32602` after the task's `ttlMs` has elapsed
 - **THEN** the failed report is delivered at once and says the task expired
+
+#### Scenario: Time to live changed
+
+- **WHEN** a poll result carries a longer `ttlMs` than the task answer did, and the server answers `-32602` after the first value elapsed and before the second
+- **THEN** the task is not treated as expired
 
 #### Scenario: Known again
 
@@ -229,7 +298,7 @@ When `tasks/get` answers `-32602` for a followed task, the client SHALL keep pol
 
 ### Requirement: A followed task survives a restart
 
-The client SHALL store a record of each followed task before it returns the acknowledgement and SHALL remove it when the report is delivered. After a restart the task SHALL be followed again and its report delivered exactly once, also when two processes share the store.
+The client SHALL store a record of each followed task before it returns the acknowledgement. The report and the record's delivered mark SHALL commit together, and the record SHALL be removed afterwards. After a restart the task SHALL be followed again and its report delivered exactly once, also when two processes share the store and when a process stops right after the report.
 
 #### Scenario: Process restarts while a task runs
 
@@ -246,38 +315,78 @@ The client SHALL store a record of each followed task before it returns the ackn
 - **WHEN** two processes share one store and one of them follows a task
 - **THEN** the other does not poll it and no second report is written
 
+#### Scenario: Process stops right after the report
+
+- **WHEN** the process stops after the report committed and before the record was removed
+- **THEN** the next process that owns the record removes it, sends no `tasks/get` and writes no second report
+
 ### Requirement: A stored task is taken over only by a process that serves its session
 
-A stored task whose follower stopped SHALL be taken over by a process that starts a run on a session under the task's root session, that holds the chat identity the root session is bound to, or — in a SQLite store — that holds the data directory's follower lock, which one long-lived process holds at a time. A process started for one headless prompt SHALL take over only its own session's tasks. A task with a live follower SHALL NOT be taken over.
+A stored task whose follower stopped SHALL be taken over only by a process that serves its root session: one that starts a run under it; the long-lived process with the runtime id the record stores; the holder of the lock of a chat identity the session is bound to; or, for a record without a runtime id whose session has no chat binding, the holder of the store's follower lock. A task with a live follower SHALL NOT be taken over.
 
 #### Scenario: Chat daemon restarts
 
 - **WHEN** a daemon restarts and holds the chat identity of a session with a stored task
 - **THEN** it follows the task again without waiting for a message in that chat
 
+#### Scenario: Mediated daemon restarts
+
+- **GIVEN** a daemon whose chat adapter receives messages through an orchestrator and takes no identity lock
+- **WHEN** it restarts with the runtime id its stored tasks carry
+- **THEN** it follows those tasks again without waiting for a message, and a report wakes the bound session through its dispatcher
+
+#### Scenario: External relay daemon restarts
+
+- **WHEN** a daemon that serves sessions bound to `external` peers restarts with the runtime id its stored tasks carry
+- **THEN** it follows those tasks again and the relay receives the wake turn's reply
+
 #### Scenario: Session continued later
 
 - **WHEN** a session with a stored task is prompted again in a new process
 - **THEN** that process follows the task from the start of the run
+
+#### Scenario: Unrelated process
+
+- **WHEN** a process that shares a MySQL store has another runtime id and serves neither the task's session nor its chat identity
+- **THEN** it does not follow the task
+
+#### Scenario: Headless one-shot process
+
+- **WHEN** a process started for one headless prompt shares a store with pending tasks of other sessions
+- **THEN** it takes over only the tasks of the session it runs
+
+### Requirement: Sessions without a chat binding are served by the holder of the follower lock
+
+The follower lock SHALL be a file lock in the data directory on a SQLite store and a named lock per project on a MySQL store. At most one process SHALL hold it, and never a pool process or a process started for one headless prompt. Its holder SHALL take over only records that store no runtime id and whose root session is bound to no chat peer.
 
 #### Scenario: TUI restarted on a SQLite store
 
 - **WHEN** the TUI is started again in a workspace whose SQLite store holds a pending task of a session that is not opened
 - **THEN** the TUI, holding the follower lock, follows the task and its report resumes that session
 
-#### Scenario: Unrelated process
+#### Scenario: Server on a MySQL store restarts with an idle API session
 
-- **WHEN** a process that shares a MySQL store serves neither the task's session nor its chat identity
-- **THEN** it does not follow the task
+- **WHEN** a server process on a MySQL store restarts while a session created through its API has a stored task and no chat binding
+- **THEN** the server, holding the project's follower lock, follows the task and its report starts a turn on that session
+
+#### Scenario: TUI next to a chat daemon
+
+- **WHEN** a TUI holds the follower lock of a store that also holds a stored task of a session bound to a chat peer
+- **THEN** the TUI does not take that task over
 
 ### Requirement: A task that cannot be followed again ends with a report
 
-A stored task that was started under a flow step, or under credentials that exist only for one run, SHALL NOT be followed after a restart: the process that next serves its session SHALL end it with one failed report that says the process restarted while the task ran and names the server and the remote task id. Any stored task whose follow limit passed with no live follower SHALL be ended the same way by any process sharing the store, without starting a turn.
+A stored task that was started under a flow step, or under credentials or job-argument headers that exist only for one run, SHALL NOT be followed after a restart: the process that next serves its session SHALL end it with one failed report that says the process restarted while the task ran and names the server and the remote task id. Any stored task whose follow limit passed with no live follower SHALL be ended the same way by any process sharing the store, without starting a turn.
 
 #### Scenario: Flow step task after a restart
 
 - **WHEN** a pool process restarts mid-step and the step's session is run again
 - **THEN** the session gets one failed report for the earlier task and no `tasks/get` is sent for it
+
+#### Scenario: Call that carried a job-argument header
+
+- **WHEN** a task was created by a call that carried a header mapped from a job argument, and the process restarts
+- **THEN** the session gets one failed report for the task and no `tasks/get` is sent under other headers
 
 #### Scenario: Nobody serves the session again
 
@@ -300,7 +409,7 @@ A running remote task SHALL NOT count as work that prevents a daemon from being 
 
 ### Requirement: The stored record holds no secret
 
-The stored record SHALL hold the server name, the remote task id, the owning and root session, the tool name and the non-secret identity inputs of the call (session label, chat peer id, message author id). It SHALL hold no header value taken from the configuration, the environment or a run. Reports and error texts SHALL be redacted like a synchronous tool result.
+The stored record SHALL hold the server name, the remote task id, the owning and root session, the tool name, the runtime id of the storing process and the non-secret identity inputs of the call (session label, chat peer id, message author id). It SHALL hold no header value taken from the configuration, the environment or a run, and no job-argument value. Reports and error texts SHALL be redacted like a synchronous tool result.
 
 #### Scenario: Authorization header
 

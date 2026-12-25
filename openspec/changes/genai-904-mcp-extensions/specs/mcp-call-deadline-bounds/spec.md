@@ -69,3 +69,9 @@ A discovery probe that gets no answer SHALL use at most a third of `mcpInitTimeo
 - **GIVEN** a server already known to be pre-2026
 - **WHEN** a client is connected for it under another connection identity
 - **THEN** no probe is sent and the whole deadline is available to `Initialize`
+
+#### Scenario: Probe answered with a server error
+
+- **GIVEN** an HTTP server that answers the discovery probe with status 500 after 2 seconds
+- **WHEN** an agent invokes one of its tools for the first time
+- **THEN** `Initialize` is sent at once and has the rest of `mcpInitTimeout`, counted from the start of the connect

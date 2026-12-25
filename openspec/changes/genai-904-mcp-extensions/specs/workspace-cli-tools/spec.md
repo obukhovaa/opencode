@@ -73,3 +73,50 @@ When a 2026-07-28 `tools/call` declares the tasks extension and its process has 
 
 - **WHEN** a task's process exceeds the call's timeout
 - **THEN** `tasks/get` reports `completed` with the same error result a synchronous call returns on timeout
+
+### Requirement: `opencode tools serve` cancels a call that has not become a task
+
+A `notifications/cancelled` that names a `tools/call` which `tools serve` is still running inside the 10 second window SHALL stop that call's process group; no result SHALL be sent for the call and no task SHALL be created. Once a task was returned for a call, only `tasks/cancel` SHALL stop it.
+
+#### Scenario: Cancelled inside the window
+
+- **WHEN** a declaring client sends `notifications/cancelled` for a call three seconds after it sent the call
+- **THEN** the call's process group is stopped, the client receives no result and no task for that request id, and `tasks/get` knows no task for it
+
+#### Scenario: Cancellation of a call the SDK serves
+
+- **WHEN** a client that does not declare the tasks extension cancels its call
+- **THEN** the cancellation is handled as before this change
+
+### Requirement: `opencode tools serve` answers task requests with the extension's errors
+
+`tasks/get`, `tasks/update` and `tasks/cancel` SHALL be answered with `-32602` for an unknown task id and with `-32021` when the request does not declare the tasks extension. A request that `tools serve` answers itself SHALL be rejected with `-32022`, listing the supported versions, when its protocol version is not one of them.
+
+#### Scenario: Unknown task
+
+- **WHEN** a declaring client sends `tasks/get` with an id no task has
+- **THEN** the answer is error `-32602`
+
+#### Scenario: Request without the declaration
+
+- **WHEN** a client sends `tasks/get` for an existing task without declaring the tasks extension
+- **THEN** the answer is error `-32021` and the task is unchanged
+
+#### Scenario: Unsupported version
+
+- **WHEN** a `skills/list` request carries a protocol version `tools serve` does not support
+- **THEN** the answer is error `-32022` with the supported versions
+
+### Requirement: `opencode tools serve` gives a task an unguessable id and a lifetime
+
+A task id SHALL carry at least 128 random bits. A task's `ttlMs` SHALL be `null` while its call runs and, once the call ended, the time from the task's creation to ten minutes after that end.
+
+#### Scenario: Task id
+
+- **WHEN** two long calls are answered with tasks
+- **THEN** each task id encodes at least 128 random bits and neither can be derived from the other
+
+#### Scenario: Time to live
+
+- **WHEN** a task's call ended four minutes after the task was created
+- **THEN** `tasks/get` reports `ttlMs` of fourteen minutes, and reported `null` while the call ran
