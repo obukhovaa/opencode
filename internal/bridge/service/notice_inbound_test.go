@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/permission"
 )
 
 const noticeText = "Automatic notice: the person opened the settings page. Context only."
@@ -275,6 +276,45 @@ func TestHeldNoticeNeverAnswersASecondQuestion(t *testing.T) {
 	svc.dispatchInbound(context.Background(), typedInbound("Reject"))
 	wantAnswer(t, ans2, "Reject")
 	waitBuffered(t, r, "S1", 1)
+}
+
+func TestHeldNoticeReachesTheDispatcherOfANonInteractiveSession(t *testing.T) {
+	svc, r, _, _ := newInboxTestService(t, false)
+	svc.app.Permissions = permission.NewPermissionService()
+	d := newBareDispatch(svc, "S1")
+	svc.dispatchMu.Lock()
+	svc.dispatchers["S1"] = d
+	svc.dispatchMu.Unlock()
+	errCh, ansCh, req := askAsync(t, svc)
+	r.handleNewRequest(context.Background(), req)
+
+	svc.dispatchInbound(context.Background(), noticeInbound(noticeText))
+
+	noAnswerYet(t, errCh, ansCh)
+	if !noticeQuestionPending(svc, req.ID) {
+		t.Fatal("the notice settled the question")
+	}
+	if n := len(d.inbound); n != 0 {
+		t.Fatalf("the notice reached the dispatcher (%d queued) while the question was pending", n)
+	}
+	if n := r.bufferedLen("S1"); n != 0 {
+		t.Fatalf("the notice was buffered (%d queued) for a session that is not interactive", n)
+	}
+
+	svc.dispatchInbound(context.Background(), typedInbound("Approve"))
+
+	wantAnswer(t, ansCh, "Approve")
+	select {
+	case got := <-d.inbound:
+		if got.Source != bridge.InboundSourceNotice || got.Text != noticeText {
+			t.Fatalf("dispatched %+v, want the held notice with its text unchanged", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the held notice never reached the dispatcher")
+	}
+	if n := len(d.inbound); n != 0 {
+		t.Fatalf("%d more inbound dispatched, want only the notice", n)
+	}
 }
 
 func TestNoticeWithoutQuestionIsOrdinaryInput(t *testing.T) {
