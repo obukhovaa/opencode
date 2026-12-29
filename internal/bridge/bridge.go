@@ -232,6 +232,14 @@ const (
 	// InboundSourceAppMention is an @-mention of the bot in a channel. Like
 	// a plain message, a typed answer via mention IS acknowledged.
 	InboundSourceAppMention = "appmention"
+	// InboundSourceNotice is automatic context the sending client produced,
+	// not words a person typed (a screen-change notice, for example). It is
+	// never a question's answer: the router skips every question-reply path
+	// for it, whatever its text or QuestionRequestID holds, keeps it out of
+	// the buffer a new question is answered from, and holds it while a
+	// question is pending until that question is settled. The source is
+	// named by the caller and never inferred from the text.
+	InboundSourceNotice = "notice"
 )
 
 // AnswerWasAcknowledgedByTransport reports whether the transport that
@@ -246,7 +254,8 @@ func (in Inbound) AnswerWasAcknowledgedByTransport() bool {
 	case InboundSourceModal, InboundSourceMessage, InboundSourceAppMention:
 		return false
 	default:
-		// InboundSourceButton and any unknown/empty value.
+		// InboundSourceButton, InboundSourceNotice (never an answer, so
+		// nothing to acknowledge) and any unknown/empty value.
 		return true
 	}
 }

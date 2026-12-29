@@ -65,7 +65,7 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 
 	// Slash-command interception happens before session resolution: the
 	// command may not be tied to a session (e.g. /help has no agent run).
-	if in.BatchSize == 0 && len(in.Attachments) == 0 && in.Text != "" && in.Text[0] == '/' {
+	if in.BatchSize == 0 && len(in.Attachments) == 0 && in.Text != "" && in.Text[0] == '/' && in.Source != bridge.InboundSourceNotice {
 		in.Command, in.CommandArgs = splitChatCommand(in.Text)
 		if reply := s.handleChatCommand(ctx, in); !reply.IsEmpty() {
 			s.replyToPeerWithHint(ctx, in.Peer, reply)
@@ -91,7 +91,9 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 		}
 		in.AttachmentDelivered = s.attachmentDelivery(binding.SessionID, in)
 	}
-	if s.routeRequestQuestionReply(ctx, binding.SessionID, in) {
+	// A notice is never a question's answer, whatever its request id or text
+	// holds, so it skips every question-reply route (cd-6560).
+	if in.Source != bridge.InboundSourceNotice && s.routeRequestQuestionReply(ctx, binding.SessionID, in) {
 		in.AttachmentReservation = nil
 		return
 	}
@@ -107,12 +109,29 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 		return
 	}
 
-	if _, active := s.conversationFlow(ctx, binding.SessionID); active {
-		if s.tryFlowQuestionReply(ctx, binding.SessionID, in) {
+	// While a question is open the notice waits for it to be settled, then
+	// takes the ordinary input path below (holdNotice, deliverNotice).
+	if in.Source == bridge.InboundSourceNotice && s.questionRouter != nil &&
+		s.questionRouter.holdNotice(binding.SessionID, in) {
+		in.AttachmentReservation = nil
+		return
+	}
+	s.routeOrdinaryInput(ctx, binding.SessionID, &in)
+}
+
+// routeOrdinaryInput routes plain input that is not a command, a batch or a
+// request-bound reply: a pending question's answer, flow steering, the
+// interactive step's buffer, or the session's dispatcher. A notice skips the
+// answer routes and takes the rest. It clears in.AttachmentReservation
+// when it takes over the attachments.
+func (s *Service) routeOrdinaryInput(ctx context.Context, sessionID string, in *bridge.Inbound) {
+	notice := in.Source == bridge.InboundSourceNotice
+	if _, active := s.conversationFlow(ctx, sessionID); active {
+		if !notice && s.tryFlowQuestionReply(ctx, sessionID, *in) {
 			in.AttachmentReservation = nil
 			return
 		}
-		if s.routeSessionFlowInput(ctx, binding.SessionID, in) {
+		if s.routeSessionFlowInput(ctx, sessionID, *in) {
 			return
 		}
 	}
@@ -120,7 +139,7 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 	// inbound as the answer rather than feeding it to the agent as a new
 	// prompt. The question router replies via question.Service.Reply,
 	// unblocking the agent's Ask() call in-process.
-	if s.questionRouter != nil && s.questionRouter.TryHandleQuestionReply(ctx, binding.SessionID, in) {
+	if !notice && s.questionRouter != nil && s.questionRouter.TryHandleQuestionReply(ctx, sessionID, *in) {
 		in.AttachmentReservation = nil
 		return
 	}
@@ -140,11 +159,11 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 	// flow engine (flow.Service.runStep), so this branch is inert for
 	// daemon agents and non-flow bridge chat.
 	if s.questionRouter != nil && s.app != nil && s.app.Permissions != nil &&
-		s.app.Permissions.IsInteractiveSession(binding.SessionID) {
-		s.questionRouter.BufferInbound(ctx, binding.SessionID, in)
+		s.app.Permissions.IsInteractiveSession(sessionID) {
+		s.questionRouter.BufferInbound(ctx, sessionID, *in)
 		in.AttachmentReservation = nil
 		logging.Info("bridge: buffered inbound for interactive session (no pending question)",
-			"session", binding.SessionID, "peer", in.Peer.PeerID)
+			"session", sessionID, "peer", in.Peer.PeerID)
 		return
 	}
 
@@ -152,24 +171,24 @@ func (s *Service) dispatchInbound(ctx context.Context, in bridge.Inbound) {
 	// buffered above. Reaching the dispatcher here means no live step owns
 	// the session (e.g. the container restarted mid-step), and the default
 	// agent would run on it and orphan the reply.
-	if s.poolMode && !s.admittedSession(binding.SessionID) {
+	if s.poolMode && !s.admittedSession(sessionID) {
 		logging.Warn("bridge: dropping inbound for a session no live interactive step owns",
-			"session", binding.SessionID, "peer", in.Peer.PeerID)
+			"session", sessionID, "peer", in.Peer.PeerID)
 		return
 	}
 
 	// For multi-peer sessions, prepend the attribution envelope so the
 	// agent knows which reviewer spoke. Lookup once per inbound — the
 	// peerCount drives both the envelope decision and the fan-out cardinality.
-	peerCount, err := s.peerCountForSession(ctx, binding.SessionID)
+	peerCount, err := s.peerCountForSession(ctx, sessionID)
 	if err != nil {
-		logging.Warn("bridge: peerCount lookup", "session", binding.SessionID, "reason", "binding_lookup_failed")
+		logging.Warn("bridge: peerCount lookup", "session", sessionID, "reason", "binding_lookup_failed")
 		peerCount = 1
 	}
 	in.Text = PrependAttributionIfMultiPeer(in.Peer, in.Text, peerCount)
 
-	disp := s.dispatcherFor(binding.SessionID)
-	disp.pushInbound(in)
+	disp := s.dispatcherFor(sessionID)
+	disp.pushInbound(*in)
 	in.AttachmentReservation = nil
 	// A human message never waits silently behind a heartbeat: the beat
 	// in flight, if any, is cancelled (bridge-heartbeat).
