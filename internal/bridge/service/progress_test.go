@@ -950,10 +950,10 @@ func TestDispatch_ProgressCard_RelayGetsStructuredState(t *testing.T) {
 	}
 }
 
-// TestDeliverProgress_RelayFailureFallsBackToFailureLines: when the relay
-// rejects a progress state, that flush's failures still reach it as text,
-// so a failed call surfaces even on a relay that cannot take progress.
-func TestDeliverProgress_RelayFailureFallsBackToFailureLines(t *testing.T) {
+// TestDeliverProgress_RejectedStateSendsNoFailureText: when the relay
+// rejects a progress state, that flush's failure line is not sent as text
+// either. The next state, which counts it, carries it.
+func TestDeliverProgress_RejectedStateSendsNoFailureText(t *testing.T) {
 	svc, _, _ := newProgressTestSvc(t, &bridge.Config{ToolUpdatesEnabled: true})
 	relay := &relayerStubAdapter{stubAdapter: *newStubAdapter("external", "relay"), progressErr: errors.New("400")}
 	svc.adapters[adapterKey("external", "relay")] = relay
@@ -969,8 +969,8 @@ func TestDeliverProgress_RelayFailureFallsBackToFailureLines(t *testing.T) {
 	if states, sids := relay.States(); len(states) != 1 || sids[0] != "S1" {
 		t.Errorf("relay states = %+v (sessions %v); want the one rejected state for S1", states, sids)
 	}
-	if rs := relay.Sends(); len(rs) != 1 || rs[0].Text != line {
-		t.Errorf("relay text sends = %+v; want exactly [%q]", rs, line)
+	if rs := relay.Sends(); len(rs) != 0 {
+		t.Errorf("relay text sends = %+v; want none", rs)
 	}
 }
 

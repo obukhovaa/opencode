@@ -387,6 +387,8 @@ Both edges of the cycle must be marked (verify → implement AND implement → v
   prompt: "Summarize the result and any remaining verification issues."
 ```
 
+**Re-entry while the step still runs.** A `cycle: true` rule that reaches a step whose earlier pass is still running (it runs beside the step that routes back) stops that pass and starts a new one with the next `${step.iteration}`. The stopped pass follows no rule or fallback, so do not hang required work on a rule that fires only at `${step.iteration} == 1` of such a step. See "Re-entering a running step" in `docs/flows.md`.
+
 **When NOT to use `cycle: true`**:
 - Self-loops (step routes to itself) — already exempt from the guard.
 - Postpone routes (`postpone: true`) — bypass by design.

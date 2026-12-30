@@ -203,6 +203,9 @@ func (a *Adapter) errDisabled() error {
 // withheld-attachment (metadata-only) send is still Delivered: true as
 // long as the POST itself succeeds; that's by design, not a partial
 // failure.
+//
+// out.ToolHeader is not relayed: the consumer shows the text to an end
+// user, and tool names are internal.
 func (a *Adapter) Send(ctx context.Context, out bridge.Outbound) bridge.SendResult {
 	if a.disabled {
 		return bridge.SendResult{Err: a.errDisabled()}
@@ -326,7 +329,8 @@ var _ bridge.ProgressRelayer = (*Adapter)(nil)
 // SendProgress implements bridge.ProgressRelayer. Builds a "progress"
 // relay frame carrying one state of the run's progress card, so the
 // relay's consumer can show what the run is doing instead of a bare
-// waiting indicator.
+// waiting indicator. The reason of a failed call is a fixed text: the real
+// one quotes the tool's raw error, which is not for the consumer's end user.
 func (a *Adapter) SendProgress(ctx context.Context, peer bridge.PeerRef, p bridge.RunProgress) error {
 	if a.disabled {
 		return a.errDisabled()
@@ -338,6 +342,10 @@ func (a *Adapter) SendProgress(ctx context.Context, peer bridge.PeerRef, p bridg
 			"identity", a.identityID)
 	}
 
+	reason := ""
+	if p.LastFailedTool != "" || p.LastFailureReason != "" {
+		reason = relayToolFailureReason
+	}
 	frame := relayFrame{
 		JobID:     a.currentJobID(),
 		Peer:      peer,
@@ -351,7 +359,7 @@ func (a *Adapter) SendProgress(ctx context.Context, peer bridge.PeerRef, p bridg
 			CurrentTool:            p.CurrentTool,
 			CurrentToolDescription: p.CurrentToolDescription,
 			LastFailedTool:         p.LastFailedTool,
-			LastFailureReason:      p.LastFailureReason,
+			LastFailureReason:      reason,
 			ElapsedMs:              p.Elapsed.Milliseconds(),
 		},
 		TS: nowUnixMilli(),

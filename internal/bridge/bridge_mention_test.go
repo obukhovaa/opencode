@@ -75,3 +75,25 @@ func TestPrependMentionIfMissing(t *testing.T) {
 		})
 	}
 }
+
+func TestPrependToolHeader(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		header string
+		text   string
+		want   string
+	}{
+		{"no header passes text through", "", "All done.", "All done."},
+		{"header on its own line", "⌛ bash", "Listing files.", "⌛ bash\nListing files."},
+		{"attachment-only message", "⌛ bash", "", "⌛ bash\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := PrependToolHeader(tc.header, tc.text); got != tc.want {
+				t.Errorf("got %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}

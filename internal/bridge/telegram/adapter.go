@@ -882,7 +882,7 @@ func (a *Adapter) Send(ctx context.Context, out bridge.Outbound) bridge.SendResu
 		return bridge.SendResult{Err: err}
 	}
 
-	text := bridge.PrependMentionIfMissing(out.Mention, out.Text)
+	text := bridge.PrependMentionIfMissing(out.Mention, bridge.PrependToolHeader(out.ToolHeader, out.Text))
 
 	// Attachments first so the chat-surface ordering matches the agent's
 	// intent: file then trailing prose. Per the TS impl, attachments use

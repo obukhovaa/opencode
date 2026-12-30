@@ -28,9 +28,9 @@ func AttributionEnvelope(peer bridge.PeerRef, text string) string {
 // attributionPattern matches the envelope produced by AttributionEnvelope.
 // The capture groups are: 1 = mention/peer, 2 = channel, 3 = body. The
 // `?:` operator is required when stripping — see StripAttribution. Channels
-// are restricted to the three supported platforms so unrelated `[ via ]:`
+// are restricted to the supported ones so unrelated `[ via ]:`
 // idioms don't get clobbered by a stray match.
-var attributionPattern = regexp.MustCompile(`^\[([^\]]+) via (telegram|slack|mattermost)\]:\s*`)
+var attributionPattern = regexp.MustCompile(`^\[([^\]]+) via (telegram|slack|mattermost|external)\]:\s*`)
 
 // StripAttribution removes a leading attribution envelope from text. Used
 // by the prompt-builder to scrub echoed envelopes from outbound agent text

@@ -2,11 +2,17 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/opencode-ai/opencode/internal/bridge"
+	"github.com/opencode-ai/opencode/internal/bridge/external"
 	"github.com/opencode-ai/opencode/internal/question"
 )
 
@@ -232,5 +238,57 @@ func TestReplyToPeerSetsIsAckOnlyForAnswerAck(t *testing.T) {
 			t.Errorf("reply %d: sessionId on context = (%q, had=%v); want (\"S1\", true)",
 				i, got, ad.gotHadSession[i])
 		}
+	}
+}
+
+// TestIntermediateText_ExternalPeerGetsNoToolNames drives the relay of an
+// intermediate message to a Slack peer and an external peer of one session,
+// with the real external adapter: Slack gets the tool header, the relay
+// frame carries the agent's text alone.
+func TestIntermediateText_ExternalPeerGetsNoToolNames(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		frames []string
+	)
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		frames = append(frames, string(body))
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(relay.Close)
+
+	svc, d, msgs, ed := newIntermediateTestSvc(t, &bridge.Config{ToolUpdatesEnabled: false})
+	ext, err := external.New(external.Identity{ID: "relay", RelayBaseURL: relay.URL, RelayCredential: "test-credential"}, external.Options{})
+	if err != nil {
+		t.Fatalf("external.New: %v", err)
+	}
+	// The fixture binds S1 to a Slack peer and to external:relay.
+	svc.mu.Lock()
+	svc.adapters[adapterKey("external", "relay")] = ext
+	svc.mu.Unlock()
+	call := finishedCall("toolu_01aaaaaa", "records_lookup")
+	msgs.add(toolUseMessage("M1", "Let me check that.", call))
+
+	d.handlePartEvent(callPart("S1", "M1", call), d.textGuard.Load())
+
+	if n := countTextPosts(ed.Sends(), "⌛ records_lookup\nLet me check that."); n != 1 {
+		t.Errorf("slack posts = %d; want 1 with the header (sends %q)", n, sendTexts(ed.Sends()))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(frames) != 1 {
+		t.Fatalf("relay frames = %q; want exactly one", frames)
+	}
+	var frame struct{ Kind, Text string }
+	if err := json.Unmarshal([]byte(frames[0]), &frame); err != nil {
+		t.Fatalf("decode frame: %v", err)
+	}
+	if frame.Kind != "message" || frame.Text != "Let me check that." {
+		t.Errorf("frame = %+v; want a message with the agent's text alone", frame)
+	}
+	if strings.Contains(frames[0], "records_lookup") {
+		t.Errorf("relay frame carries the tool name: %s", frames[0])
 	}
 }

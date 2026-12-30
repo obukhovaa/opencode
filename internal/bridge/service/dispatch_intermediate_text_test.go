@@ -102,10 +102,16 @@ func callPart(sessionID, messageID string, call message.ToolCall) pubsub.Event[m
 	}
 }
 
+// chatText is the text a chat adapter shows for o: the tool header, when
+// there is one, above the message text.
+func chatText(o bridge.Outbound) string {
+	return bridge.PrependToolHeader(o.ToolHeader, o.Text)
+}
+
 func sendTexts(sends []bridge.Outbound) []string {
 	out := make([]string, 0, len(sends))
 	for _, s := range sends {
-		out = append(out, s.Text)
+		out = append(out, chatText(s))
 	}
 	return out
 }
@@ -113,7 +119,7 @@ func sendTexts(sends []bridge.Outbound) []string {
 func countTextPosts(sends []bridge.Outbound, prefix string) int {
 	n := 0
 	for _, s := range sends {
-		if strings.HasPrefix(s.Text, prefix) {
+		if strings.HasPrefix(chatText(s), prefix) {
 			n++
 		}
 	}
@@ -161,8 +167,11 @@ func TestIntermediateText_PostsHeaderAndText(t *testing.T) {
 			if len(sends) != 1 {
 				t.Fatalf("sends = %q; want exactly one", sendTexts(sends))
 			}
-			if want := tt.wantHeader + "\nLet me check the logs."; sends[0].Text != want {
-				t.Errorf("text = %q; want %q", sends[0].Text, want)
+			if sends[0].ToolHeader != tt.wantHeader {
+				t.Errorf("tool header = %q; want %q", sends[0].ToolHeader, tt.wantHeader)
+			}
+			if want := "Let me check the logs."; sends[0].Text != want {
+				t.Errorf("text = %q; want %q without tool names", sends[0].Text, want)
 			}
 			if got := msgs.Gets(); got != 1 {
 				t.Errorf("store reads = %d; want 1 (later calls of the message are deduped)", got)
@@ -211,7 +220,7 @@ func TestIntermediateText_FinalReplyPostedOnceWithoutHeader(t *testing.T) {
 	d.handleTerminalEvent(context.Background(), agentpkg.AgentEvent{Type: agentpkg.AgentEventTypeResponse, Message: final})
 
 	sends := ed.Sends()
-	if len(sends) != 1 || sends[0].Text != "All done." {
+	if len(sends) != 1 || chatText(sends[0]) != "All done." {
 		t.Errorf("sends = %q; want exactly [\"All done.\"]", sendTexts(sends))
 	}
 }
@@ -227,7 +236,7 @@ func TestIntermediateText_DedupWithTerminal(t *testing.T) {
 		d.handleTerminalEvent(context.Background(), agentpkg.AgentEvent{Type: agentpkg.AgentEventTypeResponse, Message: msg})
 
 		sends := ed.Sends()
-		if len(sends) != 1 || !strings.HasPrefix(sends[0].Text, "⌛ bash\n") {
+		if len(sends) != 1 || !strings.HasPrefix(chatText(sends[0]), "⌛ bash\n") {
 			t.Errorf("sends = %q; want one header post", sendTexts(sends))
 		}
 	})
@@ -256,8 +265,8 @@ func TestIntermediateText_PrecedesFullCallCard(t *testing.T) {
 	waitFor(t, "text and call card", func() bool { return len(ed.Sends()) == 2 })
 
 	sends := ed.Sends()
-	if sends[0].Text != "⌛ bash\nListing files." {
-		t.Errorf("first send = %q; want the intermediate text", sends[0].Text)
+	if chatText(sends[0]) != "⌛ bash\nListing files." {
+		t.Errorf("first send = %q; want the intermediate text", chatText(sends[0]))
 	}
 	if sends[1].Render == nil || !strings.HasPrefix(sends[1].Text, "🔧 bash") {
 		t.Errorf("second send = %q; want the 🔧 call card", sends[1].Text)
@@ -357,8 +366,8 @@ func TestIntermediateText_FlushedBeforeQuestion(t *testing.T) {
 	if len(sends) != 2 {
 		t.Fatalf("sends = %q; want text then question", sendTexts(sends))
 	}
-	if sends[0].Text != "⌛ question\nBefore I go on, one question." {
-		t.Errorf("first send = %q; want the pre-question text", sends[0].Text)
+	if chatText(sends[0]) != "⌛ question\nBefore I go on, one question." {
+		t.Errorf("first send = %q; want the pre-question text", chatText(sends[0]))
 	}
 	if !strings.Contains(sends[1].Text, "ship?") {
 		t.Errorf("second send = %q; want the question prompt", sends[1].Text)
@@ -593,7 +602,7 @@ func TestHandleInbound_RunEndingOnToolUsePostsTextOnce(t *testing.T) {
 	var posts []string
 	for _, s := range ed.Sends() {
 		if strings.Contains(s.Text, text) {
-			posts = append(posts, s.Text)
+			posts = append(posts, chatText(s))
 		}
 	}
 	if len(posts) != 1 || posts[0] != "⌛ bash\n"+text {
@@ -752,7 +761,7 @@ func TestIntermediateText_FinalReplyWaitsForInFlightText(t *testing.T) {
 			if elapsed >= 3*time.Second {
 				t.Errorf("final reply posted after %v; want the wait bounded", elapsed)
 			}
-			if sends := ed.Sends(); len(sends) != 1 || sends[0].Text != "All done." {
+			if sends := ed.Sends(); len(sends) != 1 || chatText(sends[0]) != "All done." {
 				t.Errorf("sends = %q; want exactly [\"All done.\"]", sendTexts(sends))
 			}
 		})

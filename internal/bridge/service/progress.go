@@ -54,6 +54,12 @@ const (
 // what keeps edits in order — one goroutine per event, as emitToolRender
 // does for per-call cards, would let "8 tool calls done" land before "7".
 type runProgress struct {
+	// relayOnly marks a run without a card (tool updates off, or full
+	// verbosity). Its states go only to ProgressRelayer peers, and only once
+	// a call has failed: those peers get no ✗ text. Set before the worker
+	// starts.
+	relayOnly bool
+
 	startedAt time.Time
 	interval  time.Duration
 	now       func() time.Time
@@ -238,9 +244,8 @@ type progressFlush struct {
 	// invariant that failures always surface. It is a slice because two
 	// failures can land inside one pacing interval and both must reach
 	// a text-only peer, even though the card itself only names the most
-	// recent one. The exception is a bridge.ProgressRelayer that
-	// accepted this flush's state: like the card, the state counts every
-	// failure but names only the most recent one.
+	// recent one. A bridge.ProgressRelayer never gets them: like the card,
+	// the state counts every failure but names only the most recent one.
 	failureTexts []string
 	final        bool
 	// state is the same moment as text, structured, for peers whose
@@ -414,7 +419,20 @@ func (d *sessionDispatch) progressStart(ctx context.Context) *runProgress {
 	if d.svc.ToolVerbosity() != bridge.ToolUpdateVerbosityCompact {
 		return nil
 	}
+	return d.launchProgress(ctx, newRunProgress())
+}
+
+// relayProgressStart tracks a run that has no card, so that a failed tool
+// call still reaches the ProgressRelayer peers. Nothing is sent before the
+// first failure; from then on they get the run's states up to the terminal
+// one, without which a consumer would keep the turn open.
+func (d *sessionDispatch) relayProgressStart(ctx context.Context) *runProgress {
 	p := newRunProgress()
+	p.relayOnly = true
+	return d.launchProgress(ctx, p)
+}
+
+func (d *sessionDispatch) launchProgress(ctx context.Context, p *runProgress) *runProgress {
 	d.progress.Store(p)
 	d.svc.launchSupervisedCtx("dispatch-progress/"+d.sessionID, ctx, func(ctx context.Context) {
 		p.run(ctx, func(f progressFlush) { d.deliverProgress(ctx, p, f) })
@@ -448,11 +466,16 @@ func (d *sessionDispatch) progressFinish(p *runProgress, status, reason string) 
 // continues from the new message. A peer whose adapter cannot edit but
 // implements bridge.ProgressRelayer (the external relay) gets the state
 // as a structured RunProgress instead, which carries the failure count
-// and the most recent failure, as the card does. Any other peer that
-// cannot edit — or a relayer whose SendProgress failed for this flush —
-// gets each undelivered failure as one plain-text line. Runs on the
+// and the most recent failure, as the card does. It never gets failure
+// text, also when SendProgress failed: its consumer shows text to an end
+// user, and the line quotes the raw error. Any other peer that cannot edit
+// gets each undelivered failure as one plain-text line. For a relayOnly run
+// only the relayers get anything, once a call has failed. Runs on the
 // worker goroutine; ordering across flushes is the worker's guarantee.
 func (d *sessionDispatch) deliverProgress(ctx context.Context, p *runProgress, f progressFlush) {
+	if p.relayOnly && f.state.Failed == 0 {
+		return
+	}
 	bindings, err := d.svc.store.ListBindingsBySession(ctx, d.svc.projectID, d.sessionID)
 	if err != nil {
 		logging.Warn("bridge: progress card: list bindings failed", "session", d.sessionID, "err", err)
@@ -472,28 +495,30 @@ func (d *sessionDispatch) deliverProgress(ctx context.Context, p *runProgress, f
 		if adapter == nil {
 			continue
 		}
+		if p.relayOnly && !relaysProgress(adapter) {
+			// This peer got the failure as a ✗ card.
+			continue
+		}
 		editor, ok := adapter.(bridge.MessageEditor)
 		if !ok {
 			if relayer, ok := adapter.(bridge.ProgressRelayer); ok {
 				// The relay frame names the session it belongs to;
 				// the worker's context does not carry it.
 				sctx := bridge.ContextWithSessionID(ctx, d.sessionID)
-				err := relayer.SendProgress(sctx, peer, f.state)
-				if err == nil {
-					// The state carries the failure count and the most
-					// recent failure, as the card does; failures that
-					// coalesced into this flush before it are counted but
-					// not named. A text line as well would read as a
-					// separate agent reply.
-					continue
+				// The state carries the failure count and the most
+				// recent failure, as the card does; failures that
+				// coalesced into this flush before it are counted but
+				// not named.
+				if err := relayer.SendProgress(sctx, peer, f.state); err != nil {
+					// Progress is advisory and the next flush supersedes
+					// it, failures included, so a lost update is logged
+					// and not retried; a lost terminal state has no
+					// successor, which is why the contract promises at
+					// most one.
+					logging.Warn("bridge: progress relay send failed",
+						"session", d.sessionID, "peer", b.PeerID, "failed", f.state.Failed, "err", err)
 				}
-				// Progress is advisory and the next flush supersedes it,
-				// so a lost update is logged and not retried; a lost
-				// terminal state has no successor, which is why the
-				// contract promises at most one. Its failures still have
-				// to surface: fall through to the text lines.
-				logging.Warn("bridge: progress relay send failed",
-					"session", d.sessionID, "peer", b.PeerID, "err", err)
+				continue
 			}
 			for _, line := range f.failureTexts {
 				if _, err := d.svc.Send(ctx, peer, line, "", nil); err != nil {
