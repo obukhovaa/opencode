@@ -1060,6 +1060,7 @@ func (app *App) executeStoredFlow(ctx context.Context, conversation string, run 
 			return err
 		}
 	}
+	runCtx := ctx
 	before := func(ctx context.Context, step *flow.Step, stepArgs map[string]any) (context.Context, error) {
 		run.mu.Lock()
 		defer run.mu.Unlock()
@@ -1080,7 +1081,10 @@ func (app *App) executeStoredFlow(ctx context.Context, conversation string, run 
 		}
 		if delivery.MessageID != "" {
 			delivery.InputStored = func() {
-				if err := app.ackStoredInbox(ctx, run, stepArgs); err != nil {
+				// On the run's ctx: a pass replaced by a newer one is
+				// cancelled alone, and that must not fail the ack, which
+				// would stop the whole run.
+				if err := app.ackStoredInbox(runCtx, run, stepArgs); err != nil {
 					logging.Warn("Flow input acknowledgement failed", "run_id", record.ID, "error_code", "input_ack_failed")
 					run.cancel()
 				}

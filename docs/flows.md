@@ -1114,6 +1114,14 @@ If two parallel branches both route to the same step (A→B, A→C, B→D, C→D
 
 **Self-loops are exempt** from this guard. A step that routes back to itself (via a rule whose `then` names the step itself) re-enters intentionally — see [Self-Loops](#self-loops) below. The guard only applies when the route comes from a different step.
 
+### Re-entering a running step
+
+A `cycle: true` rule can lead back to a step whose earlier pass still runs, for example when a person goes back and continues again while a parallel step is working. Both passes would use the same step session, so the runtime stops the earlier pass, waits for its session to be free and then starts the new one. The stopped pass has no outcome: no failed state, no retry, no fallback, no rules, and it does not fail the run. The new pass gets the next `${step.iteration}`, and the session keeps the messages of the stopped pass.
+
+The wait is limited to 30 seconds. If the earlier pass has not stopped by then, the new pass fails with `step "x" cannot start again: its earlier pass did not stop within 30s`, and its `fallback.to` applies as for any other failure. A further re-entry during the wait replaces the pass that is waiting.
+
+Only a `cycle: true` rule of another step does this. Self-loops, postpones and fallback arrivals never stop a running pass. An MCP call the stopped pass had already sent may still take effect on the server.
+
 ### Session forking
 
 With `session.fork: true`, a new step session copies the previous step's message history, even when the steps use different agents. Resuming an existing session reuses its history without copying it again.
