@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -81,16 +82,21 @@ var mcpSDKDefaults = []MCPSDKDefault{
 	{Name: "event-stream-parsing"},
 	{Name: "sse-response-deadline", Pinned: true},
 	{Name: "sse-endpoint-origin"},
+	{Name: "sse-endpoint-repeated"},
 	// Stdio.
 	{Name: "stdio-stderr", Pinned: true},
 	{Name: "stdio-server-exit", Pinned: true},
 	{Name: "stdio-close", Pinned: true},
 	{Name: "stdio-cancellation", Pinned: true},
 	// What the client makes of answers.
+	{Name: "initialize-typed-members"},
 	{Name: "tool-schema-decoding"},
+	{Name: "tool-list-typed-members"},
 	{Name: "tool-result-decoding"},
+	{Name: "error-answer-texts"},
 	{Name: "tool-list-redaction", Pinned: true},
 	{Name: "resource-link-rendering", Pinned: true},
+	{Name: "content-meta-rendering", Pinned: true},
 	// Diagnostics.
 	{Name: "sdk-log-level", Pinned: true},
 	{Name: "sdk-log-wording"},
@@ -101,6 +107,9 @@ var mcpSDKDefaults = []MCPSDKDefault{
 	{Name: "serve-requests-of-2026-07-28"},
 	{Name: "serve-tool-annotations"},
 	{Name: "serve-unsupported-method-texts"},
+	{Name: "serve-request-validation"},
+	{Name: "serve-tool-call-queue"},
+	{Name: "serve-answer-order"},
 }
 
 // mcpSDKClient is an SDK client with the pins of this file applied.
@@ -210,7 +219,36 @@ func (t *mcpHTTPTransport) SendNotification(ctx context.Context, notification mc
 func (t *mcpSSETransport) SendRequest(ctx context.Context, request transport.JSONRPCRequest) (*transport.JSONRPCResponse, error) {
 	request = t.pins.request(request)
 	response, err := t.SSE.SendRequest(ctx, request)
+	if _, bounded := ctx.Deadline(); bounded && mcpSSEWentByDeadline(response, err) {
+		// The context ends the wait, as on v0.43.2. It is done at its
+		// deadline, which the SDK has just seen pass.
+		<-ctx.Done()
+		response, err = nil, ctx.Err()
+	}
 	return t.pins.answer(request, response, err)
+}
+
+// mcpSSEOwnTimeout is how the SDK's HTTP+SSE transport starts the error of
+// its own timer.
+const mcpSSEOwnTimeout = "timeout waiting for SSE response"
+
+// mcpSSEWentByDeadline reports whether the SDK's HTTP+SSE transport stopped
+// waiting for an answer because of the deadline it read off the context,
+// instead of waiting for the context to be done as v0.43.2 did.
+//
+// With mcpNoSDKDeadline the SDK has no deadline of its own left, but under a
+// context that has one it still arms a timer for the time that remains. The
+// timer fires in the same instant as the context is done, and when it wins
+// the caller reads the SDK's error and no longer sees that its own deadline
+// ended the call. For a deadline that passed while the request was posted the
+// SDK returns the context's error at once. That error is still nil when the
+// context is not done yet, and the SDK's client then reads an answer that is
+// not there.
+func mcpSSEWentByDeadline(response *transport.JSONRPCResponse, err error) bool {
+	if err == nil {
+		return response == nil
+	}
+	return strings.HasPrefix(err.Error(), mcpSSEOwnTimeout)
 }
 
 func (t *mcpSSETransport) SendNotification(ctx context.Context, notification mcp.JSONRPCNotification) error {
@@ -235,7 +273,9 @@ func (t *mcpStdioTransport) SendNotification(ctx context.Context, notification m
 
 // mcpNoSDKDeadline stands for "no deadline of the SDK's own". Calls are
 // bounded by mcpInitTimeout and the per-server call timeout; the HTTP+SSE
-// transport would otherwise give up on an answer after 60 seconds.
+// transport would otherwise give up on an answer after 60 seconds. What the
+// transport still makes of a caller's deadline is undone in its SendRequest
+// (mcpSSEWentByDeadline).
 const mcpNoSDKDeadline = time.Duration(math.MaxInt64)
 
 // mcpClientOptions are the options of every SDK client.

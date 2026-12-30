@@ -286,17 +286,27 @@ type wireSSEServer struct {
 	url     string
 	streams atomic.Int32
 	mu      sync.Mutex
-	answers map[string]chan []byte
+	// events holds, by stream, what is still to be written to it.
+	events map[string]chan string
 	// endpoint, when set, replaces the endpoint the stream names for the
-	// messages, and answer the answer to a message when it returns one. No
-	// golden scenario sets either.
+	// messages, and answer the answer to a message when it returns one. post
+	// may take a message over altogether: it returns the status the POST is
+	// answered with (0 for 202) and the events to put on the stream, as they
+	// are written, and reports whether it did. No golden scenario sets any
+	// of them.
 	endpoint func(stream string) string
 	answer   func(body []byte) []byte
+	post     func(body []byte) (status int, events []string, handled bool)
+}
+
+// wireSSEMessage is the event that carries one JSON-RPC message.
+func wireSSEMessage(message []byte) string {
+	return fmt.Sprintf("event: message\ndata: %s\n\n", message)
 }
 
 func newWireSSEServer(t *testing.T, configure func(*wireSSEServer)) *wireSSEServer {
 	t.Helper()
-	s := &wireSSEServer{answers: map[string]chan []byte{}}
+	s := &wireSSEServer{events: map[string]chan string{}}
 	if configure != nil {
 		configure(s)
 	}
@@ -304,9 +314,9 @@ func newWireSSEServer(t *testing.T, configure func(*wireSSEServer)) *wireSSEServ
 	mux.HandleFunc("/sse", func(w http.ResponseWriter, req *http.Request) {
 		s.addHTTP(req, nil)
 		id := fmt.Sprintf("golden-stream-%d", s.streams.Add(1))
-		answers := make(chan []byte, 8)
+		events := make(chan string, 8)
 		s.mu.Lock()
-		s.answers[id] = answers
+		s.events[id] = events
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -318,8 +328,8 @@ func newWireSSEServer(t *testing.T, configure func(*wireSSEServer)) *wireSSEServ
 		w.(http.Flusher).Flush()
 		for {
 			select {
-			case answer := <-answers:
-				fmt.Fprintf(w, "event: message\ndata: %s\n\n", answer)
+			case event := <-events:
+				fmt.Fprint(w, event)
 				w.(http.Flusher).Flush()
 			case <-req.Context().Done():
 				return
@@ -330,16 +340,30 @@ func newWireSSEServer(t *testing.T, configure func(*wireSSEServer)) *wireSSEServ
 		body, _ := io.ReadAll(req.Body)
 		s.addHTTP(req, body)
 		s.mu.Lock()
-		answers := s.answers[req.URL.Query().Get("sessionId")]
+		events := s.events[req.URL.Query().Get("sessionId")]
 		s.mu.Unlock()
+		if s.post != nil {
+			if status, own, handled := s.post(body); handled {
+				for _, event := range own {
+					if events != nil {
+						events <- event
+					}
+				}
+				if status == 0 {
+					status = http.StatusAccepted
+				}
+				w.WriteHeader(status)
+				return
+			}
+		}
 		_, answer := wireAnswer(body, wireBehaviour{})
 		if s.answer != nil {
 			if own := s.answer(body); own != nil {
 				answer = own
 			}
 		}
-		if answer != nil && answers != nil {
-			answers <- answer
+		if answer != nil && events != nil {
+			events <- wireSSEMessage(answer)
 		}
 		w.WriteHeader(http.StatusAccepted)
 	})
@@ -580,7 +604,10 @@ func TestMCPWireGolden(t *testing.T) {
 	})
 
 	// A stdio call the caller gives up on: nothing follows the request, and
-	// the server is stopped by closing its stdin.
+	// the server is stopped by closing its stdin. The notification the SDK
+	// would send for such a call mostly loses to that close, so this record
+	// alone does not show that none is sent: the case stdio-cancellation of
+	// TestMCPSDKDefaults does, on a client that stays open.
 	t.Run("stdio_call_abandoned", func(t *testing.T) {
 		record := filepath.Join(t.TempDir(), "stdio.jsonl")
 		reg := newWireRegistry(t, wireStdioConfig(record))

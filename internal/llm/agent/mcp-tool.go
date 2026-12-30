@@ -1160,20 +1160,32 @@ func callMCPTool(ctx context.Context, c MCPClient, toolName string, input string
 // mcpPrintedContent returns a content block that is not text in the shape it
 // is printed in. The model reads that print, so it stays what it was on
 // mcp-go v0.43.2: a resource link is printed with the fields it had then,
-// without the ones the SDK has added since.
+// without the ones the SDK has added since, and a block is printed without
+// its _meta. v0.43.2 did not decode the _meta of a block, so <nil> stood in
+// its place; the SDK decodes it now, into a pointer, and the print would show
+// an address that differs from call to call.
 func mcpPrintedContent(v mcp.Content) any {
-	link, ok := v.(mcp.ResourceLink)
-	if !ok {
-		return v
+	switch block := v.(type) {
+	case mcp.ResourceLink:
+		return struct {
+			mcp.Annotated
+			Type        string
+			URI         string
+			Name        string
+			Description string
+			MIMEType    string
+		}{block.Annotated, block.Type, block.URI, block.Name, block.Description, block.MIMEType}
+	case mcp.ImageContent:
+		block.Meta = nil
+		return block
+	case mcp.AudioContent:
+		block.Meta = nil
+		return block
+	case mcp.EmbeddedResource:
+		block.Meta = nil
+		return block
 	}
-	return struct {
-		mcp.Annotated
-		Type        string
-		URI         string
-		Name        string
-		Description string
-		MIMEType    string
-	}{link.Annotated, link.Type, link.URI, link.Name, link.Description, link.MIMEType}
+	return v
 }
 
 func (b *mcpTool) AllowParallelism(call tools.ToolCall, allCalls []tools.ToolCall) bool {

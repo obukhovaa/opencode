@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/mcp"
+
 	"github.com/opencode-ai/opencode/internal/config"
 )
 
@@ -159,19 +161,38 @@ func sdkStdioClose(t *testing.T) {
 
 // A stdio server is told nothing about a call its caller gave up on. The SDK
 // alone sends notifications/cancelled.
+//
+// The call is abandoned on a client that stays open. The registry closes the
+// client of an abandoned call at once, and the SDK sends its notification
+// off the caller's path, so there the notification mostly loses to the close
+// and a server would not see it either way.
 func sdkStdioCancellation(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "stdio.jsonl")
 	reg := newWireRegistry(t, wireStdioConfig(record))
-	wireCall(t, reg)
+	conn := sdkAcquire(t, reg)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if resp := reg.CallTool(ctx, "golden", "hang", "{}"); !resp.IsError {
-		t.Fatalf("the abandoned call succeeded: %+v", resp)
+	hang := mcp.CallToolRequest{}
+	hang.Params.Name = "hang"
+	if _, err := conn.client.CallTool(ctx, hang); err == nil {
+		t.Fatal("the abandoned call succeeded")
 	}
-	wireShutdown(reg)
-	for _, e := range wireStdioEntries(t, record) {
+	// Time for a notification to be written, and one more call behind it:
+	// the server reads its input in order, so what was written before this
+	// call is in the record when the call is answered.
+	time.Sleep(200 * time.Millisecond)
+	if _, err := conn.client.CallTool(context.Background(), sdkEchoRequest()); err != nil {
+		t.Fatalf("the call after the abandoned one: %v", err)
+	}
+	entries := wireStdioEntries(t, record)
+	for _, e := range entries {
 		if bytes.Contains(e.Message, []byte("notifications/cancelled")) {
 			t.Errorf("the server was sent %s", e.Message)
 		}
+	}
+	// initialize, notifications/initialized, the abandoned call, the call
+	// after it.
+	if len(entries) != 4 {
+		t.Errorf("the server received %d messages, want 4", len(entries))
 	}
 }

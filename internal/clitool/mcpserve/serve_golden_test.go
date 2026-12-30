@@ -22,8 +22,13 @@ import (
 // reference for the SDK upgrade: a client of a protocol revision before
 // 2026-07-28 has to get the same answers.
 //
-// The files are as they were recorded. The answers of mcp-go v1.10.0 differ
-// from them in the ways serveSinceUpgrade spells out, and in no other.
+// The files are as they were recorded. To the scripts of this test, mcp-go
+// v1.10.0 answers differently in the ways serveSinceUpgrade spells out. They
+// are not all the differences: the server also checks malformed requests more
+// strictly, refuses calls beyond its queue and no longer answers in the order
+// of the requests. docs/mcp.md lists those under "SDK defaults", in the rows
+// that start with serve-, and TestMCPSDKDefaults in internal/llm/agent has a
+// case for each.
 //
 // Do not record the files again to make a failure go away. A difference means
 // the server answers something else than it did; setting the variable below
@@ -238,8 +243,9 @@ func serveReencode(t *testing.T, raw []byte, change func([]map[string]any)) []by
 const serveModernRevision = "io.modelcontextprotocol/protocolVersion"
 
 // serveSinceUpgrade turns the answers recorded on mcp-go v0.43.2 into the
-// answers of v1.10.0. These are the differences that no option of the SDK's
-// server takes back; docs/mcp.md lists each under "SDK defaults":
+// answers of v1.10.0. These are the differences that show in the scripts of
+// this test and that no option of the SDK's server takes back; docs/mcp.md
+// lists each under "SDK defaults":
 //
 //   - serve-tool-annotations: a tool without annotations is listed without
 //     an "annotations" member. It carried an empty object.
