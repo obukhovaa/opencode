@@ -1134,7 +1134,7 @@ func agentMessageText(m message.Message) string {
 //
 // Intermediate assistant text: when the ToolCall that completes an
 // assistant message arrives (Finished, Input merged), the message's text
-// is read from the store and posted under a "⌛ <tools>" header before
+// is read from the store and posted with a "⌛ <tools>" header before
 // anything else is emitted for that call, so it lands above the call's
 // card. This runs whatever the tool-update flag and verbosity are; see
 // relayIntermediateTextForPart. guard is the text guard of the run that

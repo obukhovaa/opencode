@@ -203,6 +203,9 @@ func (a *Adapter) errDisabled() error {
 // withheld-attachment (metadata-only) send is still Delivered: true as
 // long as the POST itself succeeds; that's by design, not a partial
 // failure.
+//
+// out.ToolHeader is not relayed: the consumer shows the text to an end
+// user, and tool names are internal.
 func (a *Adapter) Send(ctx context.Context, out bridge.Outbound) bridge.SendResult {
 	if a.disabled {
 		return bridge.SendResult{Err: a.errDisabled()}

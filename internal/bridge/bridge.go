@@ -57,6 +57,18 @@ func PrependMentionIfMissing(mention, text string) string {
 	return mention + " " + text
 }
 
+// PrependToolHeader puts an intermediate message's tool-name header
+// (Outbound.ToolHeader) on its own line above text. Chat adapters call it
+// before PrependMentionIfMissing, so the mention lands ahead of the header.
+//
+// Empty header → returns text unchanged.
+func PrependToolHeader(header, text string) string {
+	if header == "" {
+		return text
+	}
+	return header + "\n" + text
+}
+
 // Attachment is the bridge-local file-attachment value type. It mirrors
 // internal/Attachment field-for-field — the orchestrator service
 // translates between the two at the agent.Run boundary. This indirection
@@ -257,9 +269,17 @@ func (in Inbound) AnswerWasAcknowledgedByTransport() bool {
 // resolves multi-peer sessions to N Outbound values before dispatching
 // adapters in parallel.
 type Outbound struct {
-	Peer        PeerRef
+	Peer PeerRef
+	// Text is the message itself, without the tool names of ToolHeader.
 	Text        string
 	Attachments []Attachment
+	// ToolHeader, when non-empty, is the "⌛ <tool names>" line of an
+	// intermediate assistant message (one that ended in tool calls). Chat
+	// adapters show it above Text with PrependToolHeader. The "external"
+	// adapter leaves it out: the names are internal and its consumer shows
+	// Text to an end user as is. An adapter that does not read this field
+	// shows no tool names.
+	ToolHeader string
 	// Mention, when non-empty, is the platform-native ping prefix that
 	// the orchestrator wants prepended to Text for this delivery only.
 	// The orchestrator passes this through from the binding row's
