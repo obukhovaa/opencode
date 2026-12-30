@@ -133,10 +133,12 @@ type sessionDispatch struct {
 	// provider tool-call ID; consumed on the result path.
 	pendingToolCards sync.Map // map[string]struct{}
 
-	// progress is the in-flight run's progress card, nil when no run is
-	// in flight or the run started without one (tool updates off, or
-	// full verbosity). Set by progressStart, cleared by progressFinish;
-	// handlePartEvent feeds it from the parts goroutine.
+	// progress is the in-flight run's tracker, nil when no run or a
+	// heartbeat is in flight. With relayOnly set the run has no
+	// progress card (tool updates off, or full verbosity), so non-nil
+	// does not mean "this run has a card". Set by progressStart and
+	// relayProgressStart, cleared by progressFinish; handlePartEvent
+	// feeds it from the parts goroutine.
 	progress atomic.Pointer[runProgress]
 
 	// textGuard records which assistant messages of the in-flight run
@@ -670,7 +672,9 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 	// Run succeeded — resolve the ack before starting the run.
 	d.resolveQueueAck(ctx, in.Peer, ack.token)
 	if hb == nil {
-		prog = d.progressStart(ctx)
+		if prog = d.progressStart(ctx); prog == nil {
+			prog = d.relayProgressStart(ctx)
+		}
 	}
 	guard = newRunTextGuard(runStartMs)
 	guard.quiet = hb != nil
@@ -1119,7 +1123,8 @@ func agentMessageText(m message.Message) string {
 // the flag: folded into the progress card when the run has one, posted
 // as a fresh ✗ line otherwise (tool updates off, or the run started at
 // full and was switched to compact). Silent tool failures are too easy
-// to miss.
+// to miss. A ProgressRelayer peer gets no cards: its failures travel as run
+// progress, which such a run then relays from the first failure on.
 //
 // The card exists only if the run started at compact; it then counts
 // every completion of its run even if /verbosity flips to full mid-run
@@ -1190,16 +1195,19 @@ func (d *sessionDispatch) handlePartEvent(ev pubsub.Event[message.PartEvent], gu
 		// The text relay runs first and synchronously so its message is
 		// sent before the call card below.
 		d.relayIntermediateTextForPart(ev.Payload, part, guard)
-		if !tu || !part.Finished || part.Input == "" {
+		if !part.Finished || part.Input == "" {
+			return
+		}
+		if prog != nil {
+			prog.toolStarted(part.ID, part.Name, toolCallDescription(part.Input))
+		}
+		if !tu {
 			return
 		}
 		// Record the call's wall-clock start so the result emit can
 		// compute DurationMs even when the adapter doesn't track timing
 		// per-call.
 		d.recordToolCallStart(part.ID)
-		if prog != nil {
-			prog.toolStarted(part.ID, part.Name, toolCallDescription(part.Input))
-		}
 		if !shouldEmitToolCallCard(mode) {
 			return
 		}
@@ -1208,22 +1216,27 @@ func (d *sessionDispatch) handlePartEvent(ev pubsub.Event[message.PartEvent], gu
 		d.emitToolRender(hint, fallback)
 	case message.ToolResult:
 		failed := part.IsError && !isClosedQuestionResult(part)
-		// Gate non-error results behind tu (matches today's behaviour).
-		if !failed && !tu {
-			return
-		}
-		durationMs := d.consumeToolCallDuration(part.ToolCallID)
 		if prog != nil {
 			reason := ""
 			if failed {
 				reason = truncateRunes(oneLine(part.Content), toolErrorPreviewRunes)
 			}
 			prog.toolDone(part.ToolCallID, part.Name, callIDSuffix(part.ToolCallID), failed, reason)
+		} else if failed {
+			// The run's terminal state is out; another state would read as
+			// a new turn to a relay's consumer.
+			logging.Warn("bridge: tool failure after the run ended is not relayed as progress",
+				"session", d.sessionID, "tool", part.Name)
 		}
+		// Gate non-error results behind tu (matches today's behaviour).
+		if !failed && !tu {
+			return
+		}
+		durationMs := d.consumeToolCallDuration(part.ToolCallID)
 		// Consumed on every path, like the start-time map, so it cannot
 		// grow when per-call rendering is suppressed.
 		_, hadCard := d.pendingToolCards.LoadAndDelete(part.ToolCallID)
-		if !shouldEmitToolResultCard(mode, prog != nil, failed, hadCard) {
+		if !shouldEmitToolResultCard(mode, prog != nil && !prog.relayOnly, failed, hadCard) {
 			return
 		}
 		hint, fallback := toolResultRender(

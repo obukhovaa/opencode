@@ -525,6 +525,30 @@ func TestSendProgressCurrentToolDescription(t *testing.T) {
 	}
 }
 
+// After a failure the frame says that a call failed, never the tool's own
+// error text.
+func TestSendProgressHidesFailureReason(t *testing.T) {
+	t.Parallel()
+	const rawError = "cat /srv/data/list.txt: permission denied"
+	for _, reason := range []string{rawError, ""} {
+		relay, srv := newCapturingRelay(t, 0)
+		a := newTestAdapter(t, srv)
+		if err := a.SendProgress(context.Background(), testPeer(), bridge.RunProgress{
+			Status: bridge.RunProgressRunning, ToolsDone: 1, Failed: 1,
+			LastFailedTool: "bash", LastFailureReason: reason,
+		}); err != nil {
+			t.Fatalf("SendProgress: %v", err)
+		}
+		got, _ := relay.last()["progress"].(map[string]any)
+		if got["lastFailedTool"] != "bash" || got["lastFailureReason"] != "tool call failed" || got["failed"] != float64(1) {
+			t.Errorf("reason %q: progress = %v; want the failed tool with the fixed reason", reason, got)
+		}
+		if raw := string(relay.rawBodies[0]); strings.Contains(raw, "permission denied") {
+			t.Errorf("frame carries the raw error: %s", raw)
+		}
+	}
+}
+
 // A rejected progress frame is a failed send, recorded like any other.
 func TestSendProgressNon202IsError(t *testing.T) {
 	t.Parallel()

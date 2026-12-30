@@ -590,7 +590,8 @@ type RunProgress struct {
 	// failure — the reason flattened to one line and rune-capped, as on
 	// the card. Both are empty until a call fails. When several calls
 	// fail between two states, Failed counts them all and these name
-	// only the last, as the card does.
+	// only the last, as the card does. The reason is the tool's own error
+	// text; an adapter whose consumer is an end user does not pass it on.
 	LastFailedTool    string
 	LastFailureReason string
 	// Elapsed is the run's wall-clock age at this state.
@@ -617,7 +618,10 @@ const (
 // An adapter that implements MessageEditor gets the rendered card through
 // that and is not offered RunProgress. SendProgress receives every paced
 // update of the run, starting with the "Thinking..." state and ending
-// with one terminal state. Delivery is best-effort: a failed send is not
+// with one terminal state. In a run without a card (tool updates off, or
+// full verbosity) the updates start at the first failed tool call, and a
+// run with none sends nothing: such an adapter never gets tool cards or
+// failure lines as text. Delivery is best-effort: a failed send is not
 // retried, and a bridge stopped mid-run sends no terminal state, so a
 // consumer treats the run's final reply as its authoritative end.
 type ProgressRelayer interface {
