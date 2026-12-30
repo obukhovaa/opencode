@@ -234,6 +234,11 @@ The `server/discover` probe SHALL carry the same client name, version and capabi
 - **WHEN** the entry's `headers` set `User-Agent`
 - **THEN** that value is sent unchanged
 
+#### Scenario: Request that ends a session
+
+- **WHEN** a client of a pre-2026 HTTP server is closed
+- **THEN** the request that ends its session carries the session id, the revision and the same `User-Agent` as the client's other requests, and no other header of the entry, as before this change
+
 ### Requirement: Header values are encoded as the transport requires
 
 A value placed in `Mcp-Name` or in an `Mcp-Param-*` header SHALL be rendered from the request body value — a string as it is, an integer in decimal, a boolean as `true` or `false` — and SHALL use the Base64 sentinel form when it holds a character outside printable ASCII, begins or ends with whitespace, or itself looks like the sentinel form. A null or absent argument SHALL send no header.

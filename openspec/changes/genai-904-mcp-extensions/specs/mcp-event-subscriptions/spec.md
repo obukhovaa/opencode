@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets a process react to things that happen on an MCP server (the `io.modelcontextprotocol/events` extension): each subscription a configuration declares is held once per process and resumed by cursor where the server allows it, and each event is delivered into exactly one session — the one the event names, or a default that depends on how the process runs — as untrusted data, in a way defined for every runtime mode.
+Lets a process react to things that happen on an MCP server (the `io.modelcontextprotocol/events` extension): each subscription a configuration declares is held once per process, only where an agent can use the server, resumed by cursor where the server allows it and tried again while the server refuses it; and each event is delivered into exactly one session — the one the event names, the one its conversation was routed to before, or a default that depends on how the process runs — as untrusted data, in a way defined for every runtime mode.
 
 ## ADDED Requirements
 
@@ -99,7 +99,7 @@ An `events/list` that fails — a JSON-RPC error answer, whatever the HTTP statu
 #### Scenario: Listing refused
 
 - **WHEN** a server that advertises the events extension lists its tools and answers `events/list` with HTTP 200 and the JSON-RPC error `-32024`, for an entry that declares a subscription
-- **THEN** the server's tools are available and its status is `connected`, the status reports `events` as `listing failed` with that code and the server's message and the subscription as `inactive` with the same reason, and no `events/poll` or `events/stream` is sent
+- **THEN** the server's tools are available and its status is `connected`, the status reports `events` as `listing failed` with that code and the server's message and the subscription as `waiting` with the same reason, and no `events/poll` or `events/stream` is sent
 
 #### Scenario: Listing read at the next discovery
 
@@ -295,7 +295,7 @@ A subscriber SHALL drop an event whose `eventId` is among the last 256 events it
 
 ### Requirement: A terminated subscription is rediscovered or stopped
 
-When a subscription ends with `NotFound` or `Unsupported`, the subscriber SHALL list the server's event types again and subscribe once more; if that fails too it SHALL become inactive. On `ResourceExhausted`, `-32603`, HTTP 429 or HTTP 5xx it SHALL retry with the poll backoff. On any other code it SHALL become inactive at once, with the code and message. The signal is `notifications/events/terminated` on a stream and an error answer on a poll or a stream open.
+When a subscription ends with `NotFound` or `Unsupported`, the subscriber SHALL list the server's event types again and subscribe once more; if that fails too it SHALL become inactive. On `ResourceExhausted`, `-32603`, HTTP 429 or HTTP 5xx it SHALL retry with the poll backoff. On `Forbidden` it SHALL wait and try again (next requirement). On any other code it SHALL become inactive at once, with the code and message. The signal is `notifications/events/terminated` on a stream or an error answer.
 
 #### Scenario: Event type changed
 
@@ -304,8 +304,8 @@ When a subscription ends with `NotFound` or `Unsupported`, the subscriber SHALL 
 
 #### Scenario: Access revoked
 
-- **WHEN** a poll is answered with `Forbidden`
-- **THEN** no further poll is sent for that subscriber and its state shows the reason
+- **WHEN** a poll of a running subscriber is answered with `Forbidden`
+- **THEN** the subscriber is not given up: its state is `waiting` with that code and the server's message, and it polls again after the wait
 
 #### Scenario: Unknown code
 
@@ -319,12 +319,56 @@ When a subscription ends with `NotFound` or `Unsupported`, the subscriber SHALL 
 
 #### Scenario: Refusal on HTTP 200
 
-- **WHEN** a stream open is answered with HTTP 200, a JSON body and the JSON-RPC error `-32024`
-- **THEN** no stream is read, the subscriber becomes inactive, and its state shows that code and the server's message
+- **WHEN** a stream open is answered with HTTP 200, a JSON body and the JSON-RPC error `-32024` (`Forbidden`)
+- **THEN** no stream is read, the subscription's state is `waiting` with that code and the server's message, and the open is tried again after the wait
+
+#### Scenario: Invalid parameters
+
+- **WHEN** a stream open is answered with `InvalidParams`
+- **THEN** the subscriber becomes inactive with that code and the server's message, and no further open is sent
+
+### Requirement: A refused subscription is tried again
+
+A subscription whose open or poll is answered with `Forbidden` on an HTTP status other than 401 and 403, or whose event type listing failed, SHALL be tried again while it is declared: after 1 minute, then after twice the last wait, at most 10 minutes. Until it is accepted its state SHALL be `waiting` with the error. A refusal after an accepted open SHALL start the waits again. The first accepted open after a refusal SHALL make the client fetch the server's tool list again.
+
+#### Scenario: The server comes to admit the caller
+
+- **WHEN** a server answers a subscription's open with `Forbidden` twice and accepts the third open, with no reconnect, no restart and no change of the configuration in between
+- **THEN** the subscription's state is `streaming` or `polling` and the events the server then emits are delivered
+
+#### Scenario: Waits grow to a ceiling
+
+- **WHEN** a server keeps answering a subscription's open with `Forbidden`
+- **THEN** the opens follow each other after 1, 2, 4, 8 and then 10 minutes, and one is sent every 10 minutes from then on
+
+#### Scenario: Accepted, then refused
+
+- **WHEN** an accepted subscription is ended with `Forbidden`, as when one of several replicas of a server has not learned of a grant yet
+- **THEN** the state is `waiting`, the next open follows after 1 minute, and the stored cursor is kept for it
+
+#### Scenario: Credentials not accepted
+
+- **WHEN** an open is answered with HTTP 403, with or without a JSON-RPC error in the body
+- **THEN** the subscriber becomes inactive with the reason and no further open is sent
+
+#### Scenario: Listing failed
+
+- **WHEN** a server's `events/list` was answered with an error, and after the wait it is answered with the event types
+- **THEN** the retry fetched the server's discovery again and the subscription is opened
+
+#### Scenario: Tool list fetched on acceptance
+
+- **WHEN** a subscription is accepted after a refusal while the server's tool list is still within its reuse time
+- **THEN** the server receives one `tools/list` after the accepted open, and a tool that it lists only now reaches the agents as `mcp-tool-catalog` says
+
+#### Scenario: Subscription removed
+
+- **WHEN** the entry no longer declares a subscription that was waiting, or the server is disabled
+- **THEN** no further open is sent for it
 
 ### Requirement: A subscription has one subscriber per process
 
-A configured subscription SHALL have one subscriber per process, with one cursor, whatever number of sessions that process serves. A daemon-mode process with a runtime id, and a long-lived process without one that holds the store's follower lock, SHALL start it when discovery of the server completes, without waiting for a run. A flow process SHALL start it with a step run of its flow whose agent qualifies, and any other process with the first run a person started whose agent qualifies.
+A configured subscription SHALL have one subscriber per process, with one cursor, however many sessions it serves. A daemon-mode process with a runtime id, and a long-lived process without one that holds the follower lock, SHALL start it when discovery of the server completes, without waiting for a run, where an agent can use the server. A flow process SHALL start it with a step run whose agent qualifies, and any other process with the first run a person started whose agent qualifies.
 
 #### Scenario: Two sessions, one stream
 
@@ -333,7 +377,7 @@ A configured subscription SHALL have one subscriber per process, with one cursor
 
 #### Scenario: Daemon that has run nothing yet
 
-- **WHEN** a daemon-mode process with a runtime id starts, discovery of the server completes, and an event is emitted before any session ran
+- **WHEN** a daemon-mode process with a runtime id starts, discovery of the server completes, the agent that would receive its events holds a tool of the server, and an event is emitted before any session ran
 - **THEN** the event is received and delivered to its target
 
 #### Scenario: Headless prompt
@@ -345,6 +389,35 @@ A configured subscription SHALL have one subscriber per process, with one cursor
 
 - **WHEN** a session of the process is deleted and another is created
 - **THEN** no stream is closed or opened because of it
+
+### Requirement: A long-lived process subscribes only where an agent can use the server
+
+A daemon-mode process, and the long-lived process that holds the follower lock, SHALL run a subscriber only while an agent that can be its default target qualifies: the dedicated agent under `dedicated`, any primary agent of the process under `recent`. Otherwise it SHALL send no `events/poll` and no `events/stream`, and the subscription SHALL be `inactive` with that reason. The rule SHALL be evaluated again whenever a toolset of the process changes.
+
+#### Scenario: Dedicated agent without a tool of the server
+
+- **WHEN** a chat daemon declares a subscription whose default target is `dedicated`, and the agent of its dedicated sessions holds no tool of the server
+- **THEN** the server receives no `events/poll` and no `events/stream` from the process, and the subscription is `inactive` with the reason that no agent that could receive its events holds a tool of the server
+
+#### Scenario: Agent holds a tool
+
+- **WHEN** the same daemon's dedicated agent holds one tool of the server
+- **THEN** the subscription is opened when discovery of the server completes
+
+#### Scenario: Agent comes to hold a tool
+
+- **WHEN** the server starts to list a tool that the dedicated agent's tool rules enable, and the changed list has reached that agent's toolset
+- **THEN** the subscription is opened, with no restart of the process
+
+#### Scenario: Agent holds no tool any more
+
+- **WHEN** the tools of the server are disabled for the dedicated agent in the MCP view while the subscriber runs
+- **THEN** the subscriber stops, its stored cursor is kept, and the subscription is `inactive` with the reason
+
+#### Scenario: One primary agent qualifies
+
+- **WHEN** a server without a bridge has two primary agents, one of which holds a tool of the server, and the subscription's default target is `recent`
+- **THEN** the subscription is opened
 
 ### Requirement: Only an agent that may use the server qualifies as a default receiver
 
@@ -358,7 +431,7 @@ An agent SHALL qualify for a subscription when at least one tool of the server i
 #### Scenario: Server without tools
 
 - **WHEN** a server offers events and no tools, a subscription gives no `agents`, and its default target is `recent`
-- **THEN** its deliveries wait and the subscriber's state says that `agents` is needed
+- **THEN** no subscriber is started and the subscription is `inactive` with the reason that `agents` is needed
 
 #### Scenario: Agent switched in a chat
 
@@ -396,7 +469,7 @@ A subscriber's requests SHALL carry the server's static headers and, in a flow p
 
 ### Requirement: An event that names a session goes to that session
 
-When a subscription sets `sessionField` and an event's `data` holds, under that name, the stored session value of a root session of the subscriber's scope, the event SHALL be delivered to that root session, and an idle one SHALL be resumed. An event without that member, or with a value that no such session holds, SHALL go to the default target. Values SHALL be compared exactly, letter case included. A value SHALL be taken from `data` only, never from the model.
+When a subscription sets `sessionField` and an event's `data` holds, under that name, the stored session value of a root session of the subscriber's scope, the event SHALL be delivered to that root session, and an idle one SHALL be resumed. Any other event SHALL go to the session its group value remembers, or else to the default target. Values SHALL be compared exactly, letter case included. A value SHALL be taken from `data` only, never from the model.
 
 #### Scenario: Reply for the session that asked
 
@@ -410,7 +483,7 @@ When a subscription sets `sessionField` and an event's `data` holds, under that 
 
 #### Scenario: Unknown value
 
-- **WHEN** an event carries a value under the configured member that no root session of the scope holds, for example that of a deleted session
+- **WHEN** an event carries a value under the configured member that no root session of the scope holds, for example that of a deleted session, and no group value that is remembered for a session
 - **THEN** the event goes to the default target
 
 #### Scenario: Server returns the value in another form
@@ -427,6 +500,45 @@ When a subscription sets `sessionField` and an event's `data` holds, under that 
 
 - **WHEN** a subscription sets no `sessionField`
 - **THEN** every event of that subscription goes to the default target
+
+### Requirement: A group value remembers the session its events were routed to
+
+When a subscription sets `groupField` and an event that names a session carries a group value, the client SHALL remember that session for the value, in place of a session remembered before. An event with that group value that names no session of the scope SHALL go to the remembered session, whatever `unrouted` says. The record SHALL last as long as its session exists and SHALL be kept across a restart.
+
+#### Scenario: Notice without a session
+
+- **WHEN** an event with group value `c-7` names a session by its value, and a later event with group value `c-7` carries no session member, in a chat daemon
+- **THEN** the later event is delivered to the same session, and no dedicated session is created for `c-7`
+
+#### Scenario: Under the recent target
+
+- **WHEN** the same two events arrive in the TUI after the person moved on to another session
+- **THEN** the later event is delivered to the session the first one named, not to the session the person used last
+
+#### Scenario: The conversation moves
+
+- **WHEN** an event with group value `c-7` names a second session after the value was remembered for a first
+- **THEN** that event goes to the second session, and a later event of `c-7` that names no session goes to the second session too
+
+#### Scenario: After a restart
+
+- **WHEN** the process restarts and an event with a remembered group value arrives that names no session
+- **THEN** it is delivered to the session the value was remembered for before the restart
+
+#### Scenario: Session deleted
+
+- **WHEN** the remembered session is deleted and an event of its group arrives that names no session
+- **THEN** the event goes to the default target, which under `dedicated` is a new dedicated session for that group value
+
+#### Scenario: Value of a session the process does not hold
+
+- **WHEN** an event carries a session value that no session of the scope holds, and a group value that is remembered for a session of the scope
+- **THEN** the event is delivered to the remembered session
+
+#### Scenario: No group value
+
+- **WHEN** an event names no session and carries no group value, or the subscription sets no `groupField`
+- **THEN** the event goes to the default target
 
 ### Requirement: An event that names no session goes to a default target
 
@@ -536,7 +648,7 @@ In a flow process a subscriber SHALL belong to the flow run: it SHALL be started
 
 ### Requirement: A subscriber stops with its server, its process or its flow run
 
-A subscriber SHALL stop when its server is disabled or reconfigured, when the events extension is no longer in use, when its process loses the follower lock, and at shutdown. Deleting a session, or replacing it in a chat, SHALL NOT stop a subscriber. Deleting a session SHALL remove its stored session value and its dedicated-session record, so that a later event for it goes to the default target.
+A subscriber SHALL stop when its server is disabled or reconfigured, when the events extension is no longer in use, when its process loses the follower lock, and at shutdown. Deleting a session, or replacing it in a chat, SHALL NOT stop a subscriber. Deleting a session SHALL remove its stored session value and every record that routes events to it, so that a later event for it goes to the default target.
 
 #### Scenario: Session deleted
 
@@ -655,7 +767,7 @@ For a root session bound to a chat peer, a delivery that starts a turn SHALL sta
 
 ### Requirement: A subscription can deliver without waking
 
-With `wake: false` an event SHALL NOT start a turn, wake a waiting run or add a model call, and nothing SHALL be written to an idle session for it. Such events SHALL be held, the 20 latest per subscription and target, and stored as one delivery by the target's next run, at its start or after a tool batch, with the count of older ones left out. One that names no session SHALL be held for the process and taken by its next run whose agent qualifies; it SHALL never create a dedicated session.
+With `wake: false` an event SHALL NOT start a turn, wake a waiting run or add a model call, and nothing SHALL be written to an idle session for it. Such events SHALL be held, the 20 latest per subscription and target, and stored as one delivery by the target's next run, at its start or after a tool batch, with the count of older ones left out. One routed to no session SHALL be held for the process and taken by its next run whose agent qualifies; it SHALL never create a dedicated session.
 
 #### Scenario: Idle session
 
@@ -844,3 +956,13 @@ A stored subscriber SHALL be kept with its cursor under a scope: the runtime id 
 
 - **WHEN** a subscriber stopped reading because sixteen deliveries are held
 - **THEN** its state is `waiting` and names what it waits for
+
+#### Scenario: Waiting after a refusal
+
+- **WHEN** a subscription's open was answered with `Forbidden` and the next try is due in four minutes
+- **THEN** its state is `waiting`, and the entry holds the error's code and message and the time of the next try
+
+#### Scenario: No agent can use the server
+
+- **WHEN** no agent that could receive a subscription's events holds a tool of the server
+- **THEN** its state is `inactive` and the reason says so

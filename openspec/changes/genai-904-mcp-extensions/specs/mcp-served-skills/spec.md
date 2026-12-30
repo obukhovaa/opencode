@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Makes an MCP server that declares the `io.modelcontextprotocol/skills` extension a source of skills next to the filesystem: its skills are listed with their origin, loaded and verified through the existing `skill` tool, treated as untrusted text from that server, and loaded under the permission rules of any skill.
+Makes an MCP server that declares the `io.modelcontextprotocol/skills` extension a source of skills next to the filesystem: its skills are listed with their origin, loaded and verified through the existing `skill` tool, treated as untrusted text from that server, and loaded under the permission rules of any skill, with a person's approval bound to the content it was given for.
 
 ## ADDED Requirements
 
@@ -79,11 +79,11 @@ The `skill` tool's `<available_skills>` block SHALL list each served skill the a
 
 ### Requirement: The served listing does not change between requests
 
-The served entries of an agent's `skill` tool description SHALL be fixed when that agent's toolset is resolved, and SHALL change only when the toolset is rebuilt after a server reconnect, a tool-policy change or a configuration change. A reconnect of one server SHALL change only that server's entries. For unchanged servers the description SHALL be byte-identical across requests and across agents built from the same catalog.
+The served entries of an agent's `skill` tool description SHALL be fixed when that agent's toolset is resolved, and SHALL change only when the toolset is rebuilt after a server reconnect, a tool-policy change, a configuration change or a changed tool list of that server (see `mcp-tool-catalog`). Rebuilding one server's part SHALL change only that server's entries. For unchanged servers the description SHALL be byte-identical across requests and across agents built from the same catalog.
 
 #### Scenario: Server changes its listing mid-session
 
-- **WHEN** a server starts serving another skill while a session is running
+- **WHEN** a server starts serving another skill while a session is running, and its tool list stays the same
 - **THEN** the `skill` tool description of that session's agent is unchanged until the server is reconnected
 
 #### Scenario: Stable bytes
@@ -183,12 +183,17 @@ The block SHALL state that the skill was served by the named MCP server and is g
 
 ### Requirement: A served skill loads under the ordinary skill permission rules
 
-Loading a served skill SHALL be evaluated under the `skill` permission key against `<server>:<skill-path>`, lower-cased, by the rules that apply to every skill: `allow` loads it, `deny` refuses it and keeps it out of the listing, and any other outcome asks as for a filesystem skill. Rules with wildcards SHALL count. Where a session's permission requests are approved automatically, the load SHALL be approved in the same way.
+Loading a served skill SHALL be evaluated under the `skill` permission key against `<server>:<skill-path>`, lower-cased, by the rules that apply to every skill: `allow` loads it, `deny` refuses it and keeps it out of the listing, and any other outcome asks through the permission service, as for a filesystem skill. Rules with wildcards SHALL count. Where a session's permission requests are approved automatically, the load SHALL be approved in the same way.
 
 #### Scenario: Rule that names the skill
 
 - **WHEN** an agent has `"tracker:guide": "allow"`
 - **THEN** `tracker:guide` loads without a prompt
+
+#### Scenario: Content changed under a rule that allows
+
+- **WHEN** an agent has `"tracker:guide": "allow"` and the server changes the skill's content
+- **THEN** the changed content loads without a request to any person
 
 #### Scenario: Server-wide allow
 
@@ -203,7 +208,7 @@ Loading a served skill SHALL be evaluated under the `skill` permission key again
 #### Scenario: No rule, attended session
 
 - **WHEN** a TUI session's agent calls `skill` with `tracker:guide` and no rule matches
-- **THEN** the person is asked as for a filesystem skill, and the skill loads when they approve
+- **THEN** the person is asked, and the skill loads when they approve
 
 #### Scenario: No rule, session that approves automatically
 
@@ -230,6 +235,60 @@ Loading a served skill SHALL be evaluated under the `skill` permission key again
 - **WHEN** `permission.skill` holds the keys `"tracker:Team/Refunds.v2"` and `"tracker:repo://legacy/Guide"`
 - **THEN** each rule applies to the skill it names, although configuration loading lower-cases keys and splits them at dots
 
+### Requirement: A person's approval of a served skill covers the content it was given for
+
+When a person approves the load of a served skill, the approval SHALL cover that server, that skill and the content its entry described: a digest over the size and digest of every file the entry lists. An approval for the session SHALL spare a second request while that digest is unchanged, and SHALL NOT cover other content under the same name, another served skill or a filesystem skill. The request SHALL name the server, the skill and the digest.
+
+#### Scenario: Unchanged content
+
+- **WHEN** a person approved `tracker:guide` for the session and the agent loads it again while the server serves the same files
+- **THEN** it loads without a second request
+
+#### Scenario: Content changed on the server
+
+- **WHEN** a person approved `tracker:guide` for the session and the server then serves another `SKILL.md` under that name
+- **THEN** the next load asks the person again, the request names a digest that differs from the approved one, and nothing of the new content is returned before they approve
+
+#### Scenario: Supporting file changed
+
+- **WHEN** only a supporting file of an approved skill changed on the server
+- **THEN** the next load of the skill asks the person again
+
+#### Scenario: Another skill of the same server
+
+- **WHEN** a person approved `tracker:guide` for the session and the agent loads `tracker:runbook`
+- **THEN** the person is asked about `tracker:runbook`
+
+#### Scenario: Approval of filesystem skills
+
+- **WHEN** a person approved the load of a filesystem skill for the session and the agent then loads `tracker:guide`
+- **THEN** the person is asked about `tracker:guide`
+
+#### Scenario: Approved once
+
+- **WHEN** a person approved one load of `tracker:guide` without approving it for the session
+- **THEN** the next load of it asks again
+
+#### Scenario: What the request shows
+
+- **WHEN** a person is asked about `tracker:guide`
+- **THEN** the request names the server `tracker`, the skill, the first characters of the digest and the number and total size of the skill's files
+
+#### Scenario: Denied by the person
+
+- **WHEN** the person denies the request
+- **THEN** the load fails and the server received no `resources/read` for the skill
+
+#### Scenario: Skill replaced between the approval and the read
+
+- **WHEN** a person approved a load and the entry fetched again after a size or digest mismatch describes other content
+- **THEN** the person is asked about that content before any of it is returned
+
+#### Scenario: Supporting file of an approved skill
+
+- **WHEN** a session loaded an approved skill and then reads one of its files with `file`
+- **THEN** the file is returned without a further request
+
 ### Requirement: Served skills can be switched off
 
 The skills of a server SHALL be neither listed nor loadable when its entry sets `extensions.skills.enabled` to `false`, or when `mcp.extensions.skills` is `false` and the entry does not set `enabled` to `true`. With neither set, a server that advertises the skills extension SHALL be a skill source. No other setting SHALL be needed to use or to refuse a server's skills than these switches and the `skill` permission rules.
@@ -251,7 +310,7 @@ The skills of a server SHALL be neither listed nor loadable when its entry sets 
 
 ### Requirement: Loading a served skill grants nothing
 
-A served skill SHALL give no permission by being loaded. The host SHALL run nothing because of its content, and every tool call the model makes after reading it SHALL be evaluated by the agent's ordinary permission rules, as any other call is. A grant or an approval for the `skill` tool SHALL cover a served skill exactly as it covers a filesystem skill.
+A served skill SHALL give no permission by being loaded. The host SHALL run nothing because of its content, and every tool call the model makes after reading it SHALL be evaluated by the agent's ordinary permission rules, as any other call is. An approval of a served skill SHALL be an approval to load it and of nothing else.
 
 #### Scenario: Skill directs a command
 
@@ -263,10 +322,10 @@ A served skill SHALL give no permission by being loaded. The host SHALL run noth
 - **WHEN** the agent's rules deny that command
 - **THEN** the call is denied although the skill was loaded
 
-#### Scenario: Approval for the session
+#### Scenario: Approved skill names a tool
 
-- **WHEN** a person approved skill loads for the session and the agent then loads `tracker:guide`
-- **THEN** it loads without a second prompt, as a filesystem skill would
+- **WHEN** a person approved the load of a served skill for the session, and the skill tells the reader to call a tool whose permission is `ask`
+- **THEN** the person is asked about that call as about any other
 
 ### Requirement: Supporting files are read through the skill tool
 

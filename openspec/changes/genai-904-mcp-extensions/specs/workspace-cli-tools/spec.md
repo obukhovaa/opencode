@@ -16,6 +16,11 @@ The served MCP server SHALL answer, on the same standard input and output, a cli
 - **WHEN** a client sends `server/discover` and then a `tools/call` carrying its protocol version in `_meta`, with no `initialize`
 - **THEN** discovery lists revision `2026-07-28` and the call returns the same result as for the pre-2026 client
 
+#### Scenario: Later pre-2026 revision
+
+- **WHEN** a client sends `initialize` asking for revision `2025-11-25`
+- **THEN** the answer names `2025-11-25`, where before this change it named `2025-06-18`
+
 #### Scenario: Policy holds in both eras
 
 - **WHEN** either client calls a tool with a denied argument
@@ -76,7 +81,7 @@ When a 2026-07-28 `tools/call` declares the tasks extension and its process has 
 
 ### Requirement: `opencode tools serve` cancels a call that has not become a task
 
-A `notifications/cancelled` that names a `tools/call` which `tools serve` is still running inside the 10 second window SHALL stop that call's process group; no result SHALL be sent for the call and no task SHALL be created. Once a task was returned for a call, only `tasks/cancel` SHALL stop it.
+A `notifications/cancelled` that names a `tools/call` which `tools serve` is still running inside the 10 second window SHALL stop that call's process group; no result SHALL be sent for the call and no task SHALL be created. Once a task was returned for a call, only `tasks/cancel` SHALL stop it. A call that does not declare the tasks extension SHALL be stopped by that notification too, where before this change it ran to its end.
 
 #### Scenario: Cancelled inside the window
 
@@ -85,8 +90,8 @@ A `notifications/cancelled` that names a `tools/call` which `tools serve` is sti
 
 #### Scenario: Cancellation of a call the SDK serves
 
-- **WHEN** a client that does not declare the tasks extension cancels its call
-- **THEN** the cancellation is handled as before this change
+- **WHEN** a client that does not declare the tasks extension, of either era, sends `notifications/cancelled` for a call that is running
+- **THEN** the call's process group is stopped and the call does not run to its end
 
 ### Requirement: `opencode tools serve` answers task requests with the extension's errors
 
