@@ -88,12 +88,15 @@ var mcpSDKDefaults = []MCPSDKDefault{
 	// What the client makes of answers.
 	{Name: "tool-schema-decoding"},
 	{Name: "tool-result-decoding"},
+	{Name: "tool-list-redaction", Pinned: true},
 	{Name: "resource-link-rendering", Pinned: true},
 	// Diagnostics.
 	{Name: "sdk-log-level", Pinned: true},
 	{Name: "sdk-log-wording"},
 	// `opencode tools serve`, which is built on the SDK's server.
 	{Name: "serve-handshake-revision", Pinned: true},
+	{Name: "serve-cancellation", Pinned: true},
+	{Name: "serve-duplicate-request-ids"},
 	{Name: "serve-requests-of-2026-07-28"},
 	{Name: "serve-tool-annotations"},
 	{Name: "serve-unsupported-method-texts"},
@@ -377,6 +380,8 @@ func startMCPStdioServer(proc *mcpProc, name string, m config.MCPServer, policy 
 
 	stdio := &mcpStdioProcess{cmd: cmd, released: make(chan struct{})}
 	t := transport.NewIO(&mcpStdoutHold{r: stdout, released: stdio.released}, stdin, stderr)
+	// NewIO takes no options; this one only sets the logger.
+	transport.WithCommandLogger(mcpSDKLogger())(t)
 	// Started under no context, as the SDK started the transport it built
 	// for a command.
 	if err := t.Start(context.Background()); err != nil {

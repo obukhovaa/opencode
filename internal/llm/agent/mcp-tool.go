@@ -642,6 +642,15 @@ func redactToolList(ctx context.Context, res *mcp.ListToolsResult) *mcp.ListTool
 		// quote or backslash, but never hand back an unredacted list).
 		return &mcp.ListToolsResult{}
 	}
+	// The SDK writes a schema without properties with an empty properties
+	// object, where mcp-go v0.43.2 left the member out. Reading the list
+	// back must not turn "no properties" into "an empty set": the model
+	// provider is sent what Info() returns.
+	for i := range out.Tools {
+		if i < len(res.Tools) && res.Tools[i].InputSchema.Properties == nil && len(out.Tools[i].InputSchema.Properties) == 0 {
+			out.Tools[i].InputSchema.Properties = nil
+		}
+	}
 	return &out
 }
 

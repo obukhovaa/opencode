@@ -65,12 +65,23 @@ func toolFor(m *clitool.Manifest) mcp.Tool {
 	return mcp.NewToolWithRawSchema(m.Name, m.FullDescription(), schema)
 }
 
+// lifetimeKey carries the context of the whole server to a tool handler.
+type lifetimeKey struct{}
+
 // handlerFor runs one call through the shared path: Prepare (input
 // validation, template rendering, argument policy) → manifest default
 // permission (deny refuses; ask and allow run — the MCP client owns the
 // human prompt) → Exec → FormatResult → output cap.
 func handlerFor(m *clitool.Manifest) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		// A call runs under the context of the server, not of its request.
+		// The SDK cancels the request's context when the client sends
+		// notifications/cancelled for it, which would stop the process and
+		// answer the call with an error. mcp-go v0.43.2 ignored that
+		// notification: the call ran to its end and was answered.
+		if lifetime, ok := ctx.Value(lifetimeKey{}).(context.Context); ok {
+			ctx = lifetime
+		}
 		args := req.GetArguments()
 		if args == nil {
 			args = map[string]any{}
@@ -101,5 +112,8 @@ func Serve(ctx context.Context, s *server.MCPServer, in io.Reader, out io.Writer
 	if errLog != nil {
 		std.SetErrorLogger(errLog)
 	}
+	std.SetContextFunc(func(ctx context.Context) context.Context {
+		return context.WithValue(ctx, lifetimeKey{}, ctx)
+	})
 	return std.Listen(ctx, in, out)
 }

@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -25,6 +28,7 @@ import (
 	"github.com/opencode-ai/opencode/internal/clitool"
 	"github.com/opencode-ai/opencode/internal/clitool/mcpserve"
 	"github.com/opencode-ai/opencode/internal/config"
+	"github.com/opencode-ai/opencode/internal/llm/agent/runsecrets"
 	"github.com/opencode-ai/opencode/internal/llm/tools"
 )
 
@@ -53,10 +57,13 @@ func TestMCPSDKDefaults(t *testing.T) {
 		"sse-endpoint-origin":             sdkSSEEndpointOrigin,
 		"tool-schema-decoding":            sdkToolSchemaDecoding,
 		"tool-result-decoding":            sdkToolResultDecoding,
+		"tool-list-redaction":             sdkToolListRedaction,
 		"resource-link-rendering":         sdkResourceLinkRendering,
 		"sdk-log-level":                   sdkLogLevel,
 		"sdk-log-wording":                 sdkLogWording,
 		"serve-handshake-revision":        sdkServeHandshakeRevision,
+		"serve-cancellation":              sdkServeCancellation,
+		"serve-duplicate-request-ids":     sdkServeDuplicateRequestIDs,
 		"serve-requests-of-2026-07-28":    sdkServeModernRequests,
 		"serve-tool-annotations":          sdkServeToolAnnotations,
 		"serve-unsupported-method-texts":  sdkServeUnsupportedMethodTexts,
@@ -734,6 +741,33 @@ func sdkToolResultDecoding(t *testing.T) {
 	}
 }
 
+// A tool list that had a secret taken out of it still tells a schema without
+// properties from one with none listed. The SDK alone writes both with an
+// empty properties object, which the list is read back from.
+func sdkToolListRedaction(t *testing.T) {
+	const secret = "golden-secret-value"
+	ctx := runsecrets.WithSecrets(context.Background(), map[string]string{"GOLDEN": secret})
+	listed := &mcp.ListToolsResult{Tools: []mcp.Tool{
+		{Name: "bare", Description: "Uses " + secret + ".", InputSchema: mcp.ToolInputSchema{Type: "object"}},
+		{Name: "empty", InputSchema: mcp.ToolInputSchema{Type: "object", Properties: map[string]any{}}},
+		{Name: "full", InputSchema: mcp.ToolInputSchema{Type: "object", Properties: map[string]any{"a": map[string]any{"type": "string"}}, Required: []string{"a"}}},
+	}}
+	redacted := redactToolList(ctx, listed)
+	if redacted == listed || strings.Contains(redacted.Tools[0].Description, secret) {
+		t.Fatalf("the secret was not taken out: %q", redacted.Tools[0].Description)
+	}
+	if redacted.Tools[0].InputSchema.Properties != nil {
+		t.Errorf("a schema without properties came back with %v", redacted.Tools[0].InputSchema.Properties)
+	}
+	if got := redacted.Tools[1].InputSchema.Properties; got == nil || len(got) != 0 {
+		t.Errorf("a schema with no properties listed came back with %v", got)
+	}
+	full := redacted.Tools[2].InputSchema
+	if _, ok := full.Properties["a"]; !ok || len(full.Required) != 1 || full.Required[0] != "a" {
+		t.Errorf("a schema with properties came back as %+v", full)
+	}
+}
+
 // A resource link is shown to the model as v0.43.2 printed it.
 func sdkResourceLinkRendering(t *testing.T) {
 	raw := json.RawMessage(`{"content":[{"type":"resource_link","uri":"file:///a.txt","name":"a","title":"A","description":"d","mimeType":"text/plain","size":3}]}`)
@@ -772,6 +806,26 @@ func sdkLogLevel(t *testing.T) {
 	}
 	if out = sdkLogged(t, func(l *slog.Logger) { l.Debug("stderr mirror queue full; dropping chunk") }); out != "" {
 		t.Errorf("a debug record of the SDK is logged: %q", out)
+	}
+
+	// Every transport reports through that logger. One server at a time:
+	// each registry replaces the entry "golden".
+	transportOf := func(m config.MCPServer) transport.Interface {
+		return sdkAcquire(t, newWireRegistry(t, m)).client.(*mcpSDKClient).GetTransport()
+	}
+	for name, sdkTransport := range map[string]any{
+		"streamable http": transportOf(sdkHTTPConfig(newWireHTTPServer(t, nil))).(*mcpHTTPTransport).StreamableHTTP,
+		"http+sse":        transportOf(config.MCPServer{Type: config.MCPSse, URL: newWireSSEServer(t, nil).url}).(*mcpSSETransport).SSE,
+		"stdio":           transportOf(wireStdioConfig(filepath.Join(t.TempDir(), "stdio.jsonl"))).(*mcpStdioTransport).Stdio,
+	} {
+		field := reflect.ValueOf(sdkTransport).Elem().FieldByName("logger")
+		if !field.IsValid() || field.Type() != reflect.TypeOf((*slog.Logger)(nil)) {
+			t.Fatalf("the SDK's %s transport keeps its logger elsewhere now: audit its diagnostics again", name)
+		}
+		logger := *(**slog.Logger)(unsafe.Pointer(field.UnsafeAddr()))
+		if _, ok := logger.Handler().(mcpSDKLogHandler); !ok {
+			t.Errorf("the %s transport logs through %T", name, logger.Handler())
+		}
 	}
 }
 
@@ -825,6 +879,109 @@ func (b *sdkSyncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.Buffer.String()
+}
+
+// sdkServeSlowTool starts `opencode tools serve` with the tool "nap", which
+// prints "done" after two seconds, runs the handshake and starts a call of
+// the tool with id 2. send writes one more line; next returns the next
+// answer of the server.
+func sdkServeSlowTool(t *testing.T) (send func(string), next func() map[string]any) {
+	t.Helper()
+	wd := t.TempDir()
+	script := filepath.Join(wd, "nap.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 2\necho done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := clitool.Parse([]byte("name: nap\ndescription: Sleeps.\ncommand: "+script+"\npermission: allow\n"), filepath.Join(wd, "nap.yaml"), wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = mcpserve.Serve(ctx, mcpserve.New([]*clitool.Manifest{manifest}, "0.0.0-golden"), inR, outW, nil)
+	}()
+	t.Cleanup(func() {
+		inW.Close()
+		cancel()
+		select {
+		case <-served:
+		case <-time.After(10 * time.Second):
+			t.Error("the server did not stop")
+		}
+	})
+	lines := make(chan []byte, 8)
+	go func() {
+		sc := bufio.NewScanner(outR)
+		for sc.Scan() {
+			lines <- append([]byte(nil), sc.Bytes()...)
+		}
+	}()
+	send = func(line string) {
+		t.Helper()
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next = func() map[string]any {
+		t.Helper()
+		select {
+		case line := <-lines:
+			var answer map[string]any
+			if err := json.Unmarshal(line, &answer); err != nil {
+				t.Fatalf("the server wrote %q", line)
+			}
+			return answer
+		case <-time.After(15 * time.Second):
+			t.Fatal("no answer from the server")
+			return nil
+		}
+	}
+	send(fmt.Sprintf(sdkServeInitialize, "2025-06-18"))
+	next()
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nap","arguments":{"args":[]}}}`)
+	// Let the call start before anything is said about it.
+	time.Sleep(300 * time.Millisecond)
+	return send, next
+}
+
+// A call that the client cancels with notifications/cancelled runs to its
+// end and is answered, as on v0.43.2, whose server ignored the notification.
+// The SDK alone stops the process and answers with an error at once.
+func sdkServeCancellation(t *testing.T) {
+	send, next := sdkServeSlowTool(t)
+	start := time.Now()
+	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2,"reason":"changed my mind"}}`)
+	answer := next()
+	result, _ := answer["result"].(map[string]any)
+	content, _ := result["content"].([]any)
+	if len(content) != 1 || result["isError"] == true {
+		t.Fatalf("answer = %v, want the result of a call that ran", answer)
+	}
+	if text := content[0].(map[string]any)["text"]; text != "done\nexit status 0" {
+		t.Errorf("the call printed %q", text)
+	}
+	if elapsed := time.Since(start); elapsed < time.Second {
+		t.Errorf("the call was answered %s after its cancellation; it did not run to its end", elapsed)
+	}
+}
+
+// A request that reuses the id of a request that is still running is refused.
+// On v0.43.2 both were answered.
+func sdkServeDuplicateRequestIDs(t *testing.T) {
+	send, next := sdkServeSlowTool(t)
+	send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	refusal := next()
+	failure, _ := refusal["error"].(map[string]any)
+	if refusal["id"] != nil || failure["code"] != float64(mcp.INVALID_REQUEST) || failure["message"] != "Request ID is already in use" {
+		t.Errorf("answer to the second request = %v", refusal)
+	}
+	if first := next(); first["id"] != float64(2) || first["result"] == nil {
+		t.Errorf("answer to the first request = %v", first)
+	}
 }
 
 const sdkServeInitialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":%q,"capabilities":{},"clientInfo":{"name":"golden-client","version":"1"}}}`
