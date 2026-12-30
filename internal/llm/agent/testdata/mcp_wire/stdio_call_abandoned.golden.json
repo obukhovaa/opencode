@@ -1,0 +1,52 @@
+[
+  {
+    "bytes": 164,
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "capabilities": {},
+        "clientInfo": {
+          "name": "opencode",
+          "version": "0.0.0-golden"
+        },
+        "protocolVersion": "2025-06-18"
+      }
+    }
+  },
+  {
+    "bytes": 66,
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized",
+      "params": {}
+    }
+  },
+  {
+    "bytes": 97,
+    "message": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "text": "hi"
+        },
+        "name": "echo"
+      }
+    }
+  },
+  {
+    "bytes": 86,
+    "message": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {},
+        "name": "hang"
+      }
+    }
+  }
+]

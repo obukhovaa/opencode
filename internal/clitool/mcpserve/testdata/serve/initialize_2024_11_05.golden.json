@@ -1,0 +1,113 @@
+[
+  {
+    "sent": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "capabilities": {},
+        "clientInfo": {
+          "name": "golden-client",
+          "version": "1"
+        },
+        "protocolVersion": "2024-11-05"
+      }
+    },
+    "received": [
+      {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "tools": {}
+          },
+          "protocolVersion": "2024-11-05",
+          "serverInfo": {
+            "name": "opencode-cli-tools",
+            "version": "0.0.0-golden"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "sent": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized"
+    },
+    "received": []
+  },
+  {
+    "sent": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "tools/list"
+    },
+    "received": [
+      {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": {
+          "tools": [
+            {
+              "annotations": {},
+              "description": "Looks a record up.\n\nRuns the `echo` binary with a fixed argument template filled from the parameters; no shell is involved.",
+              "inputSchema": {
+                "properties": {
+                  "format": {
+                    "enum": [
+                      "JSON",
+                      "CSV"
+                    ],
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "query": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "verbose": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              },
+              "name": "lookup"
+            },
+            {
+              "annotations": {},
+              "description": "Echo wrapper.\n\nRuns the `echo` binary directly. `args` are passed verbatim as separate argv entries — no shell is involved, so quoting, pipes, `\u0026\u0026`, redirects and `$VAR` are not interpreted; put each argument in its own entry. Arguments outside the tool's policy are rejected before anything runs.",
+              "inputSchema": {
+                "properties": {
+                  "args": {
+                    "description": "Arguments for the binary, one argv entry per element, passed verbatim (no shell).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "timeout": {
+                    "description": "Seconds before the process is killed (default 120, max 600).",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "args"
+                ],
+                "type": "object"
+              },
+              "name": "say"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
