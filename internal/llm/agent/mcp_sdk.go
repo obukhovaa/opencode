@@ -77,6 +77,7 @@ var mcpSDKDefaults = []MCPSDKDefault{
 	{Name: "http-stream-resumption", Pinned: true},
 	{Name: "http-requests-after-404"},
 	{Name: "http-error-answers"},
+	{Name: "http-notification-204"},
 	{Name: "event-stream-parsing"},
 	{Name: "sse-response-deadline", Pinned: true},
 	{Name: "sse-endpoint-origin"},

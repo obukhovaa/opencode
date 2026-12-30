@@ -52,6 +52,7 @@ func TestMCPSDKDefaults(t *testing.T) {
 		"http-stream-resumption":          sdkStreamResumption,
 		"http-requests-after-404":         sdkRequestsAfter404,
 		"http-error-answers":              sdkErrorAnswers,
+		"http-notification-204":           sdkNotification204,
 		"event-stream-parsing":            sdkEventStreamParsing,
 		"sse-response-deadline":           sdkSSEResponseDeadline,
 		"sse-endpoint-origin":             sdkSSEEndpointOrigin,
@@ -574,6 +575,23 @@ func sdkErrorAnswers(t *testing.T) {
 			t.Errorf("a 500 has to retire the client and is not sent again")
 		}
 	})
+}
+
+// A server may answer a notification with 204. On v0.43.2 only 200 and 202
+// were taken, so such a server failed the connect at notifications/initialized
+// with "notification failed with status 204".
+func sdkNotification204(t *testing.T) {
+	srv := newWireHTTPServer(t, func(s *wireHTTPServer) {
+		s.intercept = func(w http.ResponseWriter, _ *http.Request, method string, _ []byte) bool {
+			if method != "notifications/initialized" {
+				return false
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return true
+		}
+	})
+	reg := newWireRegistry(t, sdkHTTPConfig(srv))
+	wireCall(t, reg)
 }
 
 // An event whose data spans several lines is put together. On v0.43.2 only
