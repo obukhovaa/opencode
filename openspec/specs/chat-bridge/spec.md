@@ -877,7 +877,7 @@ A tool failure no earlier update has delivered SHALL reach it once as the failur
 - **WHEN** two of the run's tool calls fail between two progress updates, and the relay accepts the next update
 - **THEN** the relay receives one `progress` frame with `failed` counting both and the last failure's tool and reason, and no text frame; a text-only peer bound to the same session receives both failure lines
 
-#### Scenario: Rejected progress falls back to the failure line
+#### Scenario: Rejected progress is carried by the next update
 
 - **WHEN** the relay rejects the progress update that carries a new failure
 - **THEN** the relay receives one text frame carrying `✗ <tool>#<id> · <reason>` for it

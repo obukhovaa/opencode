@@ -7,3 +7,5 @@
 **Fixed reason text.** The external adapter replaces the reason, so in-process chat cards keep the real one. A non-empty text keeps "a call failed" readable for a consumer that tests the key.
 
 **Rejected frame.** Counters are cumulative, so the next state carries the failure. A lost terminal state is not replaced, as before.
+
+**Run errors.** The failure reply stays, without its reason, because a run can fail with no `progress` frame. The fan-out sends one message to all peers, so `Outbound` carries the relay's version next to `Text`, and the fan-out picks it by the same capability test.

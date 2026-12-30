@@ -273,6 +273,11 @@ type Outbound struct {
 	// Text is the message itself, without the tool names of ToolHeader.
 	Text        string
 	Attachments []Attachment
+	// RelayText, when non-empty, replaces Text in SendBySessionID for a peer
+	// that takes run progress as state (ProgressRelayer, not MessageEditor).
+	// Such a peer's consumer shows Text to an end user, so a Text that quotes
+	// an internal error needs a version without it. Adapters do not read it.
+	RelayText string
 	// ToolHeader, when non-empty, is the "⌛ <tool names>" line of an
 	// intermediate assistant message (one that ended in tool calls). Chat
 	// adapters show it above Text with PrependToolHeader. The "external"

@@ -17,3 +17,11 @@
 
 - [x] 4.1 Tests for each item above; Slack output unchanged
 - [x] 4.2 `docs/bridge.md`
+
+## 5. Run errors
+
+- [x] 5.1 The run failure reply reaches relay peers without the reason
+- [x] 5.2 The reply for a run that cannot start is the same fixed sentence for relay peers; the sanitised reason is logged
+- [x] 5.3 The heartbeat failure line reaches relay peers without the reason
+- [x] 5.4 Tests for each item above; Slack text unchanged
+- [x] 5.5 `docs/bridge.md`

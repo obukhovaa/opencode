@@ -151,6 +151,9 @@ func (s *Service) sendToOnePeer(ctx context.Context, b store.Binding, out bridge
 	// by a prior outbound. The adapter receives the mention via
 	// Outbound.Mention and prepends it to the platform text.
 	peerOut := out
+	if out.RelayText != "" && relaysProgress(adapter) {
+		peerOut.Text = out.RelayText
+	}
 	peerOut.Peer = bridge.PeerRef{
 		Channel:  b.Channel,
 		Identity: b.IdentityID,

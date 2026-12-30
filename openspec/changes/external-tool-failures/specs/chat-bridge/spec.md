@@ -22,7 +22,101 @@ A failure handled after its run's terminal state SHALL NOT be relayed, because a
 - **WHEN** a tool call of the same session's run fails at `full`, or with tool updates disabled
 - **THEN** Slack gets the `✗` card with the reason, and the relay gets a `progress` frame counting the failure and naming the tool, and no text frame
 
+### Requirement: Relay peers get no run error text
+
+When a run fails or cannot start, the bridge SHALL NOT send the run's error, sanitised or not, to a peer whose adapter implements `ProgressRelayer` and not `MessageEditor`. Where another peer gets a line quoting the error, such a peer SHALL get a fixed sentence without it: `⚠️ The run failed. Resend your message to retry.` for a run a message started, and `Heartbeat started at HH:MMZ and failed.` for a heartbeat turn. The line SHALL NOT be dropped.
+
+#### Scenario: Failed run
+
+**Background for all scenarios in this requirement**
+
+The relay's consumer shows message text to an end user, while the error can quote paths, addresses and credentials. The line is kept because a run can fail with no `progress` frame. The sanitised reason of a run that cannot start SHALL be logged. Slack, Telegram and Mattermost peers SHALL keep their text unchanged.
+
+**Example**
+
+- **WHEN** a session is bound to a Slack peer and an `external` peer, and its run fails with no text and the error `open /srv/data/key.pem: permission denied`
+- **THEN** Slack gets `⚠️ The run failed: open /srv/data/key.pem: permission denied — resend your message to retry.` and the relay gets `⚠️ The run failed. Resend your message to retry.`
+
+#### Scenario: Run that cannot start
+
+- **WHEN** a message without files from an `external` peer cannot start a run, for a reason other than a busy session
+- **THEN** the peer gets `⚠️ The run failed. Resend your message to retry.`, and the log has the sanitised reason
+
+#### Scenario: Failed heartbeat
+
+- **WHEN** a heartbeat turn of an `external` peer started at 14:00Z fails
+- **THEN** the peer gets `Heartbeat started at 14:00Z and failed.`, and the reason is recorded with the beat's outcome
+
 ## MODIFIED Requirements
+
+### Requirement: Compact tool updates are one progress card per run, updated in place
+
+A tool update is a PROGRESS INDICATOR, not a transcript. In the default `compact` verbosity, when `cfg.Router.ToolUpdatesEnabled` is true, the bridge SHALL post exactly one progress message per agent run and SHALL update that message in place as the run proceeds. It SHALL NOT post a message per tool call.
+
+The card SHALL be posted when the run starts, reading `Thinking...`.
+
+#### Scenario: Run start posts the card
+
+**Background for all scenarios in this requirement**
+
+Each subsequent update SHALL carry the real number of tool calls completed so far in the run (`5 tool calls done`, `8 tool calls done`, …), the elapsed time since the card was created, and, when a call is known to be in flight, the name of the most recently started unfinished tool. When one or more calls have failed the card SHALL also carry the failure count and the most recent failure's reason, flattened to one line and rune-capped. When the run ends the card SHALL be updated one final time to a terminal state that names the total tool-call count and elapsed time, distinguishing a run that ended normally from one whose agent errored.
+
+In `compact` the bridge SHALL NOT send tool ARGUMENTS or successful result BODIES to the chat surface; both are durably recorded in the session store (`messages.parts`) and in the telemetry backend, which is where investigation belongs.
+
+Card updates SHALL be serialised so that a later count never overwrites an earlier one out of order, and SHALL be paced: completions arriving within the pacing interval collapse into one update carrying the latest counts. In-place editing SHALL use the platform's native edit call (Slack `chat.update`, Telegram `editMessageText`, Mattermost post update) through the optional `MessageEditor` adapter capability. If an edit fails the bridge SHALL post the card fresh to that peer and continue editing the new message.
+
+The card SHALL be created only if the live verbosity is `compact` when the run starts; once created it SHALL track every completion of that run regardless of later verbosity switches.
+
+A run that starts at `full` has no card, so a mid-run switch to `compact` leaves it with neither. For the remainder of such a run the bridge SHALL stay silent about calls STARTED after the switch — the reviewer asked for less noise — but SHALL still emit the result of any call whose pending per-call card was already posted. Adapters pair a result to its call card by tool-call ID and edit it in place, so an unemitted result strands a `🔧` card that reads as a tool still running. Failures surface either way.
+
+`cfg.Router.ToolUpdateVerbosity` selects the level: `compact` (default) or `full`, where `full` posts one card per tool call carrying the argument summary and a rune-capped result body. The values `verbose` and `debug` SHALL be accepted as aliases of `full`. An absent or unrecognised value SHALL resolve to `compact` — the quiet option is the fail-safe — and an unrecognised value SHALL be logged once at WARN.
+
+**Example**
+
+- **WHEN** a bound peer's message starts an agent run with `toolUpdatesEnabled: true` at `compact`
+- **THEN** one message reading `⏳ Thinking...` is posted to every bound peer whose adapter implements `MessageEditor`, before any tool call completes
+
+#### Scenario: Successful multi-call run updates one message
+
+- **WHEN** the run makes eight tool calls that all succeed and then ends normally
+- **THEN** the chat surface shows one progress message, updated in place through states such as `⏳ 5 tool calls done · 1m12s` and ending as `✓ Done · 8 tool calls · 3m40s`; no per-call message exists, and neither arguments nor result bodies appear in chat
+
+#### Scenario: Failed call folds into the card
+
+- **WHEN** the third call of the run fails with a multi-line error body
+- **THEN** the card shows `1 failed` and a second line `✗ <tool>#<id> · <reason>` with the body flattened to one line and truncated to the failure-reason cap; no separate failure message is posted to peers whose adapter edits in place
+
+#### Scenario: Burst of completions is coalesced
+
+- **WHEN** ten tool calls complete within one pacing interval
+- **THEN** the card receives fewer than ten edits and the last edit reads `10 tool calls done`
+
+#### Scenario: Agent error ends the card as failed
+
+- **WHEN** the agent run terminates with an error event after four tool calls
+- **THEN** the card's final state reads `✗ Run failed · 4 tool calls · <elapsed> · <reason>`, where `<reason>` is the error flattened to one line, capped at the failure-reason cap, with any HTML error page, URL query string and URL userinfo removed and echoed credentials redacted (a credential assignment drops the remaining suffix, including quoted or escaped values); a cancelled run (`/abort`, a session cancel, shutdown) shows no reason
+
+#### Scenario: A failed run without text still gets a reply
+
+- **WHEN** the agent run terminates with a non-cancel error event that carries no text, for example a model call answered by a gateway's HTML `502 Bad Gateway` page
+- **THEN** every bound peer receives exactly one reply `⚠️ The run failed: <reason> — resend your message to retry.`, with or without a progress card, and no HTML reaches chat; a relay peer receives the reply without the reason instead (see "Relay peers get no run error text")
+- **AND WHEN** the error event carries partial text, that text is delivered and no failure reply is posted
+- **AND WHEN** the run was cancelled, no failure reply is posted
+
+#### Scenario: Unset verbosity resolves to compact
+
+- **WHEN** `.opencode.json` sets `router.toolUpdatesEnabled: true` and omits `router.toolUpdateVerbosity` (or sets it to an unknown value such as `"chatty"`)
+- **THEN** the bridge renders the progress card; the unknown value additionally produces one WARN naming the configured value and the mode actually used
+
+#### Scenario: Switching to compact mid-run still closes open call cards
+
+- **WHEN** a run starts at `full`, posts a `🔧 <tool>#<id>` card for a call, and a reviewer sends `/verbosity compact` before that call completes
+- **THEN** the call's completion is still emitted, resolving the pending card; a call started after the switch produces no message at all, and any failure still surfaces
+
+#### Scenario: Verbose and debug are aliases of full
+
+- **WHEN** `router.toolUpdateVerbosity` is `"verbose"` or `"debug"`
+- **THEN** the bridge renders per-call cards with arguments and result bodies, and reports the live level as `full`
 
 ### Requirement: Per-session typing/reporting indicators
 
@@ -116,7 +210,7 @@ A tool failure no earlier update has delivered SHALL reach such a peer once as t
 - **WHEN** two of the run's tool calls fail between two progress updates, and the relay accepts the next update
 - **THEN** the relay receives one `progress` frame with `failed` counting both and the last failure's tool and reason, and no text frame; a text-only peer bound to the same session receives both failure lines
 
-#### Scenario: Rejected progress falls back to the failure line
+#### Scenario: Rejected progress is carried by the next update
 
 - **WHEN** the relay rejects the progress update that carries a new failure
 - **THEN** the rejection is logged, the relay receives no text frame, and the next progress update carries the failure in its count and last failed tool; only a text-only peer bound to the same session receives the line `✗ <tool>#<id> · <reason>`

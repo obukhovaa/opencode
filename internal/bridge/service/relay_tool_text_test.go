@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -167,5 +169,93 @@ func TestSendBySessionID_OnlyEnvelope(t *testing.T) {
 				t.Errorf("relay sends = %d; want %d", n, tt.wantSends)
 			}
 		})
+	}
+}
+
+// startErrorAgent fails every Run before it starts.
+type startErrorAgent struct {
+	agentpkg.Service
+	err error
+}
+
+func (a *startErrorAgent) Run(context.Context, string, string, int, ...message.Attachment) (<-chan agentpkg.AgentEvent, error) {
+	return nil, a.err
+}
+
+// TestRelayGetsNoRunErrorText: a run that fails, cannot start, or is a failed
+// heartbeat still gets its line on the relay, but with none of the error in
+// the text or in a progress state. Slack's text keeps the error.
+func TestRelayGetsNoRunErrorText(t *testing.T) {
+	const (
+		fixed  = "⚠️ The run failed. Resend your message to retry."
+		reason = "open /srv/data/key.pem: denied for sk-[redacted]"
+	)
+	runErr := errors.New("open /srv/data/key.pem: denied for sk-test123456")
+	slack := bridge.PeerRef{Channel: "slack", Identity: "default", PeerID: "D1"}
+	external := bridge.PeerRef{Channel: "external", Identity: "relay", PeerID: "job-1"}
+	failed := agentpkg.AgentEvent{Type: agentpkg.AgentEventTypeError, Error: runErr}
+	hb := &bridge.HeartbeatTurn{At: time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC)}
+
+	inbound := func(ag agentpkg.Service) func(*sessionDispatch, bridge.PeerRef) {
+		return func(d *sessionDispatch, peer bridge.PeerRef) {
+			if ta, ok := ag.(*terminalAgent); ok {
+				ta.d = d
+			}
+			d.svc.app.PrimaryAgents = map[config.AgentName]agentpkg.Service{config.AgentCoder: ag}
+			d.svc.app.PrimaryAgentKeys = []config.AgentName{config.AgentCoder}
+			in := testInbound("do the thing")
+			in.Peer = peer
+			d.handleInbound(context.Background(), in)
+		}
+	}
+	tests := []struct {
+		name      string
+		cfg       *bridge.Config
+		do        func(*sessionDispatch, bridge.PeerRef)
+		fansOut   bool // every bound peer gets the line, not only the sender
+		wantSlack string
+		wantRelay string
+	}{
+		{"failed run", &bridge.Config{}, inbound(&terminalAgent{ev: failed}), true,
+			"⚠️ The run failed: " + reason + " — resend your message to retry.", fixed},
+		{"failed run with a card", &bridge.Config{ToolUpdatesEnabled: true}, inbound(&terminalAgent{ev: failed}), true,
+			"⚠️ The run failed: " + reason + " — resend your message to retry.", fixed},
+		{"run that cannot start", &bridge.Config{}, inbound(&startErrorAgent{err: runErr}), false,
+			"bridge: agent run failed (" + runErr.Error() + "). If this keeps happening, use /reset in chat to clear the session " +
+				"or POST /session/S1/abort to release the busy lock.", fixed},
+		{"failed heartbeat", &bridge.Config{}, func(d *sessionDispatch, peer bridge.PeerRef) {
+			d.handleHeartbeatTerminal(context.Background(), peer, hb, failed)
+		}, false, "Heartbeat started at 14:00Z and failed: " + reason, "Heartbeat started at 14:00Z and failed."},
+	}
+	for _, tt := range tests {
+		for _, sender := range []bridge.PeerRef{slack, external} {
+			t.Run(tt.name+" from "+sender.Channel, func(t *testing.T) {
+				svc, ed, relay := newRelayTestSvc(t, tt.cfg)
+				tt.do(newBareDispatch(svc, "S1"), sender)
+
+				var wantSlack, wantRelay []string
+				if tt.fansOut || sender == slack {
+					wantSlack = []string{tt.wantSlack}
+				}
+				if tt.fansOut || sender == external {
+					wantRelay = []string{tt.wantRelay}
+				}
+				if got := sendTexts(ed.Sends()); !slices.Equal(got, wantSlack) {
+					t.Errorf("slack sends = %q; want %q", got, wantSlack)
+				}
+				if got := sendTexts(relay.Sends()); !slices.Equal(got, wantRelay) {
+					t.Errorf("relay sends = %q; want %q", got, wantRelay)
+				}
+				states, _ := relay.States()
+				if tt.cfg.ToolUpdatesEnabled && len(states) == 0 {
+					t.Error("relay got no progress state for a run with a card")
+				}
+				for _, s := range states {
+					if s.LastFailureReason != "" || s.LastFailedTool != "" || s.CurrentToolDescription != "" {
+						t.Errorf("relay state = %+v; want nothing of the run's error", s)
+					}
+				}
+			})
+		}
 	}
 }

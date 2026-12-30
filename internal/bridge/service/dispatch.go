@@ -616,7 +616,7 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 			// Non-busy error: the run never started, so the ack must NOT be
 			// resolved to "▶ Processing…" — that would contradict the failure
 			// reply sent immediately after. Leave the "⏳ queued" text in place.
-			logging.Warn("bridge: agent.Run failed", "session", d.sessionID, "reason", "run_start_failed")
+			logging.Warn("bridge: agent.Run failed", "session", d.sessionID, "reason", "run_start_failed", "err", sanitizeRunError(err))
 			if len(in.Attachments) > 0 || batchHasAttachments(in) {
 				d.svc.rejectAcceptedInput(ctx, d.sessionID, in)
 				return
@@ -625,7 +625,12 @@ func (d *sessionDispatch) handleInbound(ctx context.Context, in bridge.Inbound) 
 				d.finishHeartbeat(ctx, in.Peer, hb, "", err)
 				return
 			}
-			d.svc.replyToPeer(ctx, in.Peer, runFailureMessage(err, d.sessionID), false, d.sessionID)
+			reply := runFailureMessage(err, d.sessionID)
+			if relaysProgress(d.svc.Adapter(in.Peer.Channel, in.Peer.Identity)) {
+				// Its consumer shows the text to an end user.
+				reply = runFailureLine("")
+			}
+			d.svc.replyToPeer(ctx, in.Peer, reply, false, d.sessionID)
 			return
 		}
 		if hb != nil && !hb.Manual {
@@ -766,7 +771,12 @@ func (d *sessionDispatch) finishHeartbeat(ctx context.Context, peer bridge.PeerR
 		d.svc.recordHeartbeatOutcome(ctx, peer, hb.At, heartbeat.OutcomeSkipped, reason)
 	case runErr != nil:
 		reason := sanitizeRunError(runErr)
-		d.svc.replyToPeer(ctx, peer, heartbeat.FailureLine(hb.At, reason), false, d.sessionID)
+		line := heartbeat.FailureLine(hb.At, reason)
+		if relaysProgress(d.svc.Adapter(peer.Channel, peer.Identity)) {
+			// Its consumer shows the text to an end user.
+			line = heartbeat.FailureLine(hb.At, "")
+		}
+		d.svc.replyToPeer(ctx, peer, line, false, d.sessionID)
 		d.svc.recordHeartbeatOutcome(ctx, peer, hb.At, heartbeat.OutcomeError, reason)
 	case strings.TrimSpace(reply) == "" || heartbeat.IsSilentAck(reply):
 		d.svc.recordHeartbeatOutcome(ctx, peer, hb.At, heartbeat.OutcomeSilent, "")
@@ -1058,13 +1068,16 @@ func (d *sessionDispatch) handleTerminalEvent(ctx context.Context, ev agent.Agen
 }
 
 // sendRunFailureLine tells every bound peer that the run failed and why.
+// A peer that takes run progress as state is not told why: its consumer
+// shows the line to an end user. It still gets the line, because a run can
+// fail with no progress frame.
 // Before it existed an agent error with no partial text reached chat only
 // as the progress card's "✗ Run failed" status — with no reason, and
 // nothing at all for a peer without a card (tool updates off, or an
 // adapter that cannot edit messages).
 func (d *sessionDispatch) sendRunFailureLine(ctx context.Context, runErr error) {
 	line := runFailureLine(sanitizeRunError(runErr))
-	results, err := d.svc.SendBySessionID(ctx, d.sessionID, bridge.Outbound{Text: line})
+	results, err := d.svc.SendBySessionID(ctx, d.sessionID, bridge.Outbound{Text: line, RelayText: runFailureLine("")})
 	if err != nil {
 		logging.Warn("bridge: run failure line fan-out failed",
 			"session", d.sessionID, "err", err)
