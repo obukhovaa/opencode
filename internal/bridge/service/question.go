@@ -111,6 +111,10 @@ type pendingQuestion struct {
 	askedAt   time.Time
 	lastNudge time.Time
 	nudges    int
+	// numbered holds the peers that were sent the numbered-options text.
+	// Only there does a typed number name a choice (question_typed.go). Guarded
+	// by QuestionRouter.mu.
+	numbered map[bridge.PeerRef]bool
 }
 
 // NewQuestionRouter constructs a router and starts the subscriber
@@ -350,7 +354,8 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 	// agent. On failure, preserve the input and restore pending only if that
 	// exact request is still live; a competing bound reply must not resurrect it.
 	if hasBuffered {
-		answers := inputQuestionAnswers(buffered.Text, pend.prompts, len(buffered.Attachments) > 0)
+		// Written before the question was shown, so no numbered list was seen.
+		answers := inboundQuestionAnswers(buffered, pend.prompts, false)
 		if err := r.replyFlowQuestion(ctx, pend.requestID, answers, inboundFollowUp(buffered)); err != nil {
 			logging.Warn("bridge: auto-answer from buffered inbound failed — preserving input if the step still owns it",
 				"session", req.SessionID, "reqID", pend.requestID, "reason", "question_reply_rejected")
@@ -387,7 +392,9 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 			if buffered.AttachmentAnswered != nil {
 				buffered.AttachmentAnswered(pend.requestID)
 			}
-			r.rememberAnswers(req.SessionID, answers)
+			if !typedVerbatim(buffered) {
+				r.rememberAnswers(req.SessionID, answers)
+			}
 			logging.Info("bridge: interactive question auto-answered from buffered reviewer message",
 				"session", req.SessionID, "reqID", pend.requestID)
 			return
@@ -446,6 +453,8 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 					"peer", peer, "err", err)
 			}
 		}
+		// Before the send: the reply can arrive before Send returns.
+		r.markNumbered(pend, peer)
 		_, _ = r.svc.Send(sendCtx, peer, text, "", nil)
 	}
 }
@@ -530,18 +539,23 @@ func (r *QuestionRouter) tryInteractiveSend(ctx context.Context, peer bridge.Pee
 // reply was consumed (i.e. the inbound should NOT be passed to the
 // dispatcher as a regular prompt). Numeric replies map to choice indexes;
 // other text is treated as a custom answer if the question allows it.
+// Text typed on the external channel is kept as typed (question_typed.go).
 func (r *QuestionRouter) TryHandleQuestionReply(ctx context.Context, sessionID string, in bridge.Inbound) bool {
 	if in.Source == bridge.InboundSourceNotice {
 		return false
 	}
 	r.mu.Lock()
 	pending, ok := r.pending[sessionID]
+	numbered := ok && pending.numbered[numberedKey(in.Peer)]
 	if ok {
 		delete(r.pending, sessionID)
 	}
 	r.mu.Unlock()
 
 	if !ok {
+		if typedVerbatim(in) {
+			return false // typed again on purpose: never a repeated click
+		}
 		// No pending question — check the stale-click cache. A reviewer
 		// who clicks the same button twice (or whose adapter delivers a
 		// buffered callback after Reply consumed the question) lands here.
@@ -569,7 +583,7 @@ func (r *QuestionRouter) TryHandleQuestionReply(ctx context.Context, sessionID s
 		return true
 	}
 
-	answers := inputQuestionAnswers(in.Text, pending.prompts, len(in.Attachments) > 0)
+	answers := inboundQuestionAnswers(in, pending.prompts, numbered)
 	if err := r.replyFlowQuestion(ctx, pending.requestID, answers, inboundFollowUp(in)); err != nil {
 		if len(in.Attachments) > 0 && errors.Is(err, errDurableQuestionStore) {
 			live := false
@@ -593,7 +607,9 @@ func (r *QuestionRouter) TryHandleQuestionReply(ctx context.Context, sessionID s
 	if in.AttachmentAnswered != nil {
 		in.AttachmentAnswered(pending.requestID)
 	}
-	r.rememberAnswers(sessionID, answers)
+	if !typedVerbatim(in) {
+		r.rememberAnswers(sessionID, answers)
+	}
 	r.maybeAckAnswer(ctx, in, answers, sessionID)
 	return true
 }
