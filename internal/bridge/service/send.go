@@ -20,7 +20,9 @@ import (
 const sendWorkerCap = 4
 
 // SendBySessionID fans `out` (text + optional attachments) across every
-// peer bound to sessionID. Returns the per-peer outcomes — callers can
+// peer bound to sessionID. Sends nothing, with no error, when only an echoed
+// attribution envelope was in the text, and skips a tool card for a peer that
+// takes run progress instead (Delivered false, no Err). Returns the per-peer outcomes — callers can
 // log/surface failures but the agent itself is NOT informed of per-peer
 // errors (per the chat-bridge spec: "the agent is not told about per-peer
 // failures — partial fan-out failure is a delivery concern, not a
@@ -47,6 +49,12 @@ func (s *Service) SendBySessionID(ctx context.Context, sessionID string, out bri
 	// fan-out boundary so users never see "[<reviewer> via slack]: …"
 	// appear in an agent message.
 	out.Text = StripAttribution(out.Text)
+	if out.Text == "" && len(out.Attachments) == 0 && out.Render == nil {
+		// Only an echoed envelope: a send would post an empty message, or
+		// the bare tool header.
+		logging.Info("bridge: nothing to send after stripping attribution", "session", sessionID)
+		return nil, nil
+	}
 
 	results := make([]PerPeerSendResult, len(bindings))
 	worker := make(chan struct{}, sendWorkerCap)
@@ -74,6 +82,21 @@ func (s *Service) SendBySessionID(ctx context.Context, sessionID string, out bri
 	}
 	wg.Wait()
 	return results, nil
+}
+
+// isToolCard reports whether hint is a per-call tool card.
+func isToolCard(hint *bridge.RenderHint) bool {
+	return hint != nil && (hint.Kind == bridge.RenderKindToolCall || hint.Kind == bridge.RenderKindToolResult)
+}
+
+// relaysProgress reports whether a gets run progress as structured state
+// rather than as an edited message. Such a peer gets no tool text.
+func relaysProgress(a bridge.Adapter) bool {
+	if _, ok := a.(bridge.MessageEditor); ok {
+		return false
+	}
+	_, ok := a.(bridge.ProgressRelayer)
+	return ok
 }
 
 // PerPeerSendResult is one row of the SendBySessionID fan-out outcome.
@@ -110,6 +133,13 @@ func (s *Service) sendToOnePeer(ctx context.Context, b store.Binding, out bridge
 		return res
 	}
 
+	// The external channel's consumer shows message text to an end user, and
+	// a tool card can hold arguments, results and raw errors. Such a peer
+	// gets a failed call as run progress instead (see deliverProgress).
+	if isToolCard(out.Render) && relaysProgress(adapter) {
+		return res
+	}
+
 	// Stamp the binding's sessionId onto ctx unconditionally. This is a
 	// no-op for every adapter except "external", which has no other way
 	// to learn the sessionId — bridge.Outbound / bridge.PeerRef carry no
@@ -121,6 +151,9 @@ func (s *Service) sendToOnePeer(ctx context.Context, b store.Binding, out bridge
 	// by a prior outbound. The adapter receives the mention via
 	// Outbound.Mention and prepends it to the platform text.
 	peerOut := out
+	if out.RelayText != "" && relaysProgress(adapter) {
+		peerOut.Text = out.RelayText
+	}
 	peerOut.Peer = bridge.PeerRef{
 		Channel:  b.Channel,
 		Identity: b.IdentityID,

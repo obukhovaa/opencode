@@ -227,6 +227,9 @@ func TestHeaderIsPlainText(t *testing.T) {
 	if got, want := FailureLine(utc("2026-11-02 10:40"), "boom"), "Heartbeat started at 10:40Z and failed: boom"; got != want {
 		t.Fatalf("FailureLine = %q, want %q", got, want)
 	}
+	if got, want := FailureLine(utc("2026-11-02 10:40"), ""), "Heartbeat started at 10:40Z and failed."; got != want {
+		t.Fatalf("FailureLine without a reason = %q, want %q", got, want)
+	}
 	for _, s := range []string{got, FailureLine(utc("2026-11-02 10:40"), "x"), SkipNotice(utc("2026-11-02 10:40"), "x"), Describe(Record{Settings: Settings{State: StateOn}}, ""), Reminder()} {
 		for _, r := range s {
 			if r > 0x2000 && r != '•' && r != '—' && r != '’' {

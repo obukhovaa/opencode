@@ -35,6 +35,14 @@ func TestStripAttributionRemovesEnvelope(t *testing.T) {
 	}
 }
 
+func TestStripAttributionRemovesExternalEnvelope(t *testing.T) {
+	t.Parallel()
+	in := AttributionEnvelope(bridge.PeerRef{Channel: "external", Identity: "relay", PeerID: "conversation-1"}, "looks good")
+	if got := StripAttribution(in); got != "looks good" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestStripAttributionRemovesNestedEnvelopes(t *testing.T) {
 	t.Parallel()
 	// Defensive: an agent quoting prior context could include multiple

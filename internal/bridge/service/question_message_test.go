@@ -47,8 +47,8 @@ func TestQuestionMessage_IntermediateTextThenMessageThenQuestion(t *testing.T) {
 	if len(sends) != 3 {
 		t.Fatalf("sends = %q; want the intermediate text, the message, the question", sendTexts(sends))
 	}
-	if sends[0].Text != "⌛ question\nLet me sum it up." {
-		t.Errorf("first send = %q; want the intermediate text", sends[0].Text)
+	if chatText(sends[0]) != "⌛ question\nLet me sum it up." {
+		t.Errorf("first send = %q; want the intermediate text", chatText(sends[0]))
 	}
 	if sends[1].Text != questionAnswer {
 		t.Errorf("second send = %q; want the message word for word", sends[1].Text)

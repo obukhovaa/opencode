@@ -965,7 +965,7 @@ func (a *Adapter) Send(ctx context.Context, out bridge.Outbound) bridge.SendResu
 	// Prepend the mention FIRST so it lands inside the rendered content
 	// (blocks or plain text) rather than being a separate, unstyled
 	// prefix — see the double-mention-prepend regression test.
-	text := bridge.PrependMentionIfMissing(out.Mention, out.Text)
+	text := bridge.PrependMentionIfMissing(out.Mention, bridge.PrependToolHeader(out.ToolHeader, out.Text))
 
 	// Text part first.
 	resolved := ""

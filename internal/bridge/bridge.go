@@ -57,6 +57,18 @@ func PrependMentionIfMissing(mention, text string) string {
 	return mention + " " + text
 }
 
+// PrependToolHeader puts an intermediate message's tool-name header
+// (Outbound.ToolHeader) on its own line above text. Chat adapters call it
+// before PrependMentionIfMissing, so the mention lands ahead of the header.
+//
+// Empty header → returns text unchanged.
+func PrependToolHeader(header, text string) string {
+	if header == "" {
+		return text
+	}
+	return header + "\n" + text
+}
+
 // Attachment is the bridge-local file-attachment value type. It mirrors
 // internal/Attachment field-for-field — the orchestrator service
 // translates between the two at the agent.Run boundary. This indirection
@@ -257,9 +269,22 @@ func (in Inbound) AnswerWasAcknowledgedByTransport() bool {
 // resolves multi-peer sessions to N Outbound values before dispatching
 // adapters in parallel.
 type Outbound struct {
-	Peer        PeerRef
+	Peer PeerRef
+	// Text is the message itself, without the tool names of ToolHeader.
 	Text        string
 	Attachments []Attachment
+	// RelayText, when non-empty, replaces Text in SendBySessionID for a peer
+	// that takes run progress as state (ProgressRelayer, not MessageEditor).
+	// Such a peer's consumer shows Text to an end user, so a Text that quotes
+	// an internal error needs a version without it. Adapters do not read it.
+	RelayText string
+	// ToolHeader, when non-empty, is the "⌛ <tool names>" line of an
+	// intermediate assistant message (one that ended in tool calls). Chat
+	// adapters show it above Text with PrependToolHeader. The "external"
+	// adapter leaves it out: the names are internal and its consumer shows
+	// Text to an end user as is. An adapter that does not read this field
+	// shows no tool names.
+	ToolHeader string
 	// Mention, when non-empty, is the platform-native ping prefix that
 	// the orchestrator wants prepended to Text for this delivery only.
 	// The orchestrator passes this through from the binding row's
@@ -570,7 +595,8 @@ type RunProgress struct {
 	// failure — the reason flattened to one line and rune-capped, as on
 	// the card. Both are empty until a call fails. When several calls
 	// fail between two states, Failed counts them all and these name
-	// only the last, as the card does.
+	// only the last, as the card does. The reason is the tool's own error
+	// text; an adapter whose consumer is an end user does not pass it on.
 	LastFailedTool    string
 	LastFailureReason string
 	// Elapsed is the run's wall-clock age at this state.
@@ -597,7 +623,10 @@ const (
 // An adapter that implements MessageEditor gets the rendered card through
 // that and is not offered RunProgress. SendProgress receives every paced
 // update of the run, starting with the "Thinking..." state and ending
-// with one terminal state. Delivery is best-effort: a failed send is not
+// with one terminal state. In a run without a card (tool updates off, or
+// full verbosity) the updates start at the first failed tool call, and a
+// run with none sends nothing: such an adapter never gets tool cards or
+// failure lines as text. Delivery is best-effort: a failed send is not
 // retried, and a bridge stopped mid-run sends no terminal state, so a
 // consumer treats the run's final reply as its authoritative end.
 type ProgressRelayer interface {

@@ -68,6 +68,7 @@ type relayQuestion struct {
 // has to tell "zero" from "absent" — except currentToolDescription,
 // which is present only when set, so a frame for a call without a
 // description is byte-identical to one from before the key existed.
+// LastFailureReason is relayToolFailureReason after a failure, else empty.
 type relayProgress struct {
 	Status                 string `json:"status"`
 	ToolsDone              int    `json:"toolsDone"`
@@ -97,6 +98,9 @@ type relayStopped struct {
 	Outcome           string   `json:"outcome"`
 	DroppedMessageIDs []string `json:"droppedMessageIds"`
 }
+
+// relayToolFailureReason stands in for a failed call's error text.
+const relayToolFailureReason = "tool call failed"
 
 // relayKind values.
 const (

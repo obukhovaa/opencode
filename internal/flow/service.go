@@ -170,6 +170,7 @@ type service struct {
 
 	interactiveHook InteractiveHook // nil → uses nopInteractiveHook (fail-fast)
 	promptResolver  PromptResolver  // nil → uses the global Langfuse prompt client
+	supersedeWait   time.Duration   // how long a re-entered step waits for the pass it replaced
 }
 
 // PromptResolver resolves a step's langfusePromptPath to prompt text.
@@ -289,6 +290,8 @@ func NewService(
 		querier:     querier,
 		permissions: permissions,
 		agents:      agents,
+
+		supersedeWait: defaultSupersedeWait,
 	}
 }
 
@@ -605,6 +608,7 @@ func (s *service) RunWithOptions(ctx context.Context, sessionPrefix string, flow
 	}
 	fallbackEntries := make(map[string]int, len(f.Spec.Steps))
 	maxFallbackEntries := f.Spec.EffectiveMaxFallbackEntries()
+	passes := stepPasses{}
 
 	go func() {
 		for work := range nextSteps {
@@ -684,8 +688,45 @@ func (s *service) RunWithOptions(ctx context.Context, sessionPrefix string, flow
 				}
 			}
 
-			go func(w stepWork, sessID string) {
+			// Going back while the step still runs: a cycle re-entry from
+			// another step replaces every pass of the step that has not
+			// ended. They share one agent session, so without this the new
+			// pass is refused with ErrSessionBusy. A self-loop is exempt: it
+			// is enqueued by the pass it follows, which has already reported
+			// its outcome. So is a postponed entry: it only parks the step
+			// and runs no agent.
+			var earlier []*stepPass
+			if work.cycle && !work.postpone && !isSelfLoop {
+				earlier = passes.unfinished(stepSessionID)
+			}
+			for _, p := range earlier {
+				if p.supersede() {
+					logging.Info("Flow step entered again while running; stopping its earlier pass",
+						"step", work.step.ID, "stopped_iteration", p.iteration)
+				}
+				// The earlier pass may not have written its row yet.
+				work.iteration = max(work.iteration, p.iteration+1)
+			}
+			if len(earlier) > 0 {
+				s.recordReentry(ctx, work, stepSessionID)
+			}
+			passCtx, pass := newStepPass(ctx, work.iteration)
+			passes.add(stepSessionID, pass)
+
+			go func(ctx context.Context, w stepWork, sessID string) {
 				defer wg.Done()
+				defer pass.finish()
+				// Before taking a slot: the earlier pass may hold the last one.
+				if len(earlier) > 0 {
+					if waitErr := waitForPasses(ctx, w.step.ID, sessID, earlier, s.supersedeWait); waitErr != nil {
+						if stepPassSuperseded(ctx) {
+							return
+						}
+						s.ensureStepEntryRow(ctx, f, w.step, sessID, rootSessionID, w.args, w.iteration, w.prevStep)
+						s.handleStepError(ctx, w.step, sessID, rootSessionID, f.ID, w.args, w.iteration, waitErr, &wg, agentEvents, flowStates, nextSteps, f)
+						return
+					}
+				}
 				if stepSlots != nil {
 					select {
 					case stepSlots <- struct{}{}:
@@ -693,6 +734,9 @@ func (s *service) RunWithOptions(ctx context.Context, sessionPrefix string, flow
 					case <-ctx.Done():
 						return
 					}
+				}
+				if stepPassSuperseded(ctx) {
+					return
 				}
 				stepCtx := context.WithValue(ctx, stepEntryKey{}, StepEntry{SessionID: sessID, Iteration: w.iteration})
 				if opts.BeforeStep != nil {
@@ -709,7 +753,7 @@ func (s *service) RunWithOptions(ctx context.Context, sessionPrefix string, flow
 					runDefinition = opts.DefinitionSnapshot()
 				}
 				s.runStep(stepCtx, runDefinition, w.step, sessID, rootSessionID, w.args, w.prevStep, &wg, agentEvents, flowStates, nextSteps, w.postpone, w.resumed, w.iteration)
-			}(work, stepSessionID)
+			}(passCtx, work, stepSessionID)
 		}
 	}()
 
@@ -907,6 +951,12 @@ func (s *service) runStep(
 	// NOTE: Structured output referenced via template variables if needed
 	if prevState != nil && prevState.Output != "" && !prevState.IsStructOutput {
 		prompt = fmt.Sprintf("Previous step (%s) output:\n%s\n\n%s", prevState.StepID, prevState.Output, prompt)
+	}
+
+	// A superseded pass must not put its args and iteration back on the row the
+	// newer pass owns. Parking is this pass's outcome; running is not.
+	if stepPassSuperseded(ctx) || (status == FlowStatusPostponed && !settleStepPass(ctx, step.ID)) {
+		return
 	}
 
 	argsJSON, _ := marshalPersistedArgs(args)
@@ -1183,6 +1233,10 @@ func (s *service) runStep(
 	exhaustedAttempts := 0
 	inputAttempts := stepInputAttempts{delivery: stepDeliveryFromContext(ctx)}
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		// A retry would run on the session the newer pass is waiting for.
+		if stepPassSuperseded(ctx) {
+			return
+		}
 		// The prompt a retry re-sends. Identical to the first attempt's
 		// except after a turn exhaustion, where re-sending it verbatim is
 		// actively misleading: the session tail is the forced max-turns
@@ -1382,6 +1436,9 @@ func (s *service) runStep(
 		}
 	}
 doneRetry:
+	if stepPassSuperseded(ctx) {
+		return
+	}
 
 	if lastErr != nil {
 		// A transient provider error (rate limit / HTTP-2 stream reset) that
@@ -1487,6 +1544,9 @@ doneRetry:
 			logging.Info("Flow step interrupted by process shutdown; leaving it running for recovery", "step", step.ID, "error", lastErr)
 			return
 		}
+		if !settleStepPass(ctx, step.ID) {
+			return
+		}
 		// When the parent ctx is cancelled (graceful shutdown, ctx-cancelled
 		// retry-delay path above) the failure-state UPDATE would also fail
 		// the SQL call immediately, leaving the flow_state row stuck on
@@ -1586,6 +1646,12 @@ doneRetry:
 			// the event for any consumer that inspects it.
 			result.StructOutput = forced
 		}
+	}
+
+	// From here on the pass reports its completion and follows its rules, or,
+	// superseded, does neither.
+	if !settleStepPass(ctx, step.ID) {
+		return
 	}
 
 	var output string
@@ -1791,6 +1857,11 @@ func (s *service) postponeStepForTransientError(
 		carryOutput, carryIsStruct = existingFS.Output, existingFS.IsStructOutput
 	}
 
+	// Superseded: nothing to park, and the caller must not fail the step either.
+	if !settleStepPass(ctx, step.ID) {
+		return true
+	}
+
 	logging.Warn("Flow step hit a transient provider error; postponing for timed auto-resume",
 		"step", step.ID, "resume_after", *step.ResumeAfter,
 		"carried_output_bytes", len(carryOutput.String), "error", cause)
@@ -1878,6 +1949,9 @@ func (s *service) handleStepError(
 	// terminal, and recovery (RecoverRunning) resumes only `running` rows.
 	if interruptedByShutdown(ctx) {
 		logging.Info("Flow step interrupted by process shutdown; leaving it running for recovery", "step", step.ID, "error", err)
+		return
+	}
+	if !settleStepPass(ctx, step.ID) {
 		return
 	}
 	// A transient provider error (rate limit / stream reset) on an opted-in
@@ -2432,6 +2506,22 @@ func (s *service) ensureStepEntryRow(ctx context.Context, f *Flow, step Step, se
 		return err
 	}
 	return nil
+}
+
+// recordReentry puts a re-entry's args and iteration on the step's `running`
+// row before its pass waits for the one it replaces, so a process that dies
+// during the wait recovers the new choices and not the dropped ones. Best
+// effort: runStep writes the row again once the pass starts.
+func (s *service) recordReentry(ctx context.Context, work stepWork, sessionID string) {
+	argsJSON, _ := marshalPersistedArgs(work.args)
+	if _, err := s.querier.UpdateFlowState(ctx, db.UpdateFlowStateParams{
+		Status:    string(FlowStatusRunning),
+		Args:      sql.NullString{String: string(argsJSON), Valid: true},
+		Iteration: int64(work.iteration),
+		SessionID: sessionID,
+	}); err != nil {
+		logging.Debug("Could not record the step's re-entry before it starts", "step", work.step.ID, "session_id", sessionID, "error", err)
+	}
 }
 
 // copySessionMessages copies the parent's whole history and, when the parent
