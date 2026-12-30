@@ -221,7 +221,7 @@ When a run that the bridge did not dispatch — an auto-resume for a `bash`, `ta
 
 ### Requirement: Permission requests of a chat-bound session are asked in the chat under `ask`
 
-With `router.permissionMode` `ask`, a permission request of a bound session, or of a subagent session under it, SHALL be posted to the bound peers as one prompt that names the tool and what it would do and offers allow once, allow for the session and deny. The first answer of a bound peer SHALL resolve the request. `allow`, `deny` and an unset mode SHALL keep their meaning. A request whose prompt can be posted to no peer SHALL be denied.
+With `router.permissionMode` `ask`, a permission request of a bound session, or of a subagent session under it, SHALL be posted to the bound peers as one prompt that names the tool and what it would do and offers allow once, allow for the session and deny. The first answer of a bound peer SHALL resolve the request. `allow` and `deny` SHALL keep their meaning, and so SHALL an unset mode except in a wake turn. A request whose prompt can be posted to no peer SHALL be denied.
 
 #### Scenario: Turn a person started
 
@@ -234,6 +234,8 @@ An answer SHALL be a click on a choice, the choice's word sent as the whole mess
 The prompt SHALL be posted only once no question of the same session is pending. The request SHALL stay answerable on the process's own prompt surface; when it is answered there, or ends unanswered, the prompt SHALL be closed with a line saying so.
 
 A request in a turn that an MCP event or a report of a remote MCP task started SHALL be denied after 5 minutes without an answer (see "Prompts of a wake turn do not wait for ever"). A request in any other turn SHALL wait until it is answered or its run ends.
+
+Under an unset mode the same prompt SHALL be posted for the requests of a turn that an MCP event or a report of a remote MCP task started, and for no other request (see "Prompts of a wake turn do not wait for ever").
 
 **Example**
 
@@ -290,6 +292,11 @@ A request in a turn that an MCP event or a report of a remote MCP task started S
 - **WHEN** `router.permissionMode` is `allow`
 - **THEN** the request is granted at once and no prompt is posted
 
+#### Scenario: Mode unset, turn a person started
+
+- **WHEN** `router.permissionMode` is unset and a turn that a chat message started reaches a tool whose permission is `ask`
+- **THEN** no prompt is posted to the chat and the request is left to the process's own prompt surface
+
 ### Requirement: The permission mode covers dedicated event sessions
 
 A session that a bridge process keeps for MCP events that name no session (see `mcp-event-subscriptions`) is bound to no chat. `router.permissionMode` `allow` and `deny` SHALL resolve the permission requests of such a session, and of subagent sessions under it, at once, as for a bound session. Under `ask` and an unset mode they SHALL follow the process's own prompt surface, and no prompt SHALL be posted to any chat.
@@ -316,7 +323,7 @@ A session that a bridge process keeps for MCP events that name no session (see `
 
 ### Requirement: Prompts of a wake turn do not wait for ever
 
-A permission request in a wake turn SHALL be resolved by `router.permissionMode` as for any run on a bridge-owned session: at once under `allow` and `deny`, by the prompt in the chat under `ask`, and by the process's own prompt surface when the mode is unset. Where a person has to answer, it SHALL be denied when nobody answers within 5 minutes. A `question` call in a wake turn SHALL NOT be posted to the chat: it SHALL be answered with a hint that the question may be written as the reply.
+A permission request in a wake turn, of the bound session or of a subagent the turn spawned, SHALL be resolved at once under `router.permissionMode` `allow` and `deny`, and SHALL be asked in the chat, by the prompt of the `ask` mode, under `ask` and under an unset mode alike. It SHALL be denied when nobody answers within 5 minutes. A `question` call in a wake turn SHALL NOT be posted to the chat: it SHALL be answered with a hint that the question may be written as the reply.
 
 #### Scenario: Permission mode allow
 
@@ -328,15 +335,25 @@ A permission request in a wake turn SHALL be resolved by `router.permissionMode`
 - **WHEN** `router.permissionMode` is `ask` and a wake turn reaches a tool whose permission is `ask`
 - **THEN** the bound peers get the permission prompt, and the call runs after a peer allowed it
 
-#### Scenario: Nobody answers
-
-- **WHEN** `router.permissionMode` is `ask` and nobody answers the prompt for 5 minutes
-- **THEN** the tool call fails with an error saying so, the prompt is closed with a line saying that it expired, and the wake turn goes on
-
 #### Scenario: Mode unset
 
-- **WHEN** `router.permissionMode` is unset and nobody answers the request on the process's own prompt surface for 5 minutes
-- **THEN** the tool call fails with an error saying so and no prompt was posted to the chat
+- **WHEN** `router.permissionMode` is unset and a wake turn reaches a tool whose permission is `ask`
+- **THEN** the bound peers get the same permission prompt as under `ask`, and the call runs after a peer allowed it
+
+#### Scenario: Subagent of a wake turn
+
+- **WHEN** `router.permissionMode` is unset and a subagent that a wake turn spawned reaches a tool whose permission is `ask`
+- **THEN** the prompt is posted to the peers bound to the root session
+
+#### Scenario: Nobody answers
+
+- **WHEN** `router.permissionMode` is `ask` or unset and nobody answers the prompt of a wake turn for 5 minutes
+- **THEN** the tool call fails with an error saying so, the prompt is closed with a line saying that it expired, and the wake turn goes on
+
+#### Scenario: Answered on the process's own prompt surface
+
+- **WHEN** `router.permissionMode` is unset and the request of a wake turn is approved through the process's own prompt surface while the chat prompt waits
+- **THEN** the tool runs and the chat prompt is closed with a line saying that it was answered
 
 #### Scenario: Question
 

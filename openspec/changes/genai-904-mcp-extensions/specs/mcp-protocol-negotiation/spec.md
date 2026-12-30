@@ -388,7 +388,7 @@ A `tools/call` answered with `-32021` SHALL be returned to the model as a tool e
 
 ### Requirement: Negotiation results are reported
 
-`GET /mcp/status` SHALL report, for each server whose last discovery completed without error, status `connected` — whether or not the server offers a tool — the protocol version in use and, for each extension, one of `on`, `off` with its reason, `not offered`, `needs 2026-07-28` (tasks and events) or `unknown revision`. The values SHALL stay available after the tool catalog's cache expired and SHALL be logged once per server when discovery completes.
+`GET /mcp/status` SHALL report, for each server whose last discovery completed without error, status `connected` — whether or not it offers a tool — the protocol version in use and, for each extension, one of `on`, `off` with its reason, `not offered`, `needs 2026-07-28` (tasks and events), `unknown revision` or `listing failed` with the error (events and skills). The values SHALL outlive the tool catalog's cache and SHALL be logged once per server when discovery completes.
 
 #### Scenario: Status of a modern server
 
@@ -404,6 +404,11 @@ A `tools/call` answered with `-32021` SHALL be returned to the model as a tool e
 
 - **WHEN** `GET /mcp/status` is requested after a server's tool catalog expired from the cache and before it was fetched again
 - **THEN** the entry still reports the protocol version and extension states of the last discovery
+
+#### Scenario: Listing failed
+
+- **WHEN** `GET /mcp/status` is requested for a server whose discovery listed its tools and got a JSON-RPC error for `events/list`
+- **THEN** the entry has `status: "connected"` and `extensions.events.state: "listing failed"`, with a reason that holds the error's code and message, and `GET /mcp` reports the server as `connected`
 
 ### Requirement: `GET /mcp` keeps its response shape
 

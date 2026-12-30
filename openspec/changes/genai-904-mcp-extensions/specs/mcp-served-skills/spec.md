@@ -25,6 +25,20 @@ When the skills extension is in use with a server, tool discovery SHALL also cal
 - **WHEN** a server that speaks only the handshake lists the skills extension in its capabilities and skills are not switched off
 - **THEN** discovery sends it `skills/list` and its skills are listed
 
+### Requirement: A failed skill listing leaves the server's tools in place
+
+A `skills/list` that fails — a JSON-RPC error answer, whatever the HTTP status, a result that cannot be read, or no answer within the discovery's bound — SHALL NOT fail the discovery: the server's tools SHALL stay available and its status `connected`. The status SHALL report `skills` as `listing failed` with the error's code and message, and no skill of that server SHALL be listed until a later discovery reads the listing. A skill named in a call SHALL still be tried with `skills/get`.
+
+#### Scenario: Listing refused
+
+- **WHEN** a server that advertises the skills extension lists its tools and answers `skills/list` with HTTP 200 and the JSON-RPC error `-32024`
+- **THEN** the server's tools are available and its status is `connected`, the status reports `skills` as `listing failed` with that code and the server's message, and the `skill` tool lists no skill of that server
+
+#### Scenario: Skill named after a refused listing
+
+- **WHEN** the `skills/list` of server `tracker` was answered with an error and the model calls `skill` with `tracker:guide`, which the server serves
+- **THEN** the server receives `skills/get` for it and the skill is loaded on the terms of any served skill
+
 ### Requirement: A served skill is named by its server and path
 
 A served skill SHALL be addressed as `<server>:<skill-path>`, where `<server>` is the server's configured name and `<skill-path>` is the path of its `skill://` URI without `/SKILL.md`. The `skill` tool SHALL also accept `<server>:<uri>` with the skill's full URI, which is the only form for a skill with another URI scheme. Names SHALL be compared without regard to letter case. A served skill SHALL never replace or hide a filesystem skill or a skill of another server.

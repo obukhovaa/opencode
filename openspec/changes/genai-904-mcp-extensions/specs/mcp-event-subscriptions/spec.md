@@ -92,6 +92,25 @@ When the events extension is in use with a server, tool discovery SHALL also cal
 - **WHEN** a poll or a stream open is answered with `-32020`
 - **THEN** the client calls `events/list` again and retries once with the headers the current `inputSchema` calls for
 
+### Requirement: A failed event type listing leaves the server's tools in place
+
+An `events/list` that fails — a JSON-RPC error answer, whatever the HTTP status, a result that cannot be read, or no answer within the discovery's bound — SHALL NOT fail the discovery: the server's tools SHALL stay available and its status `connected`. The status SHALL report `events` as `listing failed` with the error's code and message. No subscriber SHALL be started until a later discovery lists the event types, and one that already runs SHALL NOT be stopped.
+
+#### Scenario: Listing refused
+
+- **WHEN** a server that advertises the events extension lists its tools and answers `events/list` with HTTP 200 and the JSON-RPC error `-32024`, for an entry that declares a subscription
+- **THEN** the server's tools are available and its status is `connected`, the status reports `events` as `listing failed` with that code and the server's message and the subscription as `inactive` with the same reason, and no `events/poll` or `events/stream` is sent
+
+#### Scenario: Listing read at the next discovery
+
+- **WHEN** a server whose `events/list` was refused is reconnected and now answers it with its event types
+- **THEN** the status reports `events` as `on` and the subscription is opened
+
+#### Scenario: Listing fails while a subscriber runs
+
+- **WHEN** a later discovery of a server with an open event stream gets an error for `events/list`
+- **THEN** the stream stays open, its events are delivered, and the status reports `events` as `listing failed`
+
 ### Requirement: Push is used where offered, poll otherwise
 
 With `delivery: auto` a subscriber SHALL use `events/stream` when the event type offers `push` and `events/poll` otherwise. `delivery: push` or `poll` SHALL force that mode and leave the subscription inactive when the event type does not offer it. An `auto` subscriber SHALL poll instead, when `poll` is offered, after three consecutive failed attempts to open a stream, and at once when the open is answered with `Unsupported` for the delivery mode. Webhook delivery SHALL never be used.
@@ -377,7 +396,7 @@ A subscriber's requests SHALL carry the server's static headers and, in a flow p
 
 ### Requirement: An event that names a session goes to that session
 
-When a subscription sets `sessionField` and an event's `data` holds, under that name, the stored session value of a root session of the subscriber's scope, the event SHALL be delivered to that root session, and an idle one SHALL be resumed. An event without that member, or with a value that no such session holds, SHALL go to the default target. A value SHALL be taken from `data` only, never from the model.
+When a subscription sets `sessionField` and an event's `data` holds, under that name, the stored session value of a root session of the subscriber's scope, the event SHALL be delivered to that root session, and an idle one SHALL be resumed. An event without that member, or with a value that no such session holds, SHALL go to the default target. Values SHALL be compared exactly, letter case included. A value SHALL be taken from `data` only, never from the model.
 
 #### Scenario: Reply for the session that asked
 
@@ -393,6 +412,11 @@ When a subscription sets `sessionField` and an event's `data` holds, under that 
 
 - **WHEN** an event carries a value under the configured member that no root session of the scope holds, for example that of a deleted session
 - **THEN** the event goes to the default target
+
+#### Scenario: Server returns the value in another form
+
+- **WHEN** a session's stored value is `Assistant-1a2b3c4d`, from the template `${agent}-${session.short}`, and an event carries `assistant-1a2b3c4d` under the configured member
+- **THEN** the event names no session of the scope and goes to the default target
 
 #### Scenario: Session of another process
 

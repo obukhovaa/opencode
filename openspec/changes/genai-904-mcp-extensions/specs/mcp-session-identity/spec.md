@@ -32,7 +32,7 @@ Lets an MCP server tell OpenCode sessions apart: a server entry can ask for one 
 
 ### Requirement: The session value is fixed per root session
 
-The session value SHALL be rendered once per server and root session, when a run under that root first needs the server, and SHALL be stored and reused for every later run, after a restart and after the session's agent changes. `${session.id}` is the root session id and `${session.short}` the first eight hexadecimal characters of its SHA-256. `${agent}` is the agent recorded for the root session at that moment, or the agent of the run that needs the value when the root session records none.
+The session value SHALL be rendered once per server and root session, when a run under that root first needs the server, and SHALL be stored and reused for every later run, after a restart and after the session's agent changes. `${session.id}` is the root session id, `${session.short}` the first eight lower-case hexadecimal characters of its SHA-256. `${agent}` is the agent recorded for the root session at that moment, or that of the run that needs the value when the root session records none.
 
 #### Scenario: Same session, later run
 
@@ -58,6 +58,11 @@ The session value SHALL be rendered once per server and root session, when a run
 
 - **WHEN** a flow is started at its third step, so that no session exists under the flow's root session id
 - **THEN** the value is rendered for that root session id, stored, and carried by the later steps
+
+#### Scenario: Short form
+
+- **WHEN** a session value is rendered from the default template
+- **THEN** it is eight characters long and holds only digits and the letters `a` to `f`
 
 ### Requirement: A session value names one session
 
