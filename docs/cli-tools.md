@@ -243,6 +243,8 @@ this mode. Missing variables in the two loaded sections still fail startup.
 
 `serve` runs a stdio MCP server whose tools are the manifests, with identical names, descriptions and schemas. Each call goes through the same `Prepare → policy → exec` path under the same limits (the manifest's fields, then `OPENCODE_CLI_TOOLS_*`, then the `cliTools` block of the `--cwd` workspace's `.opencode.json`). There is no agent and no human loop in this mode: the hard policy is enforced; a manifest `permission` that resolves to `deny` returns an error result; `ask` and `allow` execute, because the MCP client owns the prompt. `grant` does not apply. Logs go to stderr.
 
+`serve` answers clients of the protocol revisions before `2026-07-28` as it did before OpenCode moved to mcp-go v1.10.0: `initialize` is answered with `2025-06-18`, `2025-03-26` or `2024-11-05`. What changed with that move is listed under [SDK defaults](mcp.md#sdk-defaults), in the rows that start with `serve-`.
+
 Claude Code, `.mcp.json`:
 
 ```json

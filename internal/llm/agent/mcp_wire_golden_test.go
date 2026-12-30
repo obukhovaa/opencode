@@ -193,6 +193,9 @@ type wireHTTPServer struct {
 	// error of an implementation-defined code, the other way servers refuse
 	// an unknown session.
 	reject400 atomic.Bool
+	// intercept, when set, may answer a POST in its own way; it reports
+	// whether it did. No golden scenario sets it.
+	intercept func(w http.ResponseWriter, req *http.Request, method string, body []byte) bool
 }
 
 func newWireHTTPServer(t *testing.T, configure func(*wireHTTPServer)) *wireHTTPServer {
@@ -214,6 +217,9 @@ func newWireHTTPServer(t *testing.T, configure func(*wireHTTPServer)) *wireHTTPS
 			return
 		}
 		method, answer := wireAnswer(body, s.wireBehaviour)
+		if s.intercept != nil && s.intercept(w, req, method, body) {
+			return
+		}
 		if answer == nil {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -244,6 +250,23 @@ func newWireHTTPServer(t *testing.T, configure func(*wireHTTPServer)) *wireHTTPS
 	return s
 }
 
+// methods returns the JSON-RPC methods of the recorded requests, in order;
+// a request without a body counts under its HTTP method.
+func (r *wireRecorder) methods() []string {
+	var out []string
+	for _, e := range r.snapshot() {
+		var msg struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(e.Message, &msg)
+		if msg.Method == "" {
+			msg.Method, _, _ = strings.Cut(e.HTTP, " ")
+		}
+		out = append(out, msg.Method)
+	}
+	return out
+}
+
 // count returns how many requests of one HTTP method the server has seen.
 func (s *wireHTTPServer) count(httpMethod string) int {
 	n := 0
@@ -264,11 +287,19 @@ type wireSSEServer struct {
 	streams atomic.Int32
 	mu      sync.Mutex
 	answers map[string]chan []byte
+	// endpoint, when set, replaces the endpoint the stream names for the
+	// messages, and answer the answer to a message when it returns one. No
+	// golden scenario sets either.
+	endpoint func(stream string) string
+	answer   func(body []byte) []byte
 }
 
-func newWireSSEServer(t *testing.T) *wireSSEServer {
+func newWireSSEServer(t *testing.T, configure func(*wireSSEServer)) *wireSSEServer {
 	t.Helper()
 	s := &wireSSEServer{answers: map[string]chan []byte{}}
+	if configure != nil {
+		configure(s)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/sse", func(w http.ResponseWriter, req *http.Request) {
 		s.addHTTP(req, nil)
@@ -279,7 +310,11 @@ func newWireSSEServer(t *testing.T) *wireSSEServer {
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprintf(w, "event: endpoint\ndata: /message?sessionId=%s\n\n", id)
+		endpoint := "/message?sessionId=" + id
+		if s.endpoint != nil {
+			endpoint = s.endpoint(id)
+		}
+		fmt.Fprintf(w, "event: endpoint\ndata: %s\n\n", endpoint)
 		w.(http.Flusher).Flush()
 		for {
 			select {
@@ -297,7 +332,13 @@ func newWireSSEServer(t *testing.T) *wireSSEServer {
 		s.mu.Lock()
 		answers := s.answers[req.URL.Query().Get("sessionId")]
 		s.mu.Unlock()
-		if _, answer := wireAnswer(body, wireBehaviour{}); answer != nil && answers != nil {
+		_, answer := wireAnswer(body, wireBehaviour{})
+		if s.answer != nil {
+			if own := s.answer(body); own != nil {
+				answer = own
+			}
+		}
+		if answer != nil && answers != nil {
 			answers <- answer
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -337,6 +378,17 @@ func TestMCPWireGoldenStdioHelper(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+// wireStdioConfig is the server entry that runs the stdio helper, which
+// records the lines it receives in the file record.
+func wireStdioConfig(record string) config.MCPServer {
+	return config.MCPServer{
+		Type:    config.MCPStdio,
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestMCPWireGoldenStdioHelper$"},
+		Env:     []string{mcpWireGoldenHelperEnv + "=" + record},
+	}
 }
 
 // wireStdioEntries reads what the stdio helper recorded.
@@ -444,14 +496,6 @@ func TestMCPWireGolden(t *testing.T) {
 	httpServer := func(srv *wireHTTPServer) config.MCPServer {
 		return config.MCPServer{Type: config.MCPHttp, URL: srv.url, Headers: headers}
 	}
-	stdioServer := func(record string) config.MCPServer {
-		return config.MCPServer{
-			Type:    config.MCPStdio,
-			Command: os.Args[0],
-			Args:    []string{"-test.run=^TestMCPWireGoldenStdioHelper$"},
-			Env:     []string{mcpWireGoldenHelperEnv + "=" + record},
-		}
-	}
 
 	// Discovery, one call and shutdown over streamable HTTP.
 	t.Run("http", func(t *testing.T) {
@@ -528,7 +572,7 @@ func TestMCPWireGolden(t *testing.T) {
 	// Discovery, one call and shutdown over stdio.
 	t.Run("stdio", func(t *testing.T) {
 		record := filepath.Join(t.TempDir(), "stdio.jsonl")
-		reg := newWireRegistry(t, stdioServer(record))
+		reg := newWireRegistry(t, wireStdioConfig(record))
 		wireDiscover(t, reg, 1)
 		wireCall(t, reg)
 		wireShutdown(reg)
@@ -539,7 +583,7 @@ func TestMCPWireGolden(t *testing.T) {
 	// the server is stopped by closing its stdin.
 	t.Run("stdio_call_abandoned", func(t *testing.T) {
 		record := filepath.Join(t.TempDir(), "stdio.jsonl")
-		reg := newWireRegistry(t, stdioServer(record))
+		reg := newWireRegistry(t, wireStdioConfig(record))
 		// Connect first: the caller's patience below is shorter than a
 		// process start.
 		wireCall(t, reg)
@@ -554,7 +598,7 @@ func TestMCPWireGolden(t *testing.T) {
 
 	// Discovery and one call over HTTP+SSE, which opens a stream per use.
 	t.Run("sse", func(t *testing.T) {
-		srv := newWireSSEServer(t)
+		srv := newWireSSEServer(t, nil)
 		reg := newWireRegistry(t, config.MCPServer{Type: config.MCPSse, URL: srv.url, Headers: headers})
 		wireDiscover(t, reg, 1)
 		wireCall(t, reg)
