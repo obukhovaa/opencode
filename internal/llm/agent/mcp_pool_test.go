@@ -20,6 +20,7 @@ import (
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/mark3labs/mcp-go/server/servertest"
 
 	"github.com/opencode-ai/opencode/internal/config"
 	"github.com/opencode-ai/opencode/internal/llm/agent/mcpauthctx"
@@ -771,7 +772,7 @@ func TestMCPRegistry_SSECallsWork(t *testing.T) {
 	mcpSrv.AddTool(mcp.NewTool("echo"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return textResult("ok"), nil
 	})
-	ts := server.NewTestServer(mcpSrv)
+	ts := servertest.NewTestServer(mcpSrv)
 	t.Cleanup(ts.Close)
 	seedMCPServers(t, map[string]config.MCPServer{"events": {Type: config.MCPSse, URL: ts.URL + "/sse"}})
 	reg := NewMCPRegistry(context.Background(), nil, nil).(*mcpRegistry)

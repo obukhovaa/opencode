@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -566,7 +565,7 @@ func isClosedChan(ch chan struct{}) bool {
 
 func mcpInitializeRequest() mcp.InitializeRequest {
 	req := mcp.InitializeRequest{}
-	req.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	req.Params.ProtocolVersion = mcpHandshakeVersion
 	req.Params.ClientInfo = mcp.Implementation{
 		Name:    "opencode",
 		Version: version.Version,
@@ -574,54 +573,8 @@ func mcpInitializeRequest() mcp.InitializeRequest {
 	return req
 }
 
-// newMCPClient builds and starts the transport-level client for server m.
-func newMCPClient(lifetime context.Context, name string, m config.MCPServer, headers map[string]string) (MCPClient, *mcpProc, error) {
-	var (
-		c    *client.Client
-		proc *mcpProc
-		err  error
-	)
-	switch m.Type {
-	case config.MCPSse:
-		c, err = client.NewSSEMCPClient(m.URL, client.WithHeaders(headers))
-	case config.MCPHttp:
-		c, err = client.NewStreamableHttpClient(m.URL, transport.WithHTTPHeaders(headers))
-	default:
-		if m.Command == "" {
-			return nil, nil, fmt.Errorf("MCP server %q has no command", name)
-		}
-		// Spawned through our own command func: it is the only way to keep
-		// the process handle mcp-go does not expose, which closeMCPClient
-		// needs to stop a server that ignores stdin EOF.
-		proc = &mcpProc{}
-		c, err = client.NewStdioMCPClientWithOptions(m.Command, m.Env, m.Args, transport.WithCommandFunc(proc.command))
-		if err == nil {
-			drainMCPStderr(c, name, mcpDiagnosticsFromContext(lifetime, name))
-		}
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := c.Start(lifetime); err != nil {
-		// Hand the client back for closing: SSE's Start can fail after its
-		// reader goroutine runs, and dropping it would leave nothing to close
-		// the transport with.
-		return c, proc, err
-	}
-	return c, proc, nil
-}
-
-// drainMCPStderr reads a stdio server's stderr into the debug log. mcp-go
-// connects stderr to a pipe and never reads it; a long-lived server that logs
-// would block once the pipe buffer filled.
-func drainMCPStderr(c *client.Client, name string, policy *mcpDiagnostics) {
-	r, ok := client.GetStderr(c)
-	if !ok || r == nil {
-		return
-	}
-	go drainMCPStderrReader(r, name, policy)
-}
-
+// drainMCPStderrReader reads a stdio server's stderr into the debug log (see
+// startMCPStdioServer).
 func drainMCPStderrReader(r io.Reader, name string, policy *mcpDiagnostics) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), 1<<20)
@@ -634,8 +587,8 @@ func drainMCPStderrReader(r io.Reader, name string, policy *mcpDiagnostics) {
 	_, _ = io.Copy(io.Discard, r)
 }
 
-// mcpProc holds a stdio server's process, captured when mcp-go asks for the
-// command to launch.
+// mcpProc holds a stdio server's process, captured when its command is
+// built.
 type mcpProc struct {
 	mu  sync.Mutex
 	cmd *exec.Cmd
@@ -666,15 +619,16 @@ func (p *mcpProc) signal(sig syscall.Signal) {
 
 // closeMCPClient closes an MCP client; callers run it off the tool-call path.
 //
-// transport.Stdio.Close closes stdin and then blocks in cmd.Wait(), honouring
-// no context. A cooperative server exits on stdin EOF, but some take 10–20 s
-// and some never do. For a stdio server (proc != nil) that is still running
-// timing.term after its stdin closed, the process group gets SIGTERM, then
-// SIGKILL after timing.kill. A signal is only sent while Close is still
-// blocked in cmd.Wait(), which keeps it from reaching a reused PID; the
-// remaining window — the process reaped between that check and the kill(2) —
-// is a few instructions wide. Any other close (an HTTP session DELETE) that
-// outlives timing.abandon is abandoned and logged.
+// Closing a stdio client closes stdin and then blocks in cmd.Wait()
+// (mcpStdioProcess.close), honouring no context. A cooperative server exits
+// on stdin EOF, but some take 10–20 s and some never do. For a stdio server
+// (proc != nil) that is still running timing.term after its stdin closed, the
+// process group gets SIGTERM, then SIGKILL after timing.kill. A signal is
+// only sent while Close is still blocked in cmd.Wait(), which keeps it from
+// reaching a reused PID; the remaining window — the process reaped between
+// that check and the kill(2) — is a few instructions wide. Any other close
+// (an HTTP session DELETE) that outlives timing.abandon is abandoned and
+// logged.
 func closeMCPClient(c interface{ Close() error }, proc *mcpProc, name string, timing mcpCloseTiming, policies ...*mcpDiagnostics) {
 	policy := &mcpDiagnostics{}
 	if len(policies) > 0 {

@@ -22,9 +22,13 @@ import (
 // reference for the SDK upgrade: a client of a protocol revision before
 // 2026-07-28 has to get the same answers.
 //
+// The files are as they were recorded. The answers of mcp-go v1.10.0 differ
+// from them in the ways serveSinceUpgrade spells out, and in no other.
+//
 // Do not record the files again to make a failure go away. A difference means
 // the server answers something else than it did; setting the variable below
-// is for a change of the answers that is intended and reviewed.
+// is for a change of the answers that is intended and reviewed, and
+// serveSinceUpgrade goes when the files are recorded on a newer SDK.
 const (
 	serveGoldenDir       = "testdata/serve"
 	serveGoldenUpdateEnv = "OPENCODE_UPDATE_TOOLS_SERVE_GOLDEN"
@@ -197,12 +201,104 @@ func checkServeGolden(t *testing.T, name string, exchanges []serveExchange) {
 		t.Logf("recorded %s", path)
 		return
 	}
-	want, err := os.ReadFile(path)
+	recorded, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read the golden file: %v", err)
 	}
-	if !bytes.Equal(got, want) {
-		t.Errorf("the server no longer answers what %s holds.\n--- answered now\n%s--- recorded\n%s", path, got, want)
+	// Both sides go through the same encoder, so only content can differ.
+	now := serveReencode(t, got, nil)
+	want := serveReencode(t, recorded, serveSinceUpgrade)
+	if !bytes.Equal(now, want) {
+		t.Errorf("the server no longer answers what %s holds (with the differences of serveSinceUpgrade applied).\n--- answered now\n%s--- expected\n%s", path, now, want)
+	}
+}
+
+// serveReencode decodes exchanges, applies change to them when it is set, and
+// encodes them again with sorted keys.
+func serveReencode(t *testing.T, raw []byte, change func([]map[string]any)) []byte {
+	t.Helper()
+	var exchanges []map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&exchanges); err != nil {
+		t.Fatalf("decode exchanges: %v", err)
+	}
+	if change != nil {
+		change(exchanges)
+	}
+	out, err := json.MarshalIndent(exchanges, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(out, '\n')
+}
+
+// serveModernRevision is the key under which a request of the 2026-07-28
+// revision names its revision.
+const serveModernRevision = "io.modelcontextprotocol/protocolVersion"
+
+// serveSinceUpgrade turns the answers recorded on mcp-go v0.43.2 into the
+// answers of v1.10.0. These are the differences that no option of the SDK's
+// server takes back; docs/mcp.md lists each under "SDK defaults":
+//
+//   - serve-tool-annotations: a tool without annotations is listed without
+//     an "annotations" member. It carried an empty object.
+//   - serve-unsupported-method-texts: completion/complete and tasks/list are
+//     still refused with -32601, in other words.
+//   - serve-requests-of-2026-07-28: a request that carries that revision in
+//     _meta is answered in the form of that revision, server/discover
+//     included. The metadata was ignored and server/discover was an unknown
+//     method. Without the metadata server/discover is still refused with
+//     -32601, in other words.
+func serveSinceUpgrade(exchanges []map[string]any) {
+	texts := map[string]string{
+		"Method completion/complete not found": "completions not supported",
+		"Method tasks/list not found":          "tasks not supported",
+		"Method server/discover not found":     `"server/discover" requires protocol version 2026-07-28 or later`,
+	}
+	serverInfo := map[string]any{"io.modelcontextprotocol/serverInfo": map[string]any{"name": ServerName, "version": "0.0.0-golden"}}
+	for _, exchange := range exchanges {
+		sent, _ := exchange["sent"].(map[string]any)
+		params, _ := sent["params"].(map[string]any)
+		meta, _ := params["_meta"].(map[string]any)
+		modern := meta[serveModernRevision] == "2026-07-28"
+		received, _ := exchange["received"].([]any)
+		for _, r := range received {
+			answer, _ := r.(map[string]any)
+			if modern && sent["method"] == "server/discover" {
+				delete(answer, "error")
+				answer["result"] = map[string]any{
+					"_meta":             serverInfo,
+					"cacheScope":        "private",
+					"capabilities":      map[string]any{"tools": map[string]any{}},
+					"resultType":        "complete",
+					"supportedVersions": []any{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"},
+					"ttlMs":             0,
+				}
+			}
+			if failure, ok := answer["error"].(map[string]any); ok {
+				if text, ok := failure["message"].(string); ok && texts[text] != "" {
+					failure["message"] = texts[text]
+				}
+			}
+			result, _ := answer["result"].(map[string]any)
+			if listed, ok := result["tools"].([]any); ok {
+				for _, entry := range listed {
+					tool, _ := entry.(map[string]any)
+					if annotations, ok := tool["annotations"].(map[string]any); ok && len(annotations) == 0 {
+						delete(tool, "annotations")
+					}
+				}
+				if modern {
+					result["cacheScope"] = "private"
+					result["ttlMs"] = 0
+				}
+			}
+			if modern && result != nil && sent["method"] != "server/discover" {
+				result["_meta"] = serverInfo
+				result["resultType"] = "complete"
+			}
+		}
 	}
 }
 

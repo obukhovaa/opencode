@@ -182,11 +182,12 @@ func (r *mcpRegistry) CallTool(ctx context.Context, name, toolName, input string
 		}
 		resp, callErr := callMCPTool(ctx, conn.client, toolName, input, callTimeout, maxOutputBytes)
 		// A stdio client is also evicted when the caller gave up mid-call, or
-		// when the call ran out its own per-call timeout: mcp-go sends no
-		// notifications/cancelled, so the server would keep working on the
-		// abandoned request and every later call on the pooled client would
-		// queue behind it. Retiring the client stops the process once its
-		// other calls finish, as closing the per-call client used to.
+		// when the call ran out its own per-call timeout: the server is sent
+		// no notifications/cancelled (mcpStdioTransport drops the one the SDK
+		// would send), so it would keep working on the abandoned request and
+		// every later call on the pooled client would queue behind it.
+		// Retiring the client stops the process once its other calls finish,
+		// as closing the per-call client used to.
 		abandoned := callErr != nil && (ctx.Err() != nil || errors.Is(callErr, errMCPCallTimeout))
 		evict := mcpConnBroken(ctx, callErr, conn.remote) || (abandoned && conn.stdio)
 		if abandoned && conn.stdio && ctx.Err() == nil {
@@ -1115,7 +1116,7 @@ func callMCPTool(ctx context.Context, c MCPClient, toolName string, input string
 			sb.WriteString(tc.Text)
 		} else {
 			textOnly = false
-			fmt.Fprintf(&sb, "%v", v)
+			fmt.Fprintf(&sb, "%v", mcpPrintedContent(v))
 		}
 	}
 
@@ -1145,6 +1146,25 @@ func callMCPTool(ctx context.Context, c MCPClient, toolName string, input string
 	resp.IsError = result.IsError
 	resp.MCPOutput = &tools.MCPOutputMetadata{TextOnly: textOnly, Complete: filePath == "" && resp.Content == output}
 	return resp, nil
+}
+
+// mcpPrintedContent returns a content block that is not text in the shape it
+// is printed in. The model reads that print, so it stays what it was on
+// mcp-go v0.43.2: a resource link is printed with the fields it had then,
+// without the ones the SDK has added since.
+func mcpPrintedContent(v mcp.Content) any {
+	link, ok := v.(mcp.ResourceLink)
+	if !ok {
+		return v
+	}
+	return struct {
+		mcp.Annotated
+		Type        string
+		URI         string
+		Name        string
+		Description string
+		MIMEType    string
+	}{link.Annotated, link.Type, link.URI, link.Name, link.Description, link.MIMEType}
 }
 
 func (b *mcpTool) AllowParallelism(call tools.ToolCall, allCalls []tools.ToolCall) bool {
