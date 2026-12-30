@@ -29,5 +29,5 @@ The transcript SHALL render an `mcp_event` pair as one row naming the server, th
 - **WHEN** a remote task of tool `tracker_export` completes
 - **THEN** the transcript shows a row naming the tool and `completed`, expandable to the result
 #### Scenario: Paused delivery
-- **WHEN** event delivery pauses for the open session
+- **WHEN** a pause notice is stored in the open session
 - **THEN** the transcript shows the pause notice as a row and no turn follows it

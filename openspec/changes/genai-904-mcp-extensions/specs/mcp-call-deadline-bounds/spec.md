@@ -55,7 +55,7 @@ that upstream cause rather than attributing the failure to the handshake budget.
 
 ### Requirement: An unanswered discovery probe leaves time for the handshake
 
-A discovery probe that gets no answer SHALL use at most a third of `mcpInitTimeout` before the client stops waiting for it and starts the `Initialize` exchange, so that a pre-2026 server which ignores requests sent before `Initialize` still connects within the deadline. A server whose era is already remembered SHALL be connected without a probe.
+A discovery probe that gets no answer SHALL use at most a third of `mcpInitTimeout` before the client stops waiting for it and starts the `Initialize` exchange, so that a pre-2026 server which ignores requests sent before `Initialize` still connects within the deadline. A server whose era is remembered, or for which a probe result is stored (see `mcp-protocol-negotiation`), SHALL be connected without a probe. Servers SHALL be connected concurrently, so one server's probe delays no other.
 
 #### Scenario: Probe is never answered
 
@@ -68,6 +68,19 @@ A discovery probe that gets no answer SHALL use at most a third of `mcpInitTimeo
 
 - **GIVEN** a server already known to be pre-2026
 - **WHEN** a client is connected for it under another connection identity
+- **THEN** no probe is sent and the whole deadline is available to `Initialize`
+
+#### Scenario: What a hanging stdio server costs
+
+- **GIVEN** a pre-2026 stdio server that ignores every request sent before `Initialize`, next to a second server that answers at once, and the default `mcpInitTimeout` of 30 seconds
+- **WHEN** a process resolves an agent's toolset for the first time
+- **THEN** the first server's tools are available after at most 10 seconds of waiting for the probe plus its handshake
+- **AND** the second server's tools were available without that wait
+
+#### Scenario: Stored probe result needs no probe
+
+- **GIVEN** a stdio server for which a probe result was stored less than 7 days ago
+- **WHEN** a new process connects to it
 - **THEN** no probe is sent and the whole deadline is available to `Initialize`
 
 #### Scenario: Probe answered with a server error

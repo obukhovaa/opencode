@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets a session react to things that happen on an MCP server (the `io.modelcontextprotocol/events` extension): the subscriptions a configuration declares are held per connection identity, resumed by cursor where the server allows it, and each event is delivered into exactly one session as untrusted data, in a way defined for every runtime mode and bounded when no person is present.
+Lets a process react to things that happen on an MCP server (the `io.modelcontextprotocol/events` extension): each subscription a configuration declares is held once per process and resumed by cursor where the server allows it, and each event is delivered into exactly one session — the one the event names, or a default that depends on how the process runs — as untrusted data, in a way defined for every runtime mode.
 
 ## ADDED Requirements
 
@@ -24,6 +24,44 @@ Lets a session react to things that happen on an MCP server (the `io.modelcontex
 
 - **WHEN** an entry sets `arguments` and `argumentsJson`
 - **THEN** loading fails with an error naming the server and the entry
+
+### Requirement: Declaring a subscription is the opt-in
+
+The events extension SHALL be in use with a server only when its entry declares at least one subscription and does not set `extensions.events.enabled` to `false`. No other setting SHALL be needed, and no global switch SHALL subscribe a server to anything. An entry without a subscription SHALL send no `events/*` request, whatever the server advertises.
+
+#### Scenario: Server offers events, entry declares none
+
+- **WHEN** a server advertises the events extension and its entry has no `subscriptions`
+- **THEN** no `events/list`, `events/poll` or `events/stream` is sent and the status reports `events` as `off` because no subscription is declared
+
+#### Scenario: Subscription declared
+
+- **WHEN** an entry declares one subscription and sets nothing else under `extensions.events`
+- **THEN** the event types are listed and the subscription is opened
+
+#### Scenario: Declared but switched off
+
+- **WHEN** an entry declares subscriptions and sets `extensions.events.enabled: false`
+- **THEN** no `events/*` request is sent and the status reports `events` as `off` for that server
+
+### Requirement: A subscription says how its events are routed
+
+A subscription entry SHALL accept `sessionField` and `groupField`, each the name of a top-level member of an event's `data`, `unrouted` (`auto`, `dedicated` or `recent`, matched exactly; default `auto`) and `dedicatedAgent`. The names SHALL keep their letter case through configuration loading. An unknown `unrouted` value, an empty field name, and a `dedicatedAgent` that `agents` does not list when both are given SHALL be refused at load.
+
+#### Scenario: Field names keep their case
+
+- **WHEN** an entry declares `sessionField: "sessionRef"` and `groupField: "threadId"`
+- **THEN** events are routed by the members `sessionRef` and `threadId` of their `data`
+
+#### Scenario: Unknown target
+
+- **WHEN** an entry declares `unrouted: "newest"`
+- **THEN** loading fails with an error naming the server, the entry and the accepted values
+
+#### Scenario: Session field without a session identity
+
+- **WHEN** an entry declares `sessionField` on a server that has no `sessionIdentity`
+- **THEN** the configuration loads and a warning says that no event of that subscription can name a session
 
 ### Requirement: Event types are listed and subscriptions are checked against them
 
@@ -118,7 +156,7 @@ A push subscriber SHALL NOT apply a call timeout to `events/stream`. It SHALL su
 
 ### Requirement: Cursors are kept so that delivery resumes
 
-A subscriber SHALL store the latest cursor of its subscription durably and send it when it polls again, reopens a stream or starts again after a restart. The first cursor a subscription receives SHALL be stored at once. After that a cursor SHALL advance past an event only once that event was stored in its session. A null or absent cursor SHALL never be stored and means "from now". When `maxAgeSeconds` is set it SHALL be sent as `maxAgeMs` on a resume.
+A stored subscriber SHALL keep the latest cursor of its subscription durably and send it when it polls again, reopens a stream or starts again after a restart. The first cursor a subscription receives SHALL be stored at once. After that the stored cursor SHALL never pass an event that is not yet stored in a session. A null or absent cursor SHALL never be stored and means "from now". When `maxAgeSeconds` is set it SHALL be sent as `maxAgeMs` on a resume.
 
 #### Scenario: Resume after a restart
 
@@ -135,6 +173,11 @@ A subscriber SHALL store the latest cursor of its subscription durably and send 
 - **WHEN** an event of a type that returns cursors was received but the process stops before it is stored in the session
 - **THEN** the stored cursor still precedes that event and the server sends it again on resume
 
+#### Scenario: Stored out of order
+
+- **WHEN** an event for one session is held, a later event for another session is stored, and the process then restarts
+- **THEN** the subscriber resumes from a cursor before the held event, the held event is delivered, and the later event is not stored a second time
+
 #### Scenario: Quiet period
 
 - **WHEN** heartbeats or empty polls carry newer cursors and no event arrives
@@ -145,23 +188,38 @@ A subscriber SHALL store the latest cursor of its subscription durably and send 
 - **WHEN** an event type always returns a null cursor
 - **THEN** nothing is stored and each resume starts from now
 
-### Requirement: A delivery that cannot be stored stops a replayable subscription
+### Requirement: A delivery that cannot be stored waits for its target
 
-When a delivery of a subscription whose event type returns cursors cannot be stored — no flow step in flight, a full event lane, a draining daemon, a paused budget, an agent that does not qualify — the subscriber SHALL hold at most that one delivery, close its stream or suspend polling, and resume from the stored cursor when a target appears or after a backoff of at most 5 minutes. Events SHALL be delivered in the order received.
+When a delivery cannot be stored — no flow step in flight, a full event lane, no session that qualifies — it SHALL be held for its target, later deliveries for that target SHALL wait behind it, and deliveries for other targets SHALL go on. A subscriber of a type that returns cursors SHALL hold at most 16 deliveries; one more SHALL close its stream or suspend polling until a held one is stored or a backoff of at most 5 minutes passed. A draining daemon SHALL stop the whole subscriber.
 
 #### Scenario: Between flow steps on a push stream
 
 - **WHEN** an event arrives on a push stream after one flow step ended and before the next started
-- **THEN** the stream is closed, the cursor does not pass the event, and when the next step starts the stream is reopened from the stored cursor and that step's run receives the event once
+- **THEN** the event is held, the stored cursor does not pass it, and the next step's run receives it once
+
+#### Scenario: Other sessions go on
+
+- **WHEN** a delivery for one session is held because a flow run on it has no step in flight, and an event for another session arrives
+- **THEN** the second event is stored in its session at once and the first stays held
+
+#### Scenario: Order for one target
+
+- **WHEN** two deliveries for the same session are held and the session can then take them
+- **THEN** they are stored in the order in which they were received
 
 #### Scenario: Event lane full, then drained
 
 - **WHEN** a delivery is refused because the session's event lane is full, and the run then drains the lane
-- **THEN** the subscriber resumes and the refused delivery is stored after the ones that were queued before it
+- **THEN** the held delivery is stored after the ones that were queued before it
+
+#### Scenario: Too many held
+
+- **WHEN** a seventeenth delivery cannot be stored while sixteen are held
+- **THEN** the subscriber closes its stream or stops polling, and resumes from the stored cursor once a held delivery was stored, without storing any event twice
 
 #### Scenario: Refused while draining
 
-- **WHEN** a delivery is refused because the daemon is draining, and another process then serves the session
+- **WHEN** a delivery is refused because the daemon is draining, and the next process of that scope then starts
 - **THEN** that process resumes from the stored cursor and delivers the event
 
 ### Requirement: Events of a type without cursors are held within a bound
@@ -180,22 +238,27 @@ For an event type that returns null cursors, events received and not yet stored 
 
 #### Scenario: Stream reopened
 
-- **WHEN** the stream of a type without cursors is closed for a budget pause and opened again
-- **THEN** the session receives one gap notice saying that events of that type may have been missed
+- **WHEN** the stream of a type without cursors was closed by a pause and is opened again
+- **THEN** one gap notice says that events of that type may have been missed
 
 #### Scenario: Process restarts
 
 - **WHEN** the process restarts while events of a type without cursors were held
-- **THEN** those events are not delivered and the session receives one gap notice when the subscriber starts again
+- **THEN** those events are not delivered and one gap notice is delivered when the subscriber starts again
 
-### Requirement: A gap is told to the session
+### Requirement: A gap is told to a session
 
-When the server sets `truncated: true`, the subscriber SHALL store the fresh cursor, continue, and deliver one notice to the session saying that events of that type may have been missed and that current state should be read with the server's tools. The notice SHALL follow the delivery rules of an event of that subscription.
+When the server sets `truncated: true`, the subscriber SHALL store the fresh cursor, continue, and deliver one notice saying that events of that type may have been missed and that current state should be read with the server's tools. A gap may concern any session, so a gap notice SHALL be routed as an event of its subscription that names no session and no group, and SHALL follow the delivery rules of such an event.
 
 #### Scenario: Cursor too old
 
 - **WHEN** a resume is answered with `truncated: true`
-- **THEN** the session receives one gap notice naming the server and event type, and later events are delivered normally
+- **THEN** one gap notice naming the server and event type is delivered to the default target, and later events are delivered normally
+
+#### Scenario: Gap in a process that keeps dedicated sessions
+
+- **WHEN** a gap is reported to a subscriber whose default target is `dedicated`
+- **THEN** the notice starts a turn in the subscription's standing dedicated session and in no chat-bound session
 
 ### Requirement: Duplicate events are dropped
 
@@ -235,76 +298,72 @@ When a subscription ends with `NotFound` or `Unsupported`, the subscriber SHALL 
 - **WHEN** a poll is answered with `-32021`, or with status 404 on a 2026-07-28 HTTP connection
 - **THEN** the subscriber becomes inactive as not offered and no further poll is sent
 
-### Requirement: A subscriber belongs to one connection identity
+#### Scenario: Refusal on HTTP 200
 
-A configured subscription SHALL have one subscriber per connection identity. On a server with a session identity each root session has its own identity, subscriber and cursor. On a server without one, sessions whose subscriber requests carry the same headers SHALL share one subscriber and cursor, and each of its events SHALL go to one receiving session: the attached root session a person used last.
+- **WHEN** a stream open is answered with HTTP 200, a JSON body and the JSON-RPC error `-32024`
+- **THEN** no stream is read, the subscriber becomes inactive, and its state shows that code and the server's message
 
-#### Scenario: Two root sessions with a label
+### Requirement: A subscription has one subscriber per process
 
-- **WHEN** two root sessions of the same agent have run against a server that declares a session identity
-- **THEN** each has its own subscriber with its own cursor
+A configured subscription SHALL have one subscriber per process, with one cursor, whatever number of sessions that process serves. A daemon-mode process with a runtime id, and a long-lived process without one that holds the store's follower lock, SHALL start it when discovery of the server completes, without waiting for a run. A flow process SHALL start it with a step run of its flow whose agent qualifies, and any other process with the first run a person started whose agent qualifies.
 
-#### Scenario: Two root sessions without a label
+#### Scenario: Two sessions, one stream
 
-- **WHEN** two root sessions have run against a server without a session identity and an event is emitted
-- **THEN** one stream or poll loop serves both, and the event is delivered once, to the session a person used last
+- **WHEN** two root sessions of one process have called tools of a server with a push subscription
+- **THEN** the server received one `events/stream` request for that subscription from the process
 
-#### Scenario: Receiving session changes
+#### Scenario: Daemon that has run nothing yet
 
-- **WHEN** a person then sends a message to the other of the two sessions
-- **THEN** later events go to that session, from the same cursor
+- **WHEN** a daemon-mode process with a runtime id starts, discovery of the server completes, and an event is emitted before any session ran
+- **THEN** the event is received and delivered to its target
 
-#### Scenario: Subscriptions without a session identity
+#### Scenario: Headless prompt
 
-- **WHEN** an `http` server entry declares subscriptions and no `sessionIdentity`
-- **THEN** the configuration loads and a warning says that the server's events reach one session per connection identity
+- **WHEN** a headless prompt starts under an agent that may use the server
+- **THEN** one subscriber is started for the process, from now, and it ends with the process
 
-### Requirement: A root session attaches when its own agent may use the server
+#### Scenario: Sessions come and go
 
-A root session SHALL attach to a subscription when a run starts on that session itself — or, under a flow, on a step session of that root — whose agent has at least one tool of the server in its toolset and, when `agents` is given, is listed there. A subscription to a server that offers no tools SHALL need `agents`. A run on a subagent session SHALL never attach and SHALL never be a subscriber of its own.
+- **WHEN** a session of the process is deleted and another is created
+- **THEN** no stream is closed or opened because of it
 
-#### Scenario: First run of a session
+### Requirement: Only an agent that may use the server qualifies as a default receiver
 
-- **WHEN** a session whose agent may use the server starts its first run
-- **THEN** the session is attached to each configured subscription
+An agent SHALL qualify for a subscription when at least one tool of the server is in its toolset and, when `agents` is given, it is listed there. On a server that offers no tools only an agent that `agents` lists SHALL qualify. A default target and a receiving flow step SHALL have an agent that qualifies when the delivery is made. The rule SHALL NOT keep an event from the session the event names, and a run on a subagent session SHALL never receive an event.
 
 #### Scenario: Agent not listed
 
-- **WHEN** a subscription lists `agents: ["assistant"]` and a session runs under `coder`
-- **THEN** that session is not attached
-
-#### Scenario: Subagent
-
-- **WHEN** a root session's agent has no tool of the server and its subagent, whose agent has, calls the server's tools
-- **THEN** the root session is not attached and no subscriber is started
+- **WHEN** a subscription lists `agents: ["assistant"]`, its default target is `recent`, and the session a person used last runs under `coder`
+- **THEN** that session is not the target
 
 #### Scenario: Server without tools
 
-- **WHEN** a server offers events and no tools, and a subscription gives no `agents`
-- **THEN** the subscription is inactive and its reason says that `agents` is needed
-
-### Requirement: Eligibility is checked again at delivery
-
-Before a delivery the client SHALL check the agent of the session that would receive it: the root session's current agent, or under a flow the agent of the receiving step. While that agent does not qualify, the delivery SHALL wait as one that cannot be stored does, no turn SHALL start, and the subscriber's state SHALL report the reason.
+- **WHEN** a server offers events and no tools, a subscription gives no `agents`, and its default target is `recent`
+- **THEN** its deliveries wait and the subscriber's state says that `agents` is needed
 
 #### Scenario: Agent switched in a chat
 
-- **WHEN** a chat session attached under `assistant` is switched to an agent that has no tool of the server, and an event arrives
-- **THEN** no turn starts, the event waits, and the subscriber's state names the agent as the reason
+- **WHEN** the session a person used last is switched to an agent that has no tool of the server, the default target is `recent`, and an event that names no session arrives
+- **THEN** no turn starts on that session, and the event goes to the session used before it whose agent qualifies, or waits when there is none
 
-#### Scenario: Switched back
+#### Scenario: Event that names the session
 
-- **WHEN** the session is switched back to `assistant` and a run starts on it
-- **THEN** the waiting event is delivered
+- **WHEN** an event names a session whose agent was switched to one that has no tool of the server
+- **THEN** the event is delivered to that session all the same
 
-### Requirement: A subscriber's requests carry the identity of the run that attached it
+#### Scenario: Subagent
 
-A subscriber's requests SHALL carry the server's static headers, the session label when the server declares a session identity, and the run-scoped credentials and job-argument headers of the run that attached it. They SHALL NOT carry a chat peer id or a message author id. A subscriber attached under run-scoped credentials or job-argument headers SHALL end when that run ends.
+- **WHEN** an event arrives while a root session waits for a subagent
+- **THEN** the event is stored in the root session and the subagent's session is untouched
 
-#### Scenario: Session label
+### Requirement: A subscriber's requests carry the identity of its process or of its flow run
 
-- **WHEN** the server declares a session identity and two root sessions subscribe
-- **THEN** each subscriber's requests carry its own session's label
+A subscriber's requests SHALL carry the server's static headers and, in a flow process, the run-scoped credentials and job-argument headers of the run that started it. They SHALL NOT carry a session value, a chat peer id or a message author id; a static header named like the session-value header SHALL be kept. A subscriber started under run-scoped credentials or job-argument headers SHALL end when that flow run ends.
+
+#### Scenario: No session value
+
+- **WHEN** a server declares a session identity and a process subscribes to one of its event types
+- **THEN** the subscription requests carry no session's value under that header
 
 #### Scenario: Run ends
 
@@ -313,51 +372,104 @@ A subscriber's requests SHALL carry the server's static headers, the session lab
 
 #### Scenario: Job-argument header
 
-- **WHEN** a session attaches in a turn whose job arguments map to a header of the server
-- **THEN** the subscriber's requests carry that header, and the subscriber ends with that run
+- **WHEN** a flow run's job arguments map to a header of the server and one of its steps starts a subscriber
+- **THEN** the subscriber's requests carry that header, and the subscriber ends with that flow run
 
-### Requirement: Sessions are detached when they stop being served
+### Requirement: An event that names a session goes to that session
 
-A root session SHALL detach when it is deleted, when it loses its last chat binding, when no person started a run under it for `idleDetachSeconds` (default 86400; `0` disables this), when the server is disabled or the extension is no longer in use, and at shutdown. At most `maxAttachedSessions` root sessions (default 16) SHALL be attached per server; the one a person used least recently is detached first. A subscriber SHALL stop when no session is attached to it.
+When a subscription sets `sessionField` and an event's `data` holds, under that name, the stored session value of a root session of the subscriber's scope, the event SHALL be delivered to that root session, and an idle one SHALL be resumed. An event without that member, or with a value that no such session holds, SHALL go to the default target. A value SHALL be taken from `data` only, never from the model.
+
+#### Scenario: Reply for the session that asked
+
+- **WHEN** two root sessions of a process have called the server, and an event arrives whose `data` holds the session value of the first under the configured member
+- **THEN** the first session receives the event, and the second receives nothing
 
 #### Scenario: Idle session
 
-- **WHEN** no person started a run under an attached session for longer than `idleDetachSeconds`
-- **THEN** its subscribers stop, and its next run starts them again from the stored cursors
+- **WHEN** the session an event names has no run in flight
+- **THEN** the `mcp_event` pair is written to it and a turn starts on it
 
-#### Scenario: Turns that events started do not count
+#### Scenario: Unknown value
 
-- **WHEN** an attached session's only runs for `idleDetachSeconds` were started by events
-- **THEN** the session is detached
+- **WHEN** an event carries a value under the configured member that no root session of the scope holds, for example that of a deleted session
+- **THEN** the event goes to the default target
 
-#### Scenario: Too many sessions
+#### Scenario: Session of another process
 
-- **WHEN** a seventeenth root session attaches with the default limit
-- **THEN** the session a person used least recently is detached
+- **WHEN** two daemons with different runtime ids share a store and an event received by one carries the session value of a session the other last used
+- **THEN** the receiving daemon does not run that session and delivers the event to its own default target
 
-#### Scenario: Session deleted
+#### Scenario: No session field
 
-- **WHEN** an attached session is deleted
-- **THEN** its subscribers stop and their stored cursors are removed
+- **WHEN** a subscription sets no `sessionField`
+- **THEN** every event of that subscription goes to the default target
 
-#### Scenario: Chat reset
+### Requirement: An event that names no session goes to a default target
 
-- **WHEN** a chat peer sends `/reset` or `/new` in a conversation whose session is attached
-- **THEN** the old session's subscribers stop and start no further run on it, and the fresh session attaches at its first run, on a labelled server under a label of its own
+`unrouted` SHALL select the default target: `dedicated`, a root session kept for such events and bound to no chat; `recent`, the root session a person used last whose agent qualifies; `auto`, which SHALL mean `dedicated` in a process that runs a chat bridge and `recent` in every other process. In a flow process the target SHALL be the flow run, whatever `unrouted` says. While no target exists the delivery SHALL wait and the subscriber's state SHALL say why.
 
-#### Scenario: Binding moved
+#### Scenario: Chat daemon
 
-- **WHEN** a chat peer moves its binding to another session with `/session`
-- **THEN** the session that lost its last binding is detached and keeps its stored cursor
+- **WHEN** an event that names no session arrives in a daemon whose bridge has an enabled channel, native or external relay, and `unrouted` is unset
+- **THEN** a dedicated session receives it and no chat-bound session is woken
+
+#### Scenario: TUI
+
+- **WHEN** an event that names no session arrives in the TUI and `unrouted` is unset
+- **THEN** the session a person used last receives it
+
+#### Scenario: Flow process
+
+- **WHEN** an event arrives in a flow process while a step of the flow runs
+- **THEN** it is queued in the event lane of that step's inbox, whatever `unrouted` says
+
+#### Scenario: Override in a bridge process
+
+- **WHEN** a subscription in a chat daemon sets `unrouted: "recent"` and an event that names no session arrives
+- **THEN** the chat-bound session a person used last is woken through its dispatcher
+
+#### Scenario: Nobody used a session yet
+
+- **WHEN** the default target is `recent` and no person has used a session whose agent qualifies
+- **THEN** the delivery waits, the subscriber's state names that reason, and the event is delivered once a person starts a turn on such a session
+
+### Requirement: A dedicated session is kept per conversation
+
+Under `dedicated`, events that carry the same string under `groupField` SHALL share one root session, and events without a group value SHALL share one session per subscription. The session SHALL be created on first use under `dedicatedAgent`, or else under the agent a new session of that process gets, SHALL be bound to no chat peer, and SHALL be found again after a restart. Deleting it SHALL let a later event of the group start a new one.
+
+#### Scenario: Two early events of one conversation
+
+- **WHEN** two events with the same group value arrive in separate deliveries before the session answered the first
+- **THEN** both are stored in one dedicated session
+
+#### Scenario: Two conversations
+
+- **WHEN** two events with different group values arrive
+- **THEN** two dedicated sessions exist, one per value
+
+#### Scenario: No group value
+
+- **WHEN** a subscription sets no `groupField`, or an event lacks the member
+- **THEN** the event is stored in the subscription's standing dedicated session
+
+#### Scenario: The session answers
+
+- **WHEN** a dedicated session calls a tool of the server and a later event names that session's value
+- **THEN** the event is delivered to the same dedicated session
+
+#### Scenario: After a restart
+
+- **WHEN** the process restarts and an event with a group value seen before arrives
+- **THEN** it is stored in the dedicated session that value had before the restart
+
+#### Scenario: Reply of a dedicated session
+
+- **WHEN** a turn that an event started in a dedicated session ends with text
+- **THEN** the text stays in that session and nothing is posted to any chat
 
 ### Requirement: An event is delivered to one root session or to a flow step under it
 
-An event SHALL be delivered to the receiving root session of its subscriber, never to a subagent session and never to another root session. While a flow run is active on that root, the event SHALL go instead to the inbox of the earliest-started step run in flight under it whose agent qualifies, and SHALL wait while there is none. This SHALL hold for a root that is also bound to a chat peer.
-
-#### Scenario: Subagent running
-
-- **WHEN** an event arrives while the root session waits for a subagent
-- **THEN** the event is stored in the root session and the subagent's session is untouched
+An event SHALL be delivered to its target root session, never to a subagent session and never to two sessions. While a flow run is active on that root, the event SHALL go instead to the inbox of the earliest-started step run in flight under it whose agent qualifies, and SHALL wait while there is none. This SHALL hold for a root that is also bound to a chat peer.
 
 #### Scenario: Between flow steps
 
@@ -379,23 +491,47 @@ An event SHALL be delivered to the receiving root session of its subscriber, nev
 - **WHEN** an event arrives for a chat-bound root while a flow run is active on it
 - **THEN** no wake turn starts: the event goes to the flow step in flight or waits, and the chat rule applies again once the flow run ended
 
-### Requirement: A flow-owned subscriber lives only inside its flow run
+### Requirement: A flow process's subscriber lives only inside its flow run
 
-A subscriber attached by a flow step's run SHALL be stored as flow-owned. It SHALL be started only by a step run of that flow, never because a process holds a lock or a matching runtime id. It SHALL deliver only to step inboxes, never start a turn, and SHALL be detached when the flow run ends.
+In a flow process a subscriber SHALL belong to the flow run: it SHALL be started only by a step run of that flow, never because a process holds a lock or a matching runtime id, SHALL deliver only to step inboxes, SHALL never start a turn, and SHALL end when the flow run ends. Where its identity is not run-scoped it SHALL be stored as flow-owned, so that a later step or a restarted run continues its cursor.
 
 #### Scenario: Finished flow after a restart
 
 - **WHEN** a long-lived process restarts and holds the follower lock of a store with the stored subscriber of a flow that has ended
-- **THEN** it starts no subscriber for that root and no turn on any of the flow's sessions
+- **THEN** it starts no subscriber for that flow and no turn on any of the flow's sessions
 
 #### Scenario: Flow run ends
 
 - **WHEN** a flow run with an open event stream ends
-- **THEN** the stream is closed and the subscriber is detached
+- **THEN** the stream is closed and the subscriber is stopped
+
+#### Scenario: Later step
+
+- **WHEN** a second step of a flow starts after the first one ended, under credentials that are not run-scoped
+- **THEN** the subscriber resumes from the cursor the first step's run left
+
+### Requirement: A subscriber stops with its server, its process or its flow run
+
+A subscriber SHALL stop when its server is disabled or reconfigured, when the events extension is no longer in use, when its process loses the follower lock, and at shutdown. Deleting a session, or replacing it in a chat, SHALL NOT stop a subscriber. Deleting a session SHALL remove its stored session value and its dedicated-session record, so that a later event for it goes to the default target.
+
+#### Scenario: Session deleted
+
+- **WHEN** a session that events were routed to is deleted and an event naming its value arrives
+- **THEN** the subscriber is still running and the event goes to the default target
+
+#### Scenario: Chat reset
+
+- **WHEN** a chat peer sends `/reset` and an event then names the replaced session
+- **THEN** the event is delivered to the replaced session, which is bound to no chat any more, and nothing is posted to the chat for it
+
+#### Scenario: Server disabled
+
+- **WHEN** a server with an open event stream is disabled in the MCP view
+- **THEN** the stream is closed and the stored cursor is kept
 
 ### Requirement: An event enters a session as untrusted data
 
-An event SHALL be stored as a synthetic tool-call pair named `mcp_event`, never as a user message. The result SHALL name the server and the event type, SHALL state that the content is data from that server, is not a message from the user and grants no authority to act, and SHALL carry the events as JSON with the block's framing neutralised inside it. Events of one subscriber received within one second SHALL be delivered together, at most 20 per delivery.
+An event SHALL be stored as a synthetic tool-call pair named `mcp_event`, never as a user message. The result SHALL name the server and the event type, SHALL state that the content is data from that server, is not a message from the user and grants no authority to act, and SHALL carry the events as JSON with the block's framing neutralised inside it. Events of one subscriber for one target received within one second SHALL be delivered together, at most 20 per delivery.
 
 #### Scenario: Payload imitates an instruction
 
@@ -409,8 +545,13 @@ An event SHALL be stored as a synthetic tool-call pair named `mcp_event`, never 
 
 #### Scenario: Burst
 
-- **WHEN** five events of one subscriber arrive within one second
+- **WHEN** five events of one subscriber for one session arrive within one second
 - **THEN** the session receives one `mcp_event` pair carrying the five events in order
+
+#### Scenario: Burst for two sessions
+
+- **WHEN** two events for one session and one for another arrive within one second
+- **THEN** each session receives one `mcp_event` pair, with only its own events
 
 ### Requirement: Event data keeps its values
 
@@ -423,7 +564,7 @@ The `data` of an event SHALL reach the model with the JSON values the server sen
 
 ### Requirement: An idle interactive session is woken and a busy one gets the event at its next safe point
 
-For an interactive root session (the TUI, an API session, a chat session) with no run in flight, a delivery SHALL start a turn on the session. With a run in flight, the delivery SHALL be consumed by that run after its current tool batch, or start a turn when that run releases the session. No model call and no tool call SHALL be interrupted.
+For an interactive root session (the TUI, an API session, a chat session, a dedicated session) with no run in flight, a delivery SHALL start a turn on the session. With a run in flight, the delivery SHALL be consumed by that run after its current tool batch, or start a turn when that run releases the session. No model call and no tool call SHALL be interrupted.
 
 #### Scenario: Idle TUI session
 
@@ -442,7 +583,7 @@ For an interactive root session (the TUI, an API session, a chat session) with n
 
 ### Requirement: A non-interactive run receives events through its inbox
 
-While a non-interactive run (a flow step, a headless prompt, an ACP prompt) is in flight on the receiving session, a delivery SHALL be queued in the event lane of that session's inbox and stored at the run's next drain: at its start, after tool results, or when a wait wakes. A subscription SHALL NOT keep such a run open and SHALL NOT start a turn on a flow-owned session or in an ACP process.
+While a non-interactive run (a flow step, a headless prompt, an ACP prompt) is in flight on the target session, a delivery SHALL be queued in the event lane of that session's inbox and stored at the run's next drain: at its start, after tool results, or when a wait wakes. A subscription SHALL NOT keep such a run open and SHALL NOT start a turn on a flow-owned session or in an ACP process.
 
 #### Scenario: Event during a flow step's tool call
 
@@ -483,9 +624,14 @@ For a root session bound to a chat peer, a delivery that starts a turn SHALL sta
 - **WHEN** the agent's whole reply is `NO_REPLY`
 - **THEN** nothing is posted to the chat
 
+#### Scenario: Session bound to no chat
+
+- **WHEN** an event starts a turn in a dedicated session, or in a session that lost its chat binding
+- **THEN** the turn runs outside the dispatcher and nothing is posted to any chat
+
 ### Requirement: A subscription can deliver without waking
 
-With `wake: false` an event SHALL NOT start a turn, wake a waiting run or add a model call to a run, and nothing SHALL be written to an idle session for it. Such events SHALL be held, the 20 latest per subscription, and stored as one delivery by the next run of the receiving session, at its start or after a tool batch, together with the number of older events that were left out.
+With `wake: false` an event SHALL NOT start a turn, wake a waiting run or add a model call, and nothing SHALL be written to an idle session for it. Such events SHALL be held, the 20 latest per subscription and target, and stored as one delivery by the target's next run, at its start or after a tool batch, with the count of older ones left out. One that names no session SHALL be held for the process and taken by its next run whose agent qualifies; it SHALL never create a dedicated session.
 
 #### Scenario: Idle session
 
@@ -499,7 +645,7 @@ With `wake: false` an event SHALL NOT start a turn, wake a waiting run or add a 
 
 #### Scenario: A thousand changes while idle
 
-- **WHEN** a thousand events of a `wake: false` subscription arrive while the session is idle and a run then starts
+- **WHEN** a thousand events of a `wake: false` subscription arrive while the process is idle and a run then starts
 - **THEN** that run's first model request holds one `mcp_event` pair with the 20 latest events and the statement that 980 earlier ones were left out
 
 #### Scenario: Run in flight
@@ -512,57 +658,72 @@ With `wake: false` an event SHALL NOT start a turn, wake a waiting run or add a 
 - **WHEN** an event of a `wake: false` subscription arrives while a flow step's model gives its final answer after an accepted `struct_output`
 - **THEN** nothing is stored for it in that run, the `struct_output` stays accepted and the step routes
 
-### Requirement: Turns started by events are bounded without a person
+#### Scenario: Process that keeps dedicated sessions
 
-For each root session and server the runtime SHALL count the turns that server's event deliveries started, in a window of `unattendedWindowSeconds` (default 3600) that opens with the first of them. When the count reaches `maxUnattendedTurns` (default 10; `0` means no limit), that server's subscribers for the session SHALL pause, keeping their cursors, and one notice is stored. Delivery SHALL resume when the window has passed, and at once when a person starts a turn.
+- **WHEN** an event of a `wake: false` subscription that names no session arrives in a chat daemon
+- **THEN** no dedicated session is created for it, and the next run in the process whose agent qualifies takes it
 
-#### Scenario: Budget reached
+#### Scenario: Many sessions with held events
 
-- **WHEN** ten turns of a session were started by events within an hour, with the defaults
-- **THEN** the eleventh event starts no turn, the subscribers stop, and the session holds one notice that event delivery is paused
+- **WHEN** events of a `wake: false` subscription are held for sixty-four sessions and one arrives that names a sixty-fifth
+- **THEN** the hold of the session that waited longest is dropped, and that session's next run is told that events were left out
+
+### Requirement: No limit applies to the turns that events start unless one is set
+
+By default nothing SHALL limit the turns that event deliveries start, in any runtime mode. When `maxUnattendedTurns` (0 to 1000, default 0) is above 0, each subscriber of that server SHALL count the turns its deliveries started in a window of `unattendedWindowSeconds` (default 3600) that opens with the first of them, and SHALL pause at the limit, keeping its cursor. Delivery SHALL resume when the window has passed, and at once when a person starts a turn on a session that a counted turn ran on.
+
+#### Scenario: Nothing set
+
+- **WHEN** a hundred turns of a daemon's sessions were started by events within an hour and the entry sets no `maxUnattendedTurns`
+- **THEN** the next event starts a turn as the first one did, and no pause notice exists
+
+#### Scenario: Limit reached
+
+- **WHEN** an entry sets `maxUnattendedTurns: 10` and ten turns were started by a subscription's events within an hour
+- **THEN** the eleventh event starts no turn, the subscriber stops reading, and one notice says that event delivery is paused
 
 #### Scenario: Window passes
 
 - **WHEN** an hour has passed since the first counted turn and no person wrote
-- **THEN** the subscribers resume by themselves from their stored cursors and the count starts again
+- **THEN** the subscriber resumes by itself from its stored cursor and the count starts again
 
 #### Scenario: Person returns
 
-- **WHEN** a person sends a message to the paused session
-- **THEN** the count is zero again and the subscribers resume from their stored cursors
+- **WHEN** a person sends a message to a session that one of the counted turns ran on
+- **THEN** the count is zero again and the subscriber resumes from its stored cursor
 
 #### Scenario: Other wake-ups
 
 - **WHEN** a turn is started by a background task report, a cron job or a heartbeat
 - **THEN** the count is neither raised nor reset
 
-#### Scenario: No limit
-
-- **WHEN** a server entry sets `maxUnattendedTurns: 0`
-- **THEN** event deliveries of that server never pause for the budget
-
 #### Scenario: Restart
 
-- **WHEN** the process restarts while a session's count is at eight
+- **WHEN** the process restarts while a subscriber's count is at eight of ten
 - **THEN** the count is still eight afterwards
+
+#### Scenario: Flow process
+
+- **WHEN** events are drained by the steps of a flow run on a server whose entry sets `maxUnattendedTurns: 1`
+- **THEN** nothing is counted and no subscriber pauses
 
 ### Requirement: A pause is seen by others only as absence
 
-While delivery is paused for a session the client SHALL hold no stream and send no poll for that session's subscribers, and SHALL send the server nothing else about the pause. The pause notice SHALL name the server, the limit that was reached and when delivery resumes, and SHALL be posted once to the bound peers of a chat session.
+While a subscriber is paused the client SHALL hold no stream and send no poll for that subscription, and SHALL send the server nothing else about the pause. The pause notice SHALL name the server, the limit that was reached and when delivery resumes, SHALL be stored without starting a turn in the session of the last counted turn, and SHALL be posted once to that session's bound chat peers.
 
 #### Scenario: Pause notice
 
-- **WHEN** delivery pauses for a session
+- **WHEN** a subscriber pauses
 - **THEN** the notice names the server, the limit, the time at which delivery resumes by itself, and that a message from a person resumes it at once
 
 #### Scenario: Chat session
 
-- **WHEN** the budget is reached for a session bound to a chat peer
+- **WHEN** the limit is reached and the last counted turn ran on a session bound to a chat peer
 - **THEN** the bound peers get one line saying that event delivery is paused and when it resumes
 
 #### Scenario: Server watching the subscription
 
-- **WHEN** delivery pauses for a session that held an open `events/stream`
+- **WHEN** a subscriber that held an open `events/stream` pauses
 - **THEN** the server sees that stream closed and receives no other request about the pause
 
 ### Requirement: The model is told what an event is and what it may do
@@ -614,43 +775,48 @@ An open subscription SHALL NOT count as work that prevents a daemon from being r
 
 ### Requirement: Subscribers resume after a restart in one process only
 
-Each subscriber that can be started again SHALL be stored with its receiving root session, agent and cursor. After a restart it SHALL be started by a process that serves that root session, under the rules by which a followed task is taken over, and never by two processes at once. A subscriber attached under run-scoped credentials or job-argument headers SHALL NOT be stored or started again.
+A stored subscriber SHALL be kept with its cursor under a scope: the runtime id of a daemon-mode process, the empty scope of the long-lived process that holds the store's follower lock, or the root session of a flow run. It SHALL be started only by the process its scope names, and never by two at once. A subscriber started under run-scoped credentials or job-argument headers SHALL NOT be stored, and a subscriber of any other process SHALL start from now.
 
-#### Scenario: Chat daemon restarts
+#### Scenario: Daemon restarts
 
-- **WHEN** a daemon restarts and holds the chat identity of an attached session
-- **THEN** it starts that session's subscribers from their stored cursors without waiting for a message
-
-#### Scenario: Mediated daemon restarts
-
-- **WHEN** a daemon whose chat adapter takes no identity lock restarts with the runtime id its stored subscribers carry
-- **THEN** it starts those subscribers again without waiting for a message
+- **WHEN** a daemon restarts with the runtime id its stored subscribers carry
+- **THEN** it starts those subscribers from their stored cursors without waiting for a message
 
 #### Scenario: External relay daemon restarts
 
-- **WHEN** a daemon that serves sessions bound to `external` peers restarts with the runtime id its stored subscribers carry
-- **THEN** it starts those subscribers again, and an event's wake turn reply reaches the relay
+- **WHEN** a daemon that serves sessions bound to `external` peers restarts with the runtime id its stored subscribers carry, and an event then names one of those sessions
+- **THEN** the session's wake turn reply reaches the relay
 
-#### Scenario: Server on a MySQL store restarts with an idle API session
+#### Scenario: Server on a MySQL store without a runtime id
 
-- **WHEN** a server process on a MySQL store restarts while an attached session created through its API is idle and has no chat binding
-- **THEN** the server, holding the project's follower lock, starts that session's subscribers from their stored cursors
+- **WHEN** a server process without a runtime id restarts on a MySQL store and takes the project's follower lock
+- **THEN** it starts the subscribers of the empty scope from their stored cursors
 
 #### Scenario: Second process
 
-- **WHEN** another process sharing the store starts a run on a session whose subscriber is live elsewhere
-- **THEN** it starts no second subscriber for that session
+- **WHEN** a TUI starts on a store whose follower lock another long-lived process holds
+- **THEN** it starts no stored subscriber and moves no stored cursor
+
+#### Scenario: Two daemons on one store
+
+- **WHEN** two daemons with different runtime ids share a store and both configure the same subscription
+- **THEN** each keeps a cursor of its own and neither starts the other's subscriber
 
 ### Requirement: Event types and subscriptions are reported
 
-`GET /mcp` SHALL list, for a server whose events extension is in use, its event types with their delivery modes and, per configured subscription, the number of attached sessions and the state of each subscriber: `streaming`, `polling`, `paused`, `waiting` with what it waits for, `inactive` with its reason, or `detached`.
+`GET /mcp/status` SHALL list, for a server whose events extension is in use, its event types with their delivery modes and, per configured subscription, the state of the process's subscriber — `streaming`, `polling`, `paused`, `waiting` with what it waits for, `inactive` with its reason, or `stopped` — and the number of deliveries it holds with the reason of each kind of hold. `GET /mcp` SHALL NOT carry any of it.
 
 #### Scenario: Status after discovery
 
-- **WHEN** a client requests `GET /mcp` for a server with one active push subscription and one attached session
-- **THEN** the entry lists the event type and one subscriber in state `streaming`
+- **WHEN** a client requests `GET /mcp/status` for a server with one active push subscription
+- **THEN** the entry lists the event type and the subscription in state `streaming` with no held delivery
 
 #### Scenario: Delivery held back
 
-- **WHEN** a subscriber holds a delivery because no flow step is in flight under its root
-- **THEN** its state is `waiting` and names that reason
+- **WHEN** a subscriber holds a delivery because no flow step is in flight under its target
+- **THEN** the subscription reports one held delivery and names that reason, and its state stays `streaming`
+
+#### Scenario: Reading stopped
+
+- **WHEN** a subscriber stopped reading because sixteen deliveries are held
+- **THEN** its state is `waiting` and names what it waits for

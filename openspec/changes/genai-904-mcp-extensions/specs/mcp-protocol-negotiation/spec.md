@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Decides which MCP protocol revision each configured server is spoken to in, which optional extensions are in use with it, and what the client declares about itself, so that servers of the 2026-07-28 revision and servers of earlier revisions both work from one configuration.
+Decides which MCP protocol revision each configured server is spoken to in, which optional extensions are in use with it, what the client declares about itself and how each default is switched off, so that servers of the 2026-07-28 revision and servers of earlier revisions both work from one configuration.
 
 ## ADDED Requirements
 
 ### Requirement: A server is tried with the 2026-07-28 revision first
 
-With `protocol` unset or `auto`, the client SHALL first address a `stdio` or `http` server with a `server/discover` probe in revision 2026-07-28 and SHALL choose the era from the answer: the 2026-07-28 revision when the answer shares a 2026 revision with the client, the pre-2026 `initialize` handshake when the answer shows a pre-2026 server. An `sse` server SHALL always use the handshake.
+When the era setting that applies to a server is `auto`, which is the default, the client SHALL first address a `stdio` or `http` server with a `server/discover` probe in revision 2026-07-28 and SHALL choose the era from the answer: the 2026-07-28 revision when the answer shares a 2026 revision with the client, the pre-2026 `initialize` handshake when the answer shows a pre-2026 server. An `sse` server SHALL always use the handshake.
 
 #### Scenario: Modern server
 
@@ -42,7 +42,7 @@ When a discovery result, or an unsupported-version error (`-32022`), lists no 20
 #### Scenario: Discovery lists only pre-2026 versions
 
 - **WHEN** a server answers `server/discover` with `supportedVersions` that hold `2025-06-18` and no 2026 revision
-- **THEN** the client sends `initialize`, the server's tools work as before this change, and a tasks or events extension that the entry enables reports `needs 2026-07-28`
+- **THEN** the client sends `initialize`, the server's tools work as before this change, and a tasks or events extension that the server advertises reports `needs 2026-07-28`
 
 #### Scenario: Version error lists only pre-2026 versions
 
@@ -76,7 +76,7 @@ A probe answered with HTTP 401, 403, 408 or 429, or ended by a network error or 
 
 ### Requirement: The protocol era can be pinned per server
 
-`mcpServers.<name>.protocol` SHALL accept `auto`, `modern` and `legacy`, matched exactly. `modern` SHALL never send `initialize`: a server that does not speak 2026-07-28 is reported as failed. `legacy` SHALL never send a modern request. Any other value SHALL be refused when the configuration loads. `modern` on an `sse` server SHALL be refused at load.
+`mcpServers.<name>.protocol` SHALL accept `auto`, `modern` and `legacy`, matched exactly. `modern` SHALL never send `initialize`: a server that does not speak 2026-07-28 is reported as failed. `legacy` SHALL never send a modern request. Any other value SHALL be refused when the configuration loads. `modern` on an `sse` server SHALL be refused at load. An entry that leaves `protocol` unset SHALL take the global era setting.
 
 #### Scenario: Pinned legacy
 
@@ -92,6 +92,69 @@ A probe answered with HTTP 401, 403, 408 or 429, or ended by a network error or 
 
 - **WHEN** the configuration sets `protocol: "2026"`
 - **THEN** loading fails with an error naming the server and the accepted values
+
+### Requirement: Probing can be switched off for every server
+
+The global era setting SHALL be the environment variable `OPENCODE_MCP_PROTOCOL` when it is set, else the top-level key `mcp.protocol`, else `auto`. It SHALL accept `auto` and `legacy`, matched exactly, and any other value SHALL be refused when the configuration loads. It SHALL apply to every server whose entry leaves `protocol` unset; an entry that sets `protocol` SHALL keep its own value.
+
+#### Scenario: Variable set to legacy
+
+- **WHEN** a process starts with `OPENCODE_MCP_PROTOCOL=legacy` and two entries that set no `protocol`
+- **THEN** both servers receive `initialize` and neither receives `server/discover`
+
+#### Scenario: Variable wins over the key
+
+- **WHEN** the configuration sets `mcp.protocol: "legacy"` and the process starts with `OPENCODE_MCP_PROTOCOL=auto`
+- **THEN** servers whose entries set no `protocol` are probed
+
+#### Scenario: Entry keeps its own value
+
+- **WHEN** the global setting is `legacy` and one entry sets `protocol: "modern"`
+- **THEN** that server is spoken to in revision 2026-07-28 and no `initialize` is sent to it
+
+#### Scenario: Unknown global value
+
+- **WHEN** the configuration sets `mcp.protocol: "modern"`, or the variable holds a value other than `auto` and `legacy`
+- **THEN** loading fails with an error naming the setting and the accepted values
+
+### Requirement: A stdio server that reacts badly to the probe is not asked again for 7 days
+
+When a `stdio` server did not answer the probe within its share of the connect budget, or its process exited on the probe, and the handshake then succeeded, the client SHALL store that result in the data directory, keyed by the server's name and launch configuration. For 7 days a connect to that server SHALL send `initialize` with no probe. The stored result SHALL NOT be used for an entry that sets `protocol`, and SHALL be removed by a reconnect and by a discovery result that arrives late.
+
+#### Scenario: Next start
+
+- **WHEN** a stdio server ignored the probe in one process, and a new process connects to it a day later
+- **THEN** the new process sends `initialize` at once, with no probe before it
+
+#### Scenario: After 7 days
+
+- **WHEN** a new process connects to that server eight days after the result was stored
+- **THEN** the server is probed again
+
+#### Scenario: Entry asks for a probe
+
+- **WHEN** the entry of that server sets `protocol: "auto"`
+- **THEN** the server is probed in every process, whatever is stored
+
+#### Scenario: Reconnect
+
+- **WHEN** the server is reconnected from the MCP view after it was upgraded
+- **THEN** the stored result is removed, the server is probed, and it is used in revision 2026-07-28
+
+#### Scenario: Launch configuration changed
+
+- **WHEN** the entry's `command` or `args` change
+- **THEN** the stored result does not apply and the server is probed
+
+#### Scenario: Probe answered at once
+
+- **WHEN** a stdio server answers the probe with method-not-found
+- **THEN** nothing is stored and the next process probes again
+
+#### Scenario: HTTP server
+
+- **WHEN** an HTTP server does not answer the probe within its share
+- **THEN** nothing is stored
 
 ### Requirement: The era of a server is remembered
 
@@ -147,6 +210,30 @@ Every request on a modern connection SHALL carry the protocol version, the clien
 - **WHEN** a followed task is polled on a modern HTTP server
 - **THEN** the `tasks/get` request carries the task id in `Mcp-Name`
 
+### Requirement: Every request names the client the same way
+
+The `server/discover` probe SHALL carry the same client name, version and capabilities in `_meta` as every other request on a 2026-07-28 connection. Every HTTP request, in either era, SHALL carry a `User-Agent` header whose first product is `opencode/<version>`, unless the entry's `headers` set a `User-Agent`. A server SHALL thus see one client name from a process, whichever era each of its connections ends in.
+
+#### Scenario: Probe
+
+- **WHEN** the client probes a server
+- **THEN** the `server/discover` request carries the client name `opencode` in `_meta`
+
+#### Scenario: Handshake over HTTP
+
+- **WHEN** the client connects to a pre-2026 HTTP server
+- **THEN** `initialize` and every later request carry `User-Agent: opencode/<version>`
+
+#### Scenario: Mixed eras in one process
+
+- **WHEN** one client of a process ends on the handshake after a probe answered with HTTP 500, and another client of the same process is connected in revision 2026-07-28
+- **THEN** the server reads the name `opencode` from the `User-Agent` of the first and from `_meta` of the second
+
+#### Scenario: Header set by the entry
+
+- **WHEN** the entry's `headers` set `User-Agent`
+- **THEN** that value is sent unchanged
+
 ### Requirement: Header values are encoded as the transport requires
 
 A value placed in `Mcp-Name` or in an `Mcp-Param-*` header SHALL be rendered from the request body value — a string as it is, an integer in decimal, a boolean as `true` or `false` — and SHALL use the Base64 sentinel form when it holds a character outside printable ASCII, begins or ends with whitespace, or itself looks like the sentinel form. A null or absent argument SHALL send no header.
@@ -190,33 +277,48 @@ On a modern HTTP connection every `tools/call` SHALL mirror the arguments its to
 - **WHEN** a call is answered with `-32020` because the server's schema changed
 - **THEN** the client sends `tools/list` once, retries the call once with headers from the new schema, and the agent's tool definitions stay as they were
 
-### Requirement: Extensions are off unless the server entry enables them
+### Requirement: Tasks and skills are used where a server offers them
 
-`mcpServers.<name>.extensions` SHALL hold three optional blocks, `tasks`, `events` and `skills`, each with `enabled` (default `false`). An extension SHALL be used with a server only when its block is enabled, the server advertises the extension's identifier in its capabilities, and the advertised `revision` is one the client knows. The tasks and events extensions SHALL also need a 2026-07-28 connection; the skills extension SHALL NOT.
+The tasks and the skills extension SHALL be used with a server that advertises the extension's identifier with a `revision` the client knows, unless a switch turns it off: `mcpServers.<name>.extensions.<ext>.enabled`, or `mcp.extensions.<ext>` for an entry that does not set `enabled`. The tasks extension SHALL also need a 2026-07-28 connection; the skills extension SHALL NOT. The events extension SHALL be used only for an entry that declares a subscription (see `mcp-event-subscriptions`).
 
-#### Scenario: Not enabled
+#### Scenario: Server offers tasks, entry sets nothing
 
-- **WHEN** a server advertises `io.modelcontextprotocol/tasks` and its entry has no `extensions` block
-- **THEN** no request to it declares the extension and no `tasks/*`, `events/*` or `skills/*` request is sent
+- **WHEN** a 2026-07-28 server advertises `io.modelcontextprotocol/tasks` and its entry has no `extensions` block
+- **THEN** its `tools/call` requests declare the extension and the status reports `tasks` as `on`
 
-#### Scenario: Enabled but not advertised
+#### Scenario: Not advertised
 
-- **WHEN** `extensions.events.enabled` is `true` and the server's capabilities do not list the events extension
-- **THEN** no `events/*` request is sent and the server's status reports the extension as not offered
+- **WHEN** a server's capabilities do not list the tasks extension
+- **THEN** no request to it declares the extension, no `tasks/*` request is sent and the status reports `tasks` as `not offered`
 
-#### Scenario: Tasks enabled on a pre-2026 server
+#### Scenario: Switched off for one server
 
-- **WHEN** `extensions.tasks.enabled` is `true` and the server speaks only the handshake
+- **WHEN** an entry sets `extensions.tasks.enabled: false` for a server that advertises tasks
+- **THEN** no request to it declares the extension and the status reports `tasks` as `off`, switched off for the server
+
+#### Scenario: Switched off for all servers
+
+- **WHEN** the configuration sets `mcp.extensions.tasks: false`, one entry sets `extensions.tasks.enabled: true` and another sets nothing
+- **THEN** the tasks extension is in use with the first server only
+
+#### Scenario: Tasks advertised on a pre-2026 connection
+
+- **WHEN** a server that speaks only the handshake lists the tasks extension in the capabilities of its `initialize` result
 - **THEN** its tools work as before and the status reports that the extension needs revision 2026-07-28
 
 #### Scenario: Skills on a pre-2026 server
 
-- **WHEN** `extensions.skills.enabled` is `true` and a server lists the skills extension in the capabilities of its `initialize` result
+- **WHEN** a server lists the skills extension in the capabilities of its `initialize` result and no switch turns skills off
 - **THEN** the status reports `skills` as `on`, and the server's skills are listed and can be loaded
+
+#### Scenario: Events without a subscription
+
+- **WHEN** a server advertises the events extension and its entry declares no subscription
+- **THEN** no `events/*` request is sent and the status reports `events` as `off`, with the reason that no subscription is declared
 
 ### Requirement: An unknown extension revision disables that extension
 
-When a server's settings for an enabled extension carry a `revision` the client does not know, the client SHALL NOT use that extension with that server, SHALL keep using the server's tools and its other extensions, and SHALL report the extension as disabled with the revision it saw.
+When a server's settings for an extension that no switch turned off carry a `revision` the client does not know, the client SHALL NOT use that extension with that server, SHALL keep using the server's tools and its other extensions, and SHALL report the extension as disabled with the revision it saw.
 
 #### Scenario: Newer events revision
 
@@ -272,40 +374,54 @@ A `tools/call` result whose `resultType` is absent or `complete` SHALL be handle
 
 ### Requirement: A missing-capability answer names the setting
 
-A `tools/call` answered with `-32021` SHALL be returned to the model as a tool error that names the capability the server requires. When that capability is an extension this client supports, the error SHALL also name the `mcpServers.<name>.extensions` setting that enables it.
+A `tools/call` answered with `-32021` SHALL be returned to the model as a tool error that names the capability the server requires. When that capability is an extension this client supports and a setting switched it off, the error SHALL also name that setting.
 
 #### Scenario: Server requires the tasks extension
 
-- **WHEN** a server answers a call with `-32021` naming `io.modelcontextprotocol/tasks` and the entry does not enable tasks
+- **WHEN** a server answers a call with `-32021` naming `io.modelcontextprotocol/tasks` and the entry sets `extensions.tasks.enabled: false`
 - **THEN** the error result names that capability and `extensions.tasks.enabled`
+
+#### Scenario: Switched off for all servers
+
+- **WHEN** the same answer arrives while `mcp.extensions.tasks` is `false` and the entry sets nothing
+- **THEN** the error result names that capability and `mcp.extensions.tasks`
 
 ### Requirement: Negotiation results are reported
 
-`GET /mcp` SHALL report, for each server whose last discovery completed without error, status `connected` — whether or not the server offers a tool — the protocol version in use and, for each extension, one of `on`, `off`, `not offered`, `needs 2026-07-28` (tasks and events) or `unknown revision`. The values SHALL stay available after the tool catalog's cache expired and SHALL be logged once per server when discovery completes.
+`GET /mcp/status` SHALL report, for each server whose last discovery completed without error, status `connected` — whether or not the server offers a tool — the protocol version in use and, for each extension, one of `on`, `off` with its reason, `not offered`, `needs 2026-07-28` (tasks and events) or `unknown revision`. The values SHALL stay available after the tool catalog's cache expired and SHALL be logged once per server when discovery completes.
 
 #### Scenario: Status of a modern server
 
-- **WHEN** a client requests `GET /mcp` after discovery of a modern server with tasks enabled and advertised
-- **THEN** the server's entry has `status: "connected"`, `protocol: "2026-07-28"` and `extensions.tasks: "on"`
+- **WHEN** a client requests `GET /mcp/status` after discovery of a modern server that advertises tasks
+- **THEN** the server's entry has `status: "connected"`, `protocol: "2026-07-28"` and `extensions.tasks.state: "on"`
+
+#### Scenario: Extension switched off
+
+- **WHEN** the configuration sets `mcp.extensions.skills: false` and a server advertises skills
+- **THEN** the entry reports `skills` as `off` with the reason that it is switched off for all servers
+
+#### Scenario: Catalog cache expired
+
+- **WHEN** `GET /mcp/status` is requested after a server's tool catalog expired from the cache and before it was fetched again
+- **THEN** the entry still reports the protocol version and extension states of the last discovery
+
+### Requirement: `GET /mcp` keeps its response shape
+
+`GET /mcp` SHALL answer, as before this change, with one object per configured server that holds the single member `status`, a string with one of the values `connected`, `disabled` and `failed`. No member SHALL be added to it. A server whose last discovery completed without error SHALL report `connected` whether or not it offers a tool.
 
 #### Scenario: Existing consumers
 
-- **WHEN** a consumer reads only `status` from `GET /mcp` for a server that offers tools
-- **THEN** it sees the same values as before this change
+- **WHEN** a consumer decodes `GET /mcp` as a map of server names to maps of strings, with servers that use the 2026-07-28 revision and extensions among them
+- **THEN** decoding succeeds and each entry holds `status` and nothing else
 
 #### Scenario: Server without tools
 
 - **WHEN** discovery of a server that offers events and no tools completed without error
-- **THEN** its status is `connected` and it can be reconnected from the MCP view
-
-#### Scenario: Catalog cache expired
-
-- **WHEN** `GET /mcp` is requested after a server's tool catalog expired from the cache and before it was fetched again
-- **THEN** the entry still reports the protocol version and extension states of the last discovery
+- **THEN** its status is `connected` on both paths and it can be reconnected from the MCP view
 
 ### Requirement: Existing server entries keep working
 
-A server entry that sets none of `protocol`, `instructions`, `extensions` and `sessionIdentity` SHALL keep its tools, tool names, timeouts, output cap, header layering and client reuse. A pre-2026 server SHALL receive the same requests as before this change, with `initialize` still asking for version `2025-06-18`, preceded by a discovery probe only while its era is not yet remembered.
+A server entry that sets none of `protocol`, `instructions`, `extensions` and `sessionIdentity` SHALL keep its tools, tool names, timeouts, output cap, header layering and client reuse. A pre-2026 server SHALL receive the same requests as before this change apart from the `User-Agent` header, with `initialize` still asking for version `2025-06-18`, preceded by a discovery probe only while its era is neither remembered nor stored.
 
 #### Scenario: Pre-2026 server, unchanged entry
 
@@ -322,9 +438,19 @@ A server entry that sets none of `protocol`, `instructions`, `extensions` and `s
 - **WHEN** an unchanged entry points at a server that answers a 2026-07-28 request by listing only pre-2026 versions
 - **THEN** its tools are listed and called as before this change
 
+#### Scenario: Server that refuses with a JSON-RPC error on HTTP 200
+
+- **WHEN** a server answers the probe and the handshake that follows with HTTP 200 and a JSON-RPC error that says why the request is refused
+- **THEN** the server is reported as failed with that error's code and message, and no era is remembered for it
+
+#### Scenario: Server that starts to offer tasks
+
+- **WHEN** a 2026-07-28 server behind an unchanged entry starts to advertise the tasks extension and answers a call with a task
+- **THEN** the call returns an acknowledgement and the task is followed, with no change to the entry
+
 ### Requirement: The published schema describes every MCP server field
 
-The configuration schema SHALL list `stdio`, `sse` and `http` for `mcpServers.<name>.type`, SHALL require `command` only for a `stdio` server and `url` for an `sse` or `http` server, and SHALL describe `protocol`, `instructions`, `extensions` and `sessionIdentity` with their types, defaults and accepted values. The loader SHALL keep running an entry with an unrecognised `type` as a `stdio` server, as before this change, and SHALL log a warning naming the server.
+The configuration schema SHALL list `stdio`, `sse` and `http` for `mcpServers.<name>.type`, SHALL require `command` only for a `stdio` server and `url` for an `sse` or `http` server, and SHALL describe `protocol`, `instructions`, `extensions`, `sessionIdentity` and the top-level `mcp` block with their types, defaults and accepted values. The loader SHALL keep running an entry with an unrecognised `type` as a `stdio` server, as before this change, and SHALL log a warning naming the server.
 
 #### Scenario: HTTP entry validates
 
@@ -333,7 +459,7 @@ The configuration schema SHALL list `stdio`, `sse` and `http` for `mcpServers.<n
 
 #### Scenario: Schema and loader agree
 
-- **WHEN** the schema tests probe `protocol` with values outside its enum
+- **WHEN** the schema tests probe `mcpServers.<name>.protocol`, `mcp.protocol` and a subscription's `unrouted` with values outside their enums
 - **THEN** every value the loader accepts is in the enum and every enum value is accepted
 
 #### Scenario: Unrecognised type

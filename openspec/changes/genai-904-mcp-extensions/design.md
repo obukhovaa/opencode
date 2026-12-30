@@ -10,13 +10,16 @@ See `proposal.md` for the motivation. This section records the state of `main` t
 - `tools/list` is cached per server name for 30 minutes under a discovery generation (`discoveryState`, `secretsGen`). Each agent's toolset is frozen by `toolsOnce` in `resolveTools`. Tool names are `<server>_<tool>`; duplicate names are only logged. On a reconnect `reconcileTools` (`runtime_tools.go`) keeps the previous instance of every tool whose name lacks the reconnected server's prefix.
 - The pool is process-wide. `mcpConnKey` hashes the launch configuration and, for remote servers, every resolved header. The header layers are: static headers with `$NAME` expansion, the per-run Authorization override (`mcpauthctx`), `peerHeader`, `peerAuthorHeader`, `flowArgHeaders`. Job args are kept out of persisted state. SSE is never pooled. One stdio process serves every session.
 - `mcpConnBroken` retires a remote client on any JSON-RPC error whose code is not in a short list of standard codes. `mcpRequestNotSent` treats `ErrSessionTerminated` as "never sent", so the pool evicts the client and sends the request again.
-- `LoadedServers` counts a server as connected only while its cache entry exists and holds at least one tool, and the entry is deleted when it expires. `GET /mcp` returns `map[string]map[string]string`.
+- `LoadedServers` counts a server as connected only while its cache entry exists and holds at least one tool, and the entry is deleted when it expires. `GET /mcp` (`internal/api/handler_mcp.go`) returns `map[string]map[string]string` with the one member `status` per server; API and bridge clients read it. Status routes of the API are named `GET /session/status` and `GET /flow/status`.
 - `validateMCPServers` checks no `type` value: anything that is not `sse` or `http` runs as stdio.
 - The system prompt is built in `createAgentProvider`, before MCP discovery has finished.
+- Servers are discovered concurrently, each within `mcpInitTimeout` (30 s). The HTTP transport of the SDK sets no `User-Agent`, so requests carry Go's default.
 
 **Background tasks.** `internal/task` is an in-memory registry with kinds `bash`, `task`, `monitor`, `cron`. `task.EnqueueTaskCompletion` writes a synthetic pair through `Deps.WritePair` (which returns only an error), wakes session watchers and resumes an idle session through `Deps.ResumeSession`, except for flow-owned tasks and suppressed resumes. A resume skipped because the session was busy is recorded as one `SkippedResume` per session; a later completion overwrites it. `backgroundMessages` in `background_wait.go` treats a synthetic pair as a report only when its tool name is `bash`, `task` or `monitor`, and its end-of-turn read returns any unseen pair. Registering a non-cron task takes the daemon gate (`daemonmode.Process.Start`). `Registry.Kill` does not block: it marks the task killed and signals the process group or calls the stored cancel function; `taskstop` then waits 5 s plus 2 s for the report.
 
-**Input from outside a run.** `internal/inbox` is an in-memory FIFO per session (cap 16, drop-oldest) drained by `drainInbox` into user messages. Its other consumers treat every item as a reviewer's message: the question router pops the head item to answer a newly asked question, an evicted item gets a "your message was lost" notice, a stopped interactive step restarts when `Len` is above zero (`internal/flow/turn_stop.go`), and a stop counts dropped items as dropped messages. The bridge runs each bound session's turns on one dispatcher goroutine; a heartbeat is a synthetic inbound on that dispatcher and is cancelled when a person's message is queued. `taskDeps.ResumeSession` starts a bare `agent.Run`, so the reply of an auto-resumed turn is not relayed to a chat. Chat adapters in mediated-inbound mode and the external relay channel take no identity lock. `router.permissionMode` `allow` and `deny` resolve permission requests of bridge-owned sessions at once; `ask` and empty leave them to the process's own prompt surface.
+**Input from outside a run.** `internal/inbox` is an in-memory FIFO per session (cap 16, drop-oldest) drained by `drainInbox` into user messages. Its other consumers treat every item as a reviewer's message: the question router pops the head item to answer a newly asked question, an evicted item gets a "your message was lost" notice, a stopped interactive step restarts when `Len` is above zero (`internal/flow/turn_stop.go`), and a stop counts dropped items as dropped messages. The bridge runs each bound session's turns on one dispatcher goroutine; a heartbeat is a synthetic inbound on that dispatcher and is cancelled when a person's message is queued. `taskDeps.ResumeSession` starts a bare `agent.Run`, so the reply of an auto-resumed turn is not relayed to a chat. Chat adapters in mediated-inbound mode and the external relay channel take no identity lock.
+
+**Prompts in a chat.** The bridge's permission router (`internal/bridge/service/permission.go`) acts on requests of bridge-owned sessions only: a session with a binding, or a subagent session under a bound root. `router.permissionMode` `allow` and `deny` resolve such a request at once; `ask` and an unset mode leave it to the process's own prompt surface, and the code reserves `ask` for prompts relayed to the chat. The permission service serialises requests process-wide, so one request waits at a time, and it resolves a request through `Grant`, `GrantPersistant` or `Deny`. The question router (`question.go`) posts a question to the peers bound to its session — native controls, numbered text, a `question` frame on the external relay — keeps one pending question per session, and takes the answer from the next inbound of a bound peer or from `POST /router/questions/{requestID}/reply`. The question service exists only when `router.questionMode` or an environment variable enables it. The description of the `router_send` tool is built by `buildRouterSendDescription` (`internal/llm/tools/router_send.go`) and calls a destination a "peer"; the capability `chat-bridge-agent-tool` owns it.
 
 **Runs and sessions.** The run ledger (`session_locks.go`) is process-global; a `runSlot` holds a cancel function and a done channel and is claimed before the session row is read. A flow's root session id is a grouping key (`flow_states.root_session_id`); no session row need exist under that id when a flow starts at a later step. `taskDeps.IsSessionBusy` already answers "busy" for a root with an active dynamic or conversation-owned flow.
 
@@ -43,13 +46,14 @@ See `proposal.md` for the motivation. This section records the state of `main` t
 
 **Goals**
 
-- One configuration works against servers of either era, and an existing configuration behaves as before.
-- Each extension is useful alone and is off until a server entry enables it.
+- One configuration works against servers of either era. An existing configuration keeps its tools, timeouts and pooling; what it gains by default is listed in `proposal.md` and can be switched off per server and for all servers.
+- The new protocol revision, server instructions, tasks and skills are used where a server offers them, as other clients do. An event subscription is declared per server, and declaring it is the opt-in.
+- Each extension is useful alone.
 - Everything a server sends reaches the model as marked data: instructions, task results, events, skills.
 - The cached prompt prefix (tools, system prompt) does not change because of anything a server sends after an agent's toolset is resolved.
 - Results of remote work survive a restart of the process.
-- No turn that nobody started waits for a person without a bound.
-- The plan is sufficient for a server that routes messages between agent sessions: tools to list peers, send a typed message and read an inbox; an event type carrying the session's inbox and another carrying roster changes; a guide served as a skill; a request answered with a task whose result is the peer's answer; sessions told apart by a label header.
+- No turn that nobody started waits for a person without a bound, and where a chat can ask a person, it does.
+- The plan is sufficient for a server that routes messages between agent sessions: tools to list peers, send a typed message and read an inbox; an event type carrying the inbox of a whole process, each event naming the session it is for, and another carrying roster changes; a guide served as a skill; a request answered with a task whose result is the peer's answer; sessions told apart by a value in a request header that the deployment names.
 
 **Non-Goals**
 
@@ -62,10 +66,14 @@ See `proposal.md` for the motivation. This section records the state of `main` t
 - A way for a run to wait for an event. An event never keeps a non-interactive run open.
 - OAuth for MCP servers.
 - Relaying the turns that only `bash`, `task` and `monitor` completions start in a chat-bound session. They keep today's route and stay unposted.
-- Posting permission prompts into a chat. `router.permissionMode` keeps its meaning.
+- A budget that bounds turns in the same way for every trigger: events, cron, heartbeat, background reports. No limit applies by default to the turns that events start (D11); `maxUnattendedTurns` is an optional guard for events alone. The uniform budget is a follow-up change.
+- Renaming `router_send`, or merging it with a server's messaging tools. The two have different addresses and semantics; D19 separates them in wording.
+- Starting cron runs on chat-bound sessions under `router.permissionMode: "ask"`. The scheduler keeps treating only `allow` and `deny` as a resolver (D18).
 - New telemetry fields. Negotiation, follow-up and delivery are logged.
 
 ## Decisions
+
+Ids of the form D-B name entries of the owner's decision record for GENAI-904. They are cited where a decision below applies one.
 
 ### D1. Stay on mcp-go; OpenCode owns the extension wire layer
 
@@ -78,6 +86,7 @@ The wire layer and the SDK client share one transport under these rules:
 - **Ids.** Raw request ids are strings in a reserved namespace (`oc-<n>`). The SDK numbers its requests with integers and ids are typed, so the two cannot collide on a stdio transport. The id of an `events/stream` request is the `subscriptionId` its notifications are matched on.
 - **Notifications.** They are taken through the client's `OnNotification` fan-out. `transport.SetNotificationHandler` is never called, because the client installs the transport's single handler itself.
 - **Version.** The wire layer writes the `MCP-Protocol-Version` header and the `_meta` version itself, from the version negotiated for the connection, sends nothing before that version is known, and keeps header and `_meta` equal, also after a `-32022` retry.
+- **Client name.** Every request names the client the same way: `clientInfo` with the name `opencode` in `_meta` on a modern request, the probe included, and `User-Agent: opencode/<version>` on every HTTP request of either era unless the entry's `headers` set one. A server that keys what it knows about a client on that name then sees one client per identity, also when one connection of a process ends on the handshake and another on the modern revision.
 - **Headers.** It builds `Mcp-Method`, `Mcp-Name` (tool name, resource URI, task id, event name) and `Mcp-Param-*` from the request body. Values are rendered as the transport page requires: strings as they are, integers in decimal, booleans as `true` / `false`; the Base64 sentinel form for a value with a character outside printable ASCII, with leading or trailing whitespace, or that itself looks like the sentinel; no header for a null or absent argument. The annotations come from the discovery snapshot (D3), whichever identity makes the call.
 - **Errors.** A raw JSON-RPC error is converted to the SDK error value of the same code, so `mcpConnBroken` and every `errors.Is` check behave alike on both paths.
 - **Streams and number fidelity.** Over HTTP the `events/stream` response is read by the wire layer's own SSE reader, on the HTTP client and headers the pool gave the SDK transport, so each frame is kept as raw bytes. Over stdio the notifications arrive through `OnNotification`, already decoded: an integer above 2^53 in event data loses precision there. `docs/mcp.md` states that limit.
@@ -89,10 +98,11 @@ The wire layer and the SDK client share one transport under these rules:
 
 ### D2. Era selection is OpenCode's, decided from evidence and remembered per server
 
-`mcpServers.<name>.protocol` is `auto` (default), `modern` or `legacy`.
+`mcpServers.<name>.protocol` is `auto`, `modern` or `legacy`. An entry that leaves it unset takes the global setting: the environment variable `OPENCODE_MCP_PROTOCOL` when it is set, else the top-level key `mcp.protocol`, else `auto` (D-E). The global setting takes `auto` and `legacy` only, and any other value is refused when the configuration loads. One variable therefore stops every probe of a process, and an entry that sets `protocol` keeps its own choice.
 
 1. A per-server era memo (in memory, keyed by server name and launch configuration) is consulted first.
-2. With no memo and `auto`, the client sends a `server/discover` probe bounded to a third of `mcpInitTimeout` and reads the answer by this table. "Modern version" means a 2026 revision the client speaks; only `2026-07-28` today.
+2. For a stdio server whose entry leaves `protocol` unset, a stored probe result ("A stored probe result for stdio" below) is consulted next.
+3. With neither and `auto`, the client sends a `server/discover` probe bounded to a third of `mcpInitTimeout` and reads the answer by this table. "Modern version" means a 2026 revision the client speaks; only `2026-07-28` today.
 
 | Probe answer | Era | Next step |
 |---|---|---|
@@ -108,23 +118,31 @@ The wire layer and the SDK client share one transport under these rules:
 | HTTP 5xx, or no HTTP answer within the probe's share | undecided | `initialize` for this client only |
 | HTTP 401, 403, 408 or 429; a network error; a cancelled context | undecided | the connect fails |
 
-3. The memo is written only after the first exchange in the chosen era succeeded. An undecided answer writes none, so the next connect probes again: a boot-time discovery that gets `401` before the run's token exists does not turn a dual-era server into a pre-2026 one.
-4. A `DiscoverResult` that arrives on a stdio transport after the probe's share elapsed proves the server modern: the memo is set to modern and the handshake client is retired once its calls finish.
-5. The SDK client is constructed pinned to the era found. The handshake keeps asking for `2025-06-18`, the version requested today, so a pre-2026 server sees the same requests as before.
-6. On a modern connection `-32022` with a shared modern version is retried once at that version. `-32022` that lists only pre-2026 versions drops the memo, retires the client and sends the request once more on a client connected by the handshake; the server rejected the request before running it, so the resend cannot run it twice. The memo is also dropped on reconnect and on reconfiguration.
-7. With `protocol: "modern"` no handshake is ever sent: every row that says pre-2026 reports the server as failed instead.
+4. The memo is written only after the first exchange in the chosen era succeeded. An undecided answer writes none, so the next connect probes again: a boot-time discovery that gets `401` before the run's token exists does not turn a dual-era server into a pre-2026 one.
+5. A `DiscoverResult` that arrives on a stdio transport after the probe's share elapsed proves the server modern: the memo is set to modern, a stored probe result is removed and the handshake client is retired once its calls finish.
+6. The SDK client is constructed pinned to the era found. The handshake keeps asking for `2025-06-18`, the version requested today, so a pre-2026 server sees the same requests as before, apart from the `User-Agent` header of D1.
+7. On a modern connection `-32022` with a shared modern version is retried once at that version. `-32022` that lists only pre-2026 versions drops the memo, retires the client and sends the request once more on a client connected by the handshake; the server rejected the request before running it, so the resend cannot run it twice. The memo is also dropped on reconnect and on reconfiguration.
+8. With `protocol: "modern"` no handshake is ever sent: every row that says pre-2026 reports the server as failed instead.
+
+A refusal that a server expresses as a JSON-RPC error on HTTP 200 — a fault of the URL, a missing grant — falls under the row "any other JSON-RPC error": the handshake that follows gets the same refusal, the server is reported as failed with the server's code and message, and no era is remembered. Nothing in the table depends on a refusal arriving as an HTTP error status.
 
 The SDK's own fallback inside `Initialize` is not relied on: its probe cannot be given a share of the budget, and it returns an error where a server lists only pre-2026 versions. `sse` is always pre-2026. `WithContinuousListening` stays unused, as it pins a transport to the old era. The HTTP status of a probe answer is read from a round-tripper on the HTTP client the pool gives the SDK transport, not from the error text; the spike in group 2 confirms this.
 
+**A stored probe result for stdio.** A stdio server that does not answer the probe costs the probe's share of the connect budget, and one that exits on it costs a second process start. Without a memory that outlives the process, both are paid at every start. So when a stdio connect ends on the handshake after one of these two outcomes, the outcome is written, with the time, to `mcp-probe.json` in the data directory, keyed by the server name and a digest of its launch configuration (command, arguments, environment). For 7 days a connect to that server sends `initialize` with no probe. The record is not used for an entry that sets `protocol` itself, so `protocol: "auto"` on an entry probes in every process. It is removed when the server is reconnected from the MCP view, when a discovery result arrives late (rule 5) and when it is older than 7 days; a changed launch configuration has another key. A probe that a stdio server answers at once, with method-not-found or with its versions, is not stored: asking again costs one round trip, and an upgraded server is found at the next start. Results for HTTP servers are never stored: there a probe is one request.
+
+**What a hanging stdio server costs at start.** A connect stays inside `mcpInitTimeout` (30 s), as today, and servers connect concurrently. The probe uses at most a third of that bound. A stdio server that ignores the probe therefore delays the first toolset resolution of a process by at most 10 seconds, once in 7 days per data directory, and one that exits on the probe costs one more process start in the same period. A server that answers nothing at all fails after 30 seconds, as today.
+
 **Eviction.** On a pre-2026 connection `mcpConnBroken` and `mcpRequestNotSent` keep today's rules unchanged: an implementation-defined code is how such servers reject a session they no longer know, and they do not send the 2026 codes. On a modern connection a JSON-RPC error answer never retires a client, since there is no session to lose, and `ErrSessionTerminated` from the transport (an HTTP 404) is mapped to method-not-found: no eviction and no resend, in the typed and the raw path. Followers and subscribers read that answer as "not offered". `mcp-client-pool` is amended accordingly.
 
-*Alternative:* persist the memo in the data directory. Rejected for now: one probe per process and server is cheap, and a stale memo after a server upgrade is a support problem.
+*Alternatives.* Storing every probe result, modern ones included: rejected, because a stale pre-2026 result hides an upgraded server and a stale modern one breaks a server that was rolled back, while a probe that is answered costs one round trip. A per-server switch alone, with no global one: rejected, because the operator of an image with many entries needs one variable to turn probing off. No stored result: rejected, because a server that reacts badly to the probe would be asked at every start.
 
 ### D3. One discovery snapshot per server, and a status record that outlives it
 
 The discovery fetch (`getToolsForGeneration`) already owns the per-server cache entry and its generation fence. The entry grows from the tool list to a snapshot: protocol version, capabilities with extension settings, `instructions`, tools with their `x-mcp-header` annotations, and — when the respective extension is in use — event types (`events/list`) and the skill listing (`skills/list`). Both listings follow pagination for at most 20 pages and 1000 entries. Everything in it is fetched under the discovery identity, redacted like the tool list, cached for the same 30 minutes and discarded together when the generation moves.
 
-A second, small **status record** per server keeps the last good negotiation result (era, version, extension states with reasons, event type names and delivery modes, dropped skill entries) outside the expiring entry. It is replaced by each completed fetch and removed when the server is disabled or reconfigured. `GET /mcp`, the MCP view, followers and subscribers read it, so an expired catalog does not hide a server's state or stop a subscriber. A server counts as connected when its last fetch completed without error, whether or not it offers a tool; `handler_mcp.go` moves from a string map to a struct per server whose `status` field keeps its name and values.
+A second, small **status record** per server keeps the last good negotiation result (era, version, extension states with reasons, event type names and delivery modes, dropped skill entries) outside the expiring entry. It is replaced by each completed fetch and removed when the server is disabled or reconfigured. The API, the MCP view, followers and subscribers read it, so an expired catalog does not hide a server's state or stop a subscriber. A server counts as connected when its last fetch completed without error, whether or not it offers a tool.
+
+**Two API paths.** `GET /mcp` keeps its response shape exactly: one object per configured server with the single member `status`, whose values stay `connected`, `disabled` and `failed` (D-E). Its clients decode a map of string maps, and a nested member would break them. Everything this change adds is served by a new path, `GET /mcp/status`, named like `GET /session/status` and `GET /flow/status`: per server `status`, `protocol`, the state and reason of each extension, the dropped skill entries, the event types and the subscriptions with their subscriber state (D10). `handler_mcp.go` keeps its handler and gains one.
 
 Every consumer that feeds the model (tool definitions, the `skill` listing, the instructions reminder) reads the snapshot **as frozen with the agent's toolset**, bound per server: `resolveTools` binds each server's part to the tools that need it, in the way it binds the toolset to `toolsearch`. A later refresh of the cache reaches an agent only where the tool catalog already does today: reconnect, enable or disable in the MCP view, or a configuration change. On a reconnect `reconcileTools` replaces only the reconnected server's part inside the kept `skill` tool, so the bytes that describe other servers' skills do not change. This is how constraint "the catalog is cached and toolsets are frozen" is kept, and why no list-changed stream is needed.
 
@@ -132,9 +150,11 @@ Capabilities are a property of the server, so call connections of other identiti
 
 ### D4. Extension gating, per extension
 
-An extension is in use with a server when all of these hold: the entry enables it; the server's capabilities list the identifier; the settings carry no `revision`, or one in the client's known set (initially only the absent, initial revision); and, for tasks and events only, the connection is modern. The skills extension has no era condition: on a pre-2026 connection the capabilities come from the `InitializeResult`, and no request carries a declaration there.
+An extension is in use with a server when all of these hold: it is not switched off; the server's capabilities list the identifier; the settings carry no `revision`, or one in the client's known set (initially only the absent, initial revision); and, for tasks and events only, the connection is modern. The skills extension has no era condition: on a pre-2026 connection the capabilities come from the `InitializeResult`, and no request carries a declaration there.
 
-The result is a small per-server value (`on`, `off`, `not offered`, `needs 2026-07-28` for tasks and events, `unknown revision`) kept in the snapshot and the status record, logged once and reported by `GET /mcp` and the MCP view.
+**Defaults and switches (D-E).** Tasks and skills are on: a server that offers them gets them with no entry setting. Each has two off switches, `mcpServers.<name>.extensions.<ext>.enabled: false` for one server and `mcp.extensions.<ext>: false` for all, and the entry's own value, when set, wins over the global one. Events are different: nothing is subscribed unless the entry declares a subscription, so declaring one is the opt-in, and `extensions.events.enabled: false` keeps a declared list but switches it off. The events extension is in use only for an entry with at least one subscription. Server instructions follow the tasks and skills pattern (D5).
+
+The result is a small per-server value (`on`, `off`, `not offered`, `needs 2026-07-28` for tasks and events, `unknown revision`) kept in the snapshot and the status record, logged once and reported by `GET /mcp/status` and the MCP view. `off` carries its reason: switched off for the server, switched off for all servers, or, for events, no subscription declared. The state names the first condition that fails, in the order of the list above, so a server that does not advertise an extension reports `not offered` and never `needs 2026-07-28`.
 
 Declaration is per request: the wire layer adds the identifier to `clientCapabilities.extensions` on exactly the request kinds listed in the `mcp-protocol-negotiation` spec. Hidden composition children and discovery never declare tasks. A `tasks/*` request for a followed task always declares the extension, whatever the entry says by then, so a setting changed during a follow-up does not make the server answer `-32021`.
 
@@ -142,24 +162,26 @@ Configuration shape (fixed field names, because viper lower-cases map keys and t
 
 ```json
 {
+  "mcp": {
+    "protocol": "auto",
+    "instructions": true,
+    "extensions": { "tasks": true, "skills": true }
+  },
   "mcpServers": {
     "router": {
       "type": "http",
       "url": "https://mcp.example.invalid/mcp",
-      "protocol": "auto",
-      "instructions": true,
-      "sessionIdentity": { "header": "X-Session-Label", "value": "${agent}-${session.short}" },
+      "sessionIdentity": { "header": "X-Session-Id", "value": "${session.short}" },
       "extensions": {
-        "tasks":  { "enabled": true, "maxFollowSeconds": 86400 },
-        "skills": { "enabled": true },
+        "tasks":  { "maxFollowSeconds": 86400 },
         "events": {
-          "enabled": true,
-          "maxUnattendedTurns": 10,
-          "unattendedWindowSeconds": 3600,
-          "idleDetachSeconds": 86400,
-          "maxAttachedSessions": 16,
           "subscriptions": [
-            { "name": "inbox.message", "agents": ["assistant"] },
+            { "name": "inbox.message",
+              "arguments": [ { "name": "scope", "value": "all" } ],
+              "sessionField": "session",
+              "groupField": "conversation",
+              "unrouted": "auto",
+              "dedicatedAgent": "assistant" },
             { "name": "roster.changed", "wake": false,
               "arguments": [ { "name": "includeSelf", "value": false } ] }
           ]
@@ -170,13 +192,34 @@ Configuration shape (fixed field names, because viper lower-cases map keys and t
 }
 ```
 
-Subscription arguments are a list of `{name, value}` so that argument names sit in a value position and keep their case; `argumentsJson` carries one JSON object as a string for nested shapes. `${agent}`, `${session.short}` and `${session.id}` are not environment references (`agent` is reserved and the others contain a dot), so load-time expansion leaves them alone.
+The `mcp` block shows its defaults and may be left out. The entry shows a server that keeps events per session: the subscription's arguments ask it for the events of every session, `sessionField` names the member of an event's `data` that holds the session value, and `groupField` the member that groups events which carry none (D11). Every name in the entry belongs to the deployment; the runtime attaches no meaning to them.
+
+Subscription arguments are a list of `{name, value}` so that argument names sit in a value position and keep their case; `argumentsJson` carries one JSON object as a string for nested shapes. `sessionField` and `groupField` are values too, so their case survives loading. `${agent}`, `${session.short}` and `${session.id}` are not environment references (`agent` is reserved and the others contain a dot), so load-time expansion leaves them alone.
+
+Settings by place:
+
+| Setting | Values and default | Read by |
+|---|---|---|
+| `mcp.protocol`, `OPENCODE_MCP_PROTOCOL` | `auto` (default), `legacy`; the variable wins | D2 |
+| `mcp.instructions` | boolean, default `true` | D5 |
+| `mcp.extensions.tasks`, `mcp.extensions.skills` | boolean, default `true` | D4 |
+| `mcpServers.<name>.protocol` | `auto`, `modern`, `legacy`; unset takes the global setting | D2 |
+| `mcpServers.<name>.instructions` | boolean; unset takes the global setting | D5 |
+| `mcpServers.<name>.extensions.{tasks,skills}.enabled` | boolean; unset takes the global setting | D4 |
+| `mcpServers.<name>.extensions.events.enabled` | boolean, default `true` | D4 |
+| `…events.maxUnattendedTurns`, `…events.unattendedWindowSeconds` | 0 to 1000, default 0 (no limit); seconds, default 3600 | D11 |
+| `…events.subscriptions[].sessionField`, `.groupField` | name of a top-level member of an event's `data`; unset by default | D11 |
+| `…events.subscriptions[].unrouted` | `auto` (default), `dedicated`, `recent` | D11 |
+| `…events.subscriptions[].dedicatedAgent` | an agent id; default: the agent a new session of the process gets | D11 |
+| `mcpServers.<name>.sessionIdentity.value` | template, default `${session.short}` | D13 |
 
 ### D5. Server instructions are a reminder message, not prompt text
 
 The system prompt is assembled before discovery completes, and anything discovery-dependent in the prefix would change the cache key between the first request and later ones. Instructions are therefore written as one synthetic user-role reminder at the start of a run, following the precedent of the peer reminder for external chat peers: once per history, again after a compaction dropped it or when the text changed (tracked by a digest of the servers and texts shown).
 
 Bounds: 2048 bytes per server and 8192 per reminder, cut on a rune boundary with a marker, servers in name order. Each text sits in its own block naming the configured server and saying what the text is; framing tags are neutralised with the function used for nested context bodies. A server is included when at least one of its tools is in the run's resolved toolset or it serves a skill listed for the agent.
+
+Instructions are shown by default (D-E). `mcpServers.<name>.instructions: false` hides one server's text and `mcp.instructions: false` hides every server's; an entry that sets `instructions: true` is shown whatever the global key says.
 
 *Alternatives.* The system prompt: rejected for the cache reason above. The first tool result of the server: too late for guidance about which tool to call first. A tool description: invisible for deferred tools and duplicated when repeated.
 
@@ -201,7 +244,9 @@ Answers to `tasks/get` other than a task:
 | `-32022` | renegotiated once (D2); after that it counts as the next row |
 | `-32021`, `-32601` (HTTP 404 included), HTTP 401, HTTP 403, any other JSON-RPC error | a failed report naming the code after three such answers in a row |
 
-A plain `tools/call` answered with `-32021` returns a tool error that names the capability the server requires and, when it is an extension this client supports, the entry setting that enables it.
+A plain `tools/call` answered with `-32021` returns a tool error that names the capability the server requires and, when it is an extension this client supports and a setting switched it off, that setting.
+
+The task answer is the server's choice (D-D): with the tasks extension in use, every `tools/call` other than a composition child declares it, so a server may answer any of them with a task. Nothing here asks a server for a task or expects one for a given tool; a server whose deployment hides tasks from a client answers with an ordinary result, and that path is unchanged.
 
 Kind `mcp` differs from the other kinds in three ways, each stated in a spec: it does not take the daemon gate while running; it is not stall-checked; its follow record is stored.
 
@@ -219,10 +264,10 @@ Remote work outlives the process, the daemon gate must not be held for hours, an
 
 | Table | Key | Content |
 |---|---|---|
-| `mcp_followed_tasks` | task id | project, session, root session id, server, remote task id, tool, originating tool-call id, received at, latest `ttl`, follow deadline, flags `flow_owned`, `run_scoped` and `no_resume`, non-secret identity inputs (session label, peer id, author id), runtime id, `owner`, `lease_until`, `state` (`pending`, `delivered`) |
-| `mcp_event_subscribers` | project, server, subscription key, scope | scope is the root session id, or empty for the shared subscriber of a server without a session identity (D10); receiving root session, agent, cursor, flag `flow_owned`, runtime id, `state`, `owner`, `lease_until` |
-| `mcp_event_attachments` | project, server, root session | last run a person started, unattended window start and count, paused |
-| `mcp_session_labels` | project, server, root session | label |
+| `mcp_followed_tasks` | task id | project, session, root session id, server, remote task id, tool, originating tool-call id, received at, latest `ttl`, follow deadline, flags `flow_owned`, `run_scoped` and `no_resume`, non-secret identity inputs (session value, peer id, author id), runtime id, `owner`, `lease_until`, `state` (`pending`, `delivered`) |
+| `mcp_event_subscribers` | project, server, subscription key, scope | scope is the runtime id of a daemon-mode process, empty for the long-lived process without one, or the root session id of a flow run in a flow process (D10); cursor, the ids of events stored beyond the cursor, flag `flow_owned`, unattended window start and count, paused, `state`, `owner`, `lease_until` |
+| `mcp_event_sessions` | project, server, root session | scope, last run a person started, and for a dedicated session its subscription key and group value, unique per scope (D11) |
+| `mcp_session_values` | project, server, root session | session value, unique per project and server; runtime id of the process that last sent it (D13) |
 
 A followed task references its owning session row with `ON DELETE CASCADE`. Root session ids are stored as plain values with no foreign key, as `flow_states.root_session_id` is, because a flow started at a later step has no session row under its root id. Rows keyed by a root id are removed by the session deletion paths and by an hourly sweep once no session row with that id or that root id is left. The `sessions` table is not changed. No header value and no secret is stored: after a restart the follower rebuilds the headers from the configuration, the environment and the stored inputs.
 
@@ -239,7 +284,9 @@ A session with a chat binding is never taken over by trigger 4, so a TUI that ho
 
 A project-wide leader for every row was rejected: the only way to wake a session is in the process that runs it. Trigger 4 is the narrow form of it, for sessions nobody else can claim. Two long-lived processes without runtime ids on one store remain a documented hazard, as they are for cron today: give each daemon a runtime id.
 
-**Rows that cannot be resumed.** `flow_owned` tasks are never followed again: the step that wanted the result is gone or will be re-run. `run_scoped` tasks are not either; the flag is set when the creating call used a run-scoped Authorization override or any job-argument header, because neither can be rebuilt after a restart. Both end with one failed report, written by the process that next serves the session or by any process once the follow deadline has passed (a sweep that needs no credentials). A subscriber attached under such an identity is never stored; a `flow_owned` subscriber is stored for its cursor but started only by a step run (D10).
+**Rows that cannot be resumed.** `flow_owned` tasks are never followed again: the step that wanted the result is gone or will be re-run. `run_scoped` tasks are not either; the flag is set when the creating call used a run-scoped Authorization override or any job-argument header, because neither can be rebuilt after a restart. Both end with one failed report, written by the process that next serves the session or by any process once the follow deadline has passed (a sweep that needs no credentials). A subscriber started under such an identity is never stored; a `flow_owned` subscriber is stored for its cursor but started only by a step run (D10).
+
+The four triggers above are for followed tasks, which belong to a session. A subscriber belongs to a process or to a flow run and has take-over rules of its own (D10), built on the same leases.
 
 ### D8. Fixed, reserved report names and three changes to the completion primitive
 
@@ -271,7 +318,7 @@ Three cases follow from the cause being kept (D8):
 
 Unlike a heartbeat turn, a wake turn is **not cancelled by a person's message**: its report is already stored and its handling may have side effects that a cancellation would cut in half. The person's message gets the ordinary queued acknowledgement and runs next. `/stop` and `/abort` cancel a wake turn like any run.
 
-**Prompts in a turn nobody started.** In a turn whose origin (D11) is `event`, or `report` for an MCP report, a permission request that needs a person goes where that process shows prompts today (the TUI dialog, the API permission request; for a bridge-owned session `router.permissionMode` decides first, as today) and is denied with a tool error when nobody answers within 5 minutes. A `question` call in such a turn is not shown: it is answered with a non-error hint that nobody is waiting and that the question can be written as the reply. This keeps a session from being held for ever by a turn no person knows about. Turns started by `bash`, `task` and `monitor` reports keep today's behaviour.
+**Prompts in a turn nobody started.** In a turn whose origin (D11) is `event`, or `report` for an MCP report, a permission request that needs a person is asked where a person can answer it: in the chat for a bridge-owned session under `router.permissionMode: "ask"` (D18), and otherwise where that process shows prompts today (the TUI dialog, the API permission request). `allow` and `deny` resolve a bridge-owned session's request at once, as today. Wherever it is asked, the request is denied with a tool error when nobody answers within 5 minutes. A `question` call in such a turn is not shown: it is answered with a non-error hint that nobody is waiting and that the question can be written as the reply. This keeps a session, and the process-wide queue of permission requests behind it, from being held for ever by a turn no person knows about. Turns started by `bash`, `task` and `monitor` reports keep their unbounded wait.
 
 **Remote task, by mode**
 
@@ -286,35 +333,60 @@ Unlike a heartbeat turn, a wake turn is **not cancelled by a person's message**:
 | Subagent session | the final result | followed inside the call, within the per-call timeout | timeout or cancellation → `tasks/cancel` and the error |
 | Native chat channel | acknowledgement | turn ends, reply posted | idle → wake turn through the dispatcher, reply posted under a trigger line; busy with a bridge run → consumed by it and relayed as part of it |
 | External relay channel | acknowledgement | as native chat | as native chat; the relay gets one text frame and no progress frame for the wake turn |
+| Dedicated session (D11) | acknowledgement | as an HTTP API session; nothing is posted to a chat | as an HTTP API session: the turn runs outside the dispatcher and its reply stays in the session |
 | Pool process | acknowledgement (flow steps only) | as flow step | as flow step |
 
 Other cases: `input_required` → D12. Restart → D7. Forgotten task and error answers → D6. Stop → D6.
 
-### D10. Event subscribers: one per subscription and connection identity
+### D10. Event subscribers: one per subscription and process
 
-A **subscriber** is the triple (server, subscription, connection identity) with one cursor. Its requests carry the server's static headers, the session label (D13) and the run-scoped credentials and job-argument headers of the run that attached it; never peer or author headers.
+A **subscriber** is one configured subscription of one server entry, held by one process, with one cursor (D-B). A server that keeps events per session is asked for the events of every session through the subscription's `arguments`, and each event is then routed inside the process (D11). A process holds as many streams or poll loops as it has subscriptions, whatever number of sessions it serves, and it can receive an event for a conversation it has not opened yet.
 
-- **With a session identity** every root session has its own label, hence its own connection identity, subscriber and cursor: each root session is its own addressee, and its inbox follows it across runs, flow steps and restarts.
-- **Without one** — always the case for stdio — sessions whose subscriber requests resolve to the same headers share one subscriber and one cursor, and each of its events goes to exactly one **receiving session**: the attached root session a person used last. Per-session subscribers there would make the server return every event to every attached session, each of which would start a turn on it. The configuration loader logs a warning for an `sse` or `http` server that declares subscriptions without `sessionIdentity`.
+**Scope.** A subscriber's scope says whose cursor it continues, and with that which process runs it:
 
-**Attach.** A root session attaches when a run starts on that session itself, or under a flow on a step session of that root, with an eligible agent: at least one tool of the server in its resolved toolset and, when the subscription gives `agents`, listed there. A server that offers no tools needs `agents`; without it the subscription is inactive with that reason. A run on a subagent session never attaches. A subscriber attached by a flow step's run is `flow_owned`: it is started only by a step run of that flow, never by a take-over trigger, and it is detached when the flow run ends.
+| Process | Scope | Started | Stored |
+|---|---|---|---|
+| daemon-mode process (`serve` without `--flow` or `--pool-mode`) with a runtime id (D7) | the runtime id | when discovery of the server completes: at start and after a reconnect | yes |
+| the long-lived process without a runtime id (TUI, `serve`) that holds the store's follower lock (D7) | empty | the same, and when it gets the lock | yes |
+| flow process (`serve --flow`, pool mode) | the root session id of the flow run | when a step run of that flow starts whose agent qualifies; ended when the flow run ends | yes, flagged `flow_owned`; not under a run-scoped identity |
+| any other process that runs sessions: a headless prompt, an ACP process, a TUI or server without the follower lock | none | when a run that a person started begins with an agent that qualifies; ended with the process | no: it starts from "now" |
 
-**Eligibility at delivery.** The receiving session's agent is checked again before each delivery — the root session's current agent, which a chat `/agent` may have changed, or under a flow the agent of the step that would receive it. While it does not qualify the delivery waits like a refused one and the state reports why.
+A stored subscriber is started by the process its scope names and by no other, under a lease of the kind followed tasks use (D7): the daemon with that runtime id, the holder of the follower lock, a step run of that flow. A `flow_owned` subscriber is never started because a process holds a lock or a runtime id. Long-lived processes without runtime ids on one store share the empty scope, so only the lock holder subscribes; as D7 says, give each daemon a runtime id.
+
+**Identity.** A subscriber's requests carry the entry's static headers. In a flow process they also carry the run-scoped credentials and job-argument headers of the run that started it; such a subscriber ends with that flow run and is never stored. They never carry a session value (D13), a peer id or an author id, because a subscriber belongs to no session. Like discovery, they keep a static header named like the session-value header when the entry configures one.
+
+**Which agent qualifies.** An agent qualifies for a subscription when at least one tool of the server is in its resolved toolset and, when the subscription gives `agents`, it is listed there. A server that offers no tools qualifies only the agents that `agents` lists. The rule decides which session may be a default target and which flow step receives an event (D11). It never keeps an event from the session the event names.
 
 - **Mode.** `events/stream` when the event type offers `push`, else `events/poll`; `delivery` forces one; three failed stream opens fall back to poll, and an open answered with `Unsupported` for the delivery mode falls back at once.
 - **Poll loop.** `nextPollMs` clamped to 1 s – 1 h; `hasMore` drains at once for at most 10 polls; `maxEvents` 20; 30 s per poll; a failed or rate-limited poll backs off to 5 min.
 - **Stream.** Sent through the wire layer as a request with no call timeout; suggested heartbeat 30 s; dead after three granted intervals; reopened from the cursor after 1–5 s jitter with backoff to 5 min. On stdio the stream is cancelled with `notifications/cancelled`. Over HTTP it runs on a pooled client reserved for streams of that identity, so a tool call's timeout, which evicts the call's client, never ends it. On stdio the one process is shared: when it is replaced the stream is reopened on the new one. A server reconnect ends and reopens every stream (`mcp-client-pool` delta).
-- **Cursor.** The first cursor a subscription receives is stored at once, so a restart before the first event resumes from the attach and not from "now". After that the cursor is stored when the delivery is stored in the session; heartbeat and empty-poll cursors at most once a minute and never past an undelivered event; the latest on detach. A null cursor is never stored. `truncated` produces a gap notice. An `eventId` enters the 256-entry window only once its pair is stored.
-- **A delivery that cannot be stored** (no step in flight, a full event lane, a draining daemon, a paused budget, an ineligible agent). For a replayable type the subscriber holds that one delivery, closes its stream or suspends polling, and resumes from the stored cursor when a target appears — a run starts under the root, the lane drains — or after a backoff of at most 5 min. Order is kept: nothing overtakes a refused delivery.
+- **Cursor.** The first cursor a subscription receives is stored at once, so a restart before the first event resumes from the start of the subscription and not from "now". After that the stored cursor moves when a delivery is stored in its session, and never past an event that is still held. One subscriber serves many sessions, so an event for one session can be stored while an earlier one for another is held: the ids of the events stored beyond the cursor are kept with it, at most 256, and a replay after a restart stores none of them twice. Heartbeat and empty-poll cursors are stored at most once a minute and never past a held event; the latest when the subscriber stops. A null cursor is never stored. `truncated` produces a gap notice. An `eventId` enters the 256-entry window only once its pair is stored.
+- **A delivery that cannot be stored** (no step in flight under a flow root, a full event lane, no session that qualifies, an ACP session between prompts). It is held for its target, and later deliveries for the same target wait behind it: order is kept per target, and deliveries for other targets go on. A subscriber of a replayable type holds at most 16 deliveries over all its targets. One more closes its stream or suspends polling, and it resumes from the stored cursor when a held delivery was stored, or after a backoff of at most 5 min; a replayed event that is held or already stored is dropped. A held delivery whose target no longer exists is routed again. A draining daemon and a pause by the optional limit (D11) stop the whole subscriber: stream closed, polling suspended, cursor kept.
 - **Types without cursors.** Their events cannot be asked for again, so up to 64 received events per subscriber are held in memory; beyond that the oldest is dropped. Whenever events were dropped, or the subscription was reopened or resumed after a pause, a restart or a lost connection, one gap notice generated by the client is delivered, because `truncated` never fires for such a type. Delivery for them is at most once.
-- **Termination and open errors.** `NotFound` or `Unsupported` (other than the delivery mode) → list again and resubscribe once; `-32020` → list again and retry once; `ResourceExhausted`, `-32603`, HTTP 429, HTTP 5xx → backoff; `-32021`, `-32601` (HTTP 404 included) → inactive as `not offered`; `Forbidden`, `InvalidParams`, HTTP 401, HTTP 403 and any other code → inactive with the code and message.
-- **Detach.** Session deleted (cursor removed); the root session lost its last chat binding (`/reset`, `/new`, `/session <other>`); no run started by a person under the root for `idleDetachSeconds`; more than `maxAttachedSessions` (the one a person used least recently first); server disabled or the extension no longer in use; shutdown. Runs that events or reports started do not postpone the idle detach. A subscriber stops when no session is attached to it. Subscriptions take no daemon gate.
+- **Gap notices.** A gap may concern any session, so a notice is routed like an event of its subscription that names no session and no group (D11).
+- **Termination and open errors.** `NotFound` or `Unsupported` (other than the delivery mode) → list again and resubscribe once; `-32020` → list again and retry once; `ResourceExhausted`, `-32603`, HTTP 429, HTTP 5xx → backoff; `-32021`, `-32601` (HTTP 404 included) → inactive as `not offered`; `Forbidden`, `InvalidParams`, HTTP 401, HTTP 403 and any other code → inactive with the code and message. A refusal arrives as a JSON-RPC error, on a poll, on a stream open answered with a JSON body instead of a stream, or in `notifications/events/terminated`; its HTTP status is not relied on.
+- **Stop.** A subscriber stops when its server is disabled or reconfigured, when the extension is no longer in use, when its process loses the follower lock, and at shutdown; a reconnect restarts it. A flow subscriber stops when its flow run ends. Subscriptions take no daemon gate.
+
+*Alternative.* One subscriber per root session, each under its session's value. Rejected (D-B): a daemon with a hundred conversations would hold a hundred streams, a conversation that the process has not opened could receive nothing, a server would count as many readers as sessions, and the client would need a cap on subscribed sessions and an idle detach to bound all of that.
 
 ### D11. Event delivery: which session, in which shape, and how it is bounded
 
-**Target.** The receiving root session of the subscriber. While a flow run is active on that root — the flow state says so, which is the test `taskDeps.IsSessionBusy` already uses, plus an in-flight step in the ledger — the event goes to the inbox of the earliest-started step run in flight under it whose agent qualifies; with none, the delivery waits (D10). The flow rule wins over the chat rule for a chat-bound root with a conversation-owned flow in progress. The run ledger gains the root session id, the non-interactive flag and the start time of each run so that this lookup needs no store access: the run fills them through atomic fields after it read its session row, and lookups skip slots that do not carry them yet (cron locks, a run that has not read its row).
+**Target.** Each event is given one target, by these rules in order.
 
-**Shape.** A synthetic pair named `mcp_event`. Input: server, event type, count. Result: a block with fixed wording followed by the events as JSON, with the block's closing tag neutralised and each event's `data` kept byte for byte. Events of one subscriber received within one second are coalesced, at most 20 per delivery; the content passes through the server's output cap.
+1. **The session the event names.** When the subscription sets `sessionField` and the event's `data` holds a string under that name which is the stored session value (D13) of a root session of the subscriber's scope, the target is that root session. It is resumed if idle. The agent rule of D10 is not applied: the event belongs to that conversation.
+2. **The default target**, for an event that names no session or a value that no session of the scope holds. `unrouted` selects it:
+   - `dedicated`: a root session kept for such events and bound to no chat. Events that carry the same string under `groupField` share one session, so two early events of one conversation do not start two sessions; events without a group value share the subscription's one standing session. The session is created on first use, under `dedicatedAgent` or else the agent a new session of the process gets, and is recorded in `mcp_event_sessions`. As soon as it has called a tool of the server its requests carry its own session value, and a server that addresses sessions can name it directly.
+   - `recent`: the root session of the scope that a person used last and whose current agent qualifies.
+   - `auto`, the default, is by process: `dedicated` where a chat bridge runs, with native channels or the external relay, so that an event nobody asked for never lands in a person's chat; `recent` in every other process — the TUI, a server without a bridge, an ACP process, and a headless prompt, where it is the prompted session.
+
+   A flow process has one target, its flow run, whatever `unrouted` says.
+3. **The flow rule.** While a flow run is active on the target root — the flow state says so, which is the test `taskDeps.IsSessionBusy` already uses, plus an in-flight step in the ledger — the event goes to the inbox of the earliest-started step run in flight under it whose agent qualifies; with none, the delivery is held (D10). The flow rule wins over the chat rule for a chat-bound root with a conversation-owned flow in progress. The run ledger gains the root session id, the non-interactive flag and the start time of each run so that this lookup needs no store access: the run fills them through atomic fields after it read its session row, and lookups skip slots that do not carry them yet (cron locks, a run that has not read its row).
+
+When no target exists — `recent` before a person used a session whose agent qualifies, a dedicated agent that does not qualify — the delivery is held and the subscriber's state says why.
+
+A person "used" a session when a run with origin `person` (below) started on it. The time is recorded per server in `mcp_event_sessions`, so the answer survives a restart. Deleting a dedicated session removes its record, and a later event of that group starts a new session.
+
+**Shape.** A synthetic pair named `mcp_event`. Input: server, event type, count. Result: a block with fixed wording followed by the events as JSON, with the block's closing tag neutralised and each event's `data` kept byte for byte. Events of one subscriber for one target received within one second are coalesced, at most 20 per delivery; the content passes through the server's output cap.
 
 **Path, by mode**
 
@@ -323,22 +395,25 @@ A **subscriber** is the triple (server, subscription, connection identity) with 
 | Interactive, idle (TUI, API) | `EnqueueTaskCompletion`, resume `auto` | pair written, turn starts |
 | Interactive, busy | same | consumed after the current tool batch (`appendBackgroundReports`), or a turn starts at release |
 | Chat-bound, idle | same, routed as a wake turn (D9) | reply relayed under a trigger line |
+| Dedicated session | as an idle or a busy interactive session; never a wake turn | the reply stays in the session; the source is answered with the server's tools |
 | Chat-bound, conversation-owned flow in progress | event lane of the step's inbox | as a flow step; never a wake turn |
 | Non-interactive run in flight (flow step, headless, ACP prompt) | event lane of the session's inbox | stored at the run's next drain through the primitive with resume `never`; wakes a waiting run; never keeps a run open |
-| Flow root, no step in flight | none | the delivery waits |
-| ACP, idle between prompts | none | the delivery waits; the next prompt's run drains it at its start |
+| Flow root, no step in flight | none | the delivery is held |
+| ACP, idle between prompts | none | the delivery is held; the next prompt's run drains it at its start |
 | Pool process | event lane of a live step only | never a turn |
-| `wake: false` subscription, any mode | held by the subscriber | stored by the next run of the receiving session at its start or after a tool batch |
+| `wake: false` subscription, any mode | held by the subscriber | stored by the next run of its target at its start or after a tool batch |
 
 **The event lane.** `internal/inbox` gives each session a second queue for server events, with its own capacity of 16 deliveries and a shared arrival order with reviewer items. `PopFirst`, `Len`, `Drop`, `AnyPending` and the eviction of `Push` and `PushFront` keep seeing reviewer items only, so the consumers named in Context need no change of behaviour: a question is never answered from an event item, a stopped interactive step is not restarted by one, a stop does not count one as a dropped message, and reviewer overflow neither evicts nor is evicted by one. A push to a full lane is refused and the subscriber is told. `Watch` fires for both lanes. An item left when the step ends or its turn is stopped goes back to the subscriber.
 
 `drainInbox` takes both lanes in arrival order at run start, after tool results and when a wait wakes. It stores an event item through the primitive with resume `never`, loads the two returned messages into the run's history in item order, records them as seen so that the report reads do not append them again, and then fires the item's stored callback, which advances the cursor. At a run-end point where only event items are queued and no task is pending, the run ends and the items go back: an event alone never adds a cycle, so the run's final answer is the answer to its own task.
 
-**`wake: false`.** Such events never start a turn, wake a wait or add a cycle, and nothing is written to an idle session for them: the subscriber holds the 20 latest per subscription and counts the older ones. The next run of the receiving session, interactive or not, takes them at its start or after a tool batch as one delivery that states how many were left out. A thousand roster changes while a session is idle therefore cost one pair of at most 20 events.
+**`wake: false`.** Such events never start a turn, wake a wait or add a cycle, and nothing is written to an idle session for them. An event that names a session is held for that session. One that names none is held for the process and is never a reason to create a dedicated session. The subscriber keeps the 20 latest per subscription and target and counts the older ones, which no longer hold the cursor. These holds are apart from the 16 held deliveries of D10 and are kept for at most 64 targets: one more drops the hold that waited longest, and that target's next run is told that events were left out. The next run of the target — for the process, the next run on a root session whose agent qualifies — takes them at its start or after a tool batch as one delivery that states how many were left out. A thousand roster changes while a process is idle therefore cost one pair of at most 20 events.
 
-**Budget.** A turn's origin is stamped by its entry point: `person` (TUI submit, API prompt, ACP prompt, headless start, a chat peer's inbound), `event`, `report`, `schedule` (cron, heartbeat). A run with no stamp and no prompt text is never a person's. For each root session and server the runtime counts `event` turns in a window of `unattendedWindowSeconds` (default 3600) that opens with the first of them. At `maxUnattendedTurns` (default 10; `0` means no limit, for sessions whose purpose is to answer other agents) that server's subscribers for the session pause: streams closed, polling stopped, cursors kept, one notice stored with resume `never`, shown in the TUI and posted once to bound chat peers. Delivery resumes when the window has passed, and at once when a person starts a turn, which also resets the count. Window and count are stored (`mcp_event_attachments`) so that a restart does not reset them. The budget does not apply inside a non-interactive run, where `max_turns` and the run's deadline already bound the cycles.
+**Turn origin.** A turn's origin is stamped by its entry point: `person` (TUI submit, API prompt, ACP prompt, headless start, a chat peer's inbound), `event`, `report`, `schedule` (cron, heartbeat). A run with no stamp and no prompt text is never a person's. The origin decides the prompt bound of D9, the requester of the turn's traces and what "a person used" means above.
 
-A pause is visible to the other side only as an absence: the client holds no stream and sends no poll for that session, and tells the server nothing else. A server that tracks presence by subscriptions therefore sees the session as away and can fail or hold what is addressed to it. `docs/mcp.md` says so.
+**No limit by default.** Nothing limits the turns that events start, in any mode (D-G): a daemon whose purpose is to answer other agents is not paused by a default. `maxUnattendedTurns` is an optional guard and is off at its default of 0. Set above 0, it makes each subscriber of the server count the turns its deliveries started in a window of `unattendedWindowSeconds` (default 3600) that opens with the first of them. At the limit the subscriber pauses: stream closed, polling stopped, cursor kept, one notice stored with resume `never` in the session of the last counted turn, shown in the TUI and posted once to that session's bound chat peers. Delivery resumes when the window has passed, and at once when a person starts a turn on a session that one of the counted turns ran on, which also resets the count. Window and count are stored on the subscriber's row, so a restart does not reset them. The guard does not apply in a flow process or inside a non-interactive run, where `max_turns` and the run's deadline already bound the cycles. A budget that treats every trigger alike is a Non-Goal.
+
+A pause is visible to the other side only as an absence: the client holds no stream and sends no poll for that subscription, and tells the server nothing else. A server that tracks presence by subscriptions therefore sees the process as away and can fail or hold what is addressed to it. `docs/mcp.md` says so.
 
 **What the model is told.** Fixed text; only the names and the payload vary. A delivery written into a session directly:
 
@@ -376,11 +451,13 @@ The behaviour is the same in every mode; no person is prompted. Supporting elici
 
 ### D13. Session identity is one more header layer
 
-`sessionIdentity: {header, value}` on an `sse` or `http` server adds a layer in `mcpClientPool.acquire`, after the existing ones: the label of the calling session's root session, under the configured header, replacing a static header of that name. Because headers are part of `mcpConnKey`, each root session gets its own pooled client with no change to the pool's keying. The pool stays process-owned and keyed by headers.
+`sessionIdentity: {header, value}` on an `sse` or `http` server adds a layer in `mcpClientPool.acquire`, after the existing ones: the **session value** of the calling session's root session, under the configured header, replacing a static header of that name. Because headers are part of `mcpConnKey`, each root session gets its own pooled client with no change to the pool's keying. The pool stays process-owned and keyed by headers.
 
-The label is rendered once per (server, root session) from the template and stored in `mcp_session_labels`. `${agent}` is the `agent_name` of the root session's row, so a subagent that is the first to need the server still yields the root's agent, also on a fresh context after an auto-resume; when the root has no row or no stored agent (a flow started at a later step) it is the agent of the run that needs the label. The run loop places the root session id on the tool context where it already places the parent session id.
+The value names a session to the server and nothing more (D-B). The deployment chooses the header, and what a server does with the value is the server's business: the motivating server keeps the agent as the address and uses the value as the place a reply comes back to. It is not a name of the agent, so the default template is `${session.short}`, and a template must hold `${session.short}` or `${session.id}`; `${agent}` may be added for readability.
 
-Discovery belongs to no session and sends no label. It keeps the entry's static header of that name when one is configured, so a server that refuses requests without the header can be given a fixed discovery value in `headers`; with none configured, discovery sends no such header. `docs/mcp.md` states that a server used with `sessionIdentity` must answer discovery requests either unlabelled or under that static value. An empty or invalid rendered label fails a session's request rather than sending it without the header, since dropping the header would merge sessions into one identity.
+The value is rendered once per (server, root session) from the template and stored in `mcp_session_values`, with the runtime id of the process that last sent it. Two things rest on the stored value: every later run, restart and agent switch sends the same one, and an event that carries it is routed back to that root session (D11). Routing needs a value to name one session, so the store keeps it unique per project and server: `${session.short}` is the first eight hexadecimal characters of the SHA-256 of the root session id, lengthened two characters at a time while another root session holds the same rendered value. `${agent}` is the `agent_name` of the root session's row, so a subagent that is the first to need the server still yields the root's agent, also on a fresh context after an auto-resume; when the root has no row or no stored agent (a flow started at a later step) it is the agent of the run that needs the value. The run loop places the root session id on the tool context where it already places the parent session id.
+
+Requests that belong to no session send no session value: discovery, and every request of an event subscriber (D10). They keep the entry's static header of that name when one is configured, so a server that refuses requests without the header can be given a fixed value in `headers`; with none configured they send no such header. `docs/mcp.md` states that a server used with `sessionIdentity` must answer such requests either without the header or under that static value. An empty or invalid rendered value fails a session's request rather than sending it without the header, since dropping the header would merge sessions into one identity.
 
 `stdio` is refused at load: a stdio server receives no headers, and one process per session would change the process model.
 
@@ -390,16 +467,18 @@ Discovery belongs to no session and sends no label. It keeps the entry's static 
 
 - **Listing.** The snapshot's skill entries, filtered by the agent's access to the server and by permission, sorted by server and path, rendered after the filesystem skills with an `<origin>` element. `resolveTools` binds the list to the skill tool per server; `Info()` renders from the bound parts, so the description is stable for the agent's life and a reconnect changes one server's part only (D3). Entries the listing dropped as invalid are counted in the status record with their URI and the reason.
 - **Name.** `<server>:<skill-path>`; filesystem names cannot contain `:`. The tool also accepts `<server>:<uri>` for a `skill://` URI, with or without `/SKILL.md`, because a model may be handed the URI by instructions or by another skill. Names are compared lower-cased, since rules are configuration keys and viper lower-cases those.
-- **Load.** Permission → `skills/get` → limits (512 entries, 16 MiB, not `dynamic`) → `resources/read` → size, SHA-256 and frontmatter checks → verbatim content in a `<skill_content>` block with origin and URI, plus the file manifest. No call into `renderSkillContent`. A size or digest mismatch refetches the entry once and tries again, with permission evaluated for the new entry, before it fails. A `SKILL.md` up to the filesystem limit (100 KB) is returned whole; a larger one, which the extension still obliges a host to support, goes through the server's output cap with a spill file of the verified bytes.
+- **Load.** Permission → `skills/get` → limits (512 entries, 16 MiB, not `dynamic`) → `resources/read` → size, SHA-256 and frontmatter checks → verbatim content in a `<skill_content>` block with origin and URI, plus the file manifest. No call into `renderSkillContent`. A size or digest mismatch refetches the entry once and tries again before it fails. A `SKILL.md` up to the filesystem limit (100 KB) is returned whole; a larger one, which the extension still obliges a host to support, goes through the server's output cap with a spill file of the verified bytes.
 - **Files.** `skill` gains `file`. The entry from the session's load is held in memory per (session, server, URI); a file read must be in that manifest and is verified; without a held entry the model is asked to load the skill first. A mismatch against the held entry drops it and says that the skill changed on the server and must be loaded again. Verified bytes are cached in memory by digest.
-- **Permission.** `EvaluatePermission(agent, "skill", "<server>:<path>")`, with `permission.skill` keys repaired after viper like the other permission maps. Any matching rule may deny. Only a rule whose pattern is the skill's full name, with no wildcard, allows without a person; a wildcard allow and no match are `ask`. `ask` is answered only by a person: the request carries a flag that auto-approval and `router.permissionMode: allow` do not satisfy, so in a session where nobody answers it is a refusal whose error names the exact rule to add. The request also carries a **grant key**, `<server>:<path>@<hash of the entry's resource set>`, which the stored-grant match in `internal/permission` compares next to tool, action and path (empty for every existing caller): a grant for a local skill, or for another served skill, or for older content, does not match.
+- **Permission.** A served skill loads under the ordinary `skill` permission rules (D-F): `EvaluatePermission(agent, "skill", "<server>:<path>")`, then the path every skill takes. `allow` loads, `deny` refuses and hides the skill from the listing, and any other outcome asks through the permission service, where an auto-approved session is approved, `router.permissionMode` resolves a chat-bound session's request, and a session's stored grant for the `skill` tool applies. Wildcard rules count, so `"<server>:*"` allows or denies one server's skills and `"*"` covers served and filesystem skills alike. `permission.skill` keys are repaired after viper like the other permission maps, because a served skill's name can hold a dot or an upper-case letter. `internal/permission` is not changed.
 
-This is how the extension's "no implicit local execution" rule is met: no content of a served skill reaches the model before that skill was approved by a person or named exactly by the operator, so there is no second gate on `bash` or CLI tools afterwards. `docs/skills.md` records the two limits of that reading: approval precedes sight of the content, and an exact rule approves a name, whatever its content, while a person's approval is bound to the digests.
+The trust boundary is the server's configuration. An operator who configures a server and leaves its skills extension on has accepted what it serves; the ways to refuse are a `permission.skill` rule and the extension's switches (D4).
+
+**How the extension's execution rule is read.** SEP-2640 asks a host not to let served skill content cause host-side code execution without explicit approval of that skill, and to bind a stored approval to the skill's digests. The host executes nothing because of a served skill: the content is returned verbatim, with no argument substitution and no shell markup, its frontmatter grants nothing, and it is neither preloaded nor offered as a command. What remains is a model that reads the text and then calls a tool, and that call passes the agent's permission rules like any other. The runtime does not track which calls follow a skill, adds no gate of its own for them, and does not bind an approval to a skill's content. That is weaker than the SEP's per-skill, content-bound approval, and it is the owner's choice (D-F). `docs/skills.md` says so and shows the rules that refuse served skills for an agent, for a server and for the process.
 
 ### D15. TUI
 
 - `/tasks` lists kind `mcp` with server, tool, remote status and status message (new fields on `task.Task`, updated by the follower); `x` stops it without waiting for the server.
-- `/mcp` shows per server: protocol revision, extension states, dropped skill entries, event types, each subscription with mode and the selected session's subscriber state, the session's label.
+- `/mcp` shows per server: protocol revision, extension states with their reasons, dropped skill entries, event types, each subscription with its mode, its subscriber's state and the number of deliveries it holds, and the selected session's session value.
 - `components/chat/message.go` renders synthetic `mcp_event` and `mcp_task` pairs as one-line rows with the payload collapsed; a `NO_REPLY` reply is dimmed. The activity strip counts running remote tasks.
 
 All shared state is read from `*app.App`, never from the model copy.
@@ -421,59 +500,113 @@ For the requests it answers itself the router also does what the SDK would have 
 
 ### D17. A scripted MCP server and a scripted provider for tests
 
-`internal/mcptest` provides a hand-written JSON-RPC server (it must not be built on the SDK's server, which cannot serve the extension methods, and an independent implementation checks the client against the specification rather than against the SDK). It serves stdio and streamable HTTP and is driven by a scenario. Era modes: modern; pre-2026; pre-2026 that ignores requests before `initialize`; pre-2026 that exits on one; dual; a server that answers `server/discover` with pre-2026 versions only and rejects other modern requests with `-32022`; one that answers the probe itself with `-32022`; a late-answering dual server; a second modern version that a test also injects into the client's known set. It answers an unknown method with `404` and `-32601` over HTTP, enforces header and body equality (a missing or mismatched `Mcp-Name` or `Mcp-Param-*` is a violation answered with `400` and `-32020`), and can refuse requests without a given header. Scenarios cover tools that answer at once, with a task timeline, with `input_required` or by forgetting the task; event types with scripted emissions, pagination, heartbeats, null cursors, truncation and termination; skills with files, pagination and tamper modes, also on a pre-2026 server; instructions; an extension revision override. It records every request with headers and `_meta` and counts protocol violations, so tests assert on what was sent.
+`internal/mcptest` provides a hand-written JSON-RPC server (it must not be built on the SDK's server, which cannot serve the extension methods, and an independent implementation checks the client against the specification rather than against the SDK). It serves stdio and streamable HTTP and is driven by a scenario. Era modes: modern; pre-2026; pre-2026 that ignores requests before `initialize`; pre-2026 that exits on one; dual; a server that answers `server/discover` with pre-2026 versions only and rejects other modern requests with `-32022`; one that answers the probe itself with `-32022`; a late-answering dual server; a second modern version that a test also injects into the client's known set. It answers an unknown method with `404` and `-32601` over HTTP, enforces header and body equality (a missing or mismatched `Mcp-Name` or `Mcp-Param-*` is a violation answered with `400` and `-32020`), and can refuse requests without a given header. Scenarios cover tools that answer at once, with a task timeline, with `input_required` or by forgetting the task; event types with scripted emissions, pagination, heartbeats, null cursors, truncation and termination, whose events can carry a session member and a group member and are emitted to the one reader that asked for every session; a refusal sent as a JSON-RPC error on HTTP 200, on any method; skills with files, pagination and tamper modes, also on a pre-2026 server; instructions; an extension revision override. It records every request with headers and `_meta` and counts protocol violations, so tests assert on what was sent.
 
 Unit tests use it in-process; `scripts/test/*.sh` use a small binary built from `internal/mcptest/cmd`. The scripted model provider that `scripts/test/mcp_composition.py` keeps to itself is extracted into a shared helper under `scripts/e2e`, because the new scripts drive the real binary and need one. Each group extends the scenario vocabulary it needs.
+
+### D18. Permission requests of a chat-bound session are asked in the chat
+
+With `router.permissionMode: "ask"` the bridge's permission router asks the chat (D-H). It acts, as today, on a request of a bridge-owned session: a bound session or a subagent session under a bound root.
+
+- **Prompt.** One message to every peer bound to the root session, rendered and posted by the question router's own path: native controls where the adapter has them and `questionMode` is `interactive`, text otherwise, a `question` frame on the external relay. It names the agent, the tool, the action and the request's description, cut to 500 characters and redacted like a tool card, and offers three choices: allow once, allow for this session, deny. It is not a `question` call: it needs no question service, `questionMode: "disabled"` does not switch it off, and nothing about it is written into the session.
+- **Answer.** The first answer of a bound peer wins: a click, the choice's word sent as the whole message (`allow`, `always`, `deny`, and their words in the bridge's other locale), or `POST /router/questions/{requestID}/reply` with the prompt's id. They map to `Grant`, `GrantPersistant` and `Deny`. The prompt then shows the answer. Any other message of a peer is handled as it would be without the prompt.
+- **One at a time.** The permission service serialises requests, so a process shows one permission prompt at a time. A prompt is posted only once no question of the same session is pending, because both are answered by the session's next inbound.
+- **Wait.** In a turn that an event or an MCP report started, the request is denied with a tool error when nobody answered within 5 minutes (D9), and the prompt is closed with a line that says so. In any other turn it waits until it is answered or its run ends (`/stop`, a cancellation, a step timeout), as a question does.
+- **No peer.** When the prompt can be posted to no bound peer, the request is denied at once with a tool error that says why.
+- **Other surfaces.** The request is still published to the process's own prompt surface. Whichever answer comes first resolves it, and the chat prompt is closed when the answer came from elsewhere.
+
+`allow`, `deny` and an unset mode keep their meaning for bound sessions. The cron scheduler keeps treating only `allow` and `deny` as a resolver, so `ask` starts no scheduled run that it did not start before.
+
+**A dedicated session** (D11) is started by a process because that process runs a bridge, and it has no chat. `allow` and `deny` resolve its permission requests at once, like those of a bound session, so one setting governs every session the bridge's process serves on its own. Under `ask` and an unset mode there is no chat to ask in, and the request follows the process's own prompt surface and the 5 minute bound.
+
+**What changes for a turn a person started.** Under `ask` its permission requests were left to the process's own prompt surface, where a daemon without one waited for ever. They are now asked in the chat. `proposal.md` lists this among the visible differences. An unset mode is unchanged.
+
+*Alternatives.* Asking through the `question` service: it exists only with `questionMode` on, it would put the `question` tool's path between a tool call and its permission, and a question leaves a result in the session. A frame type of its own on the relay: every consumer would have to learn it, while each already renders a `question` frame with choices. Prompts for wake turns only: the router would need the turn's origin, and a person's turn would keep waiting unseen next to a wake turn that is asked.
+
+### D19. The chat tool's description says what it does not reach
+
+`router_send` and a server's messaging tools do different things (D-I): one posts into a chat that a bridge identity can reach, the other addresses an agent by a name its server lists. They stay separate tools. What a model can confuse is the wording, so `buildRouterSendDescription` changes its fixed text and nothing else:
+
+- "chat destination" where it says "peer", in the opening sentence and in the heading of the bound list. Parameter names stay, `peerId` included: a rename is out of scope.
+- a sentence on who reads the message: whoever watches that chat, a person or a program.
+- a sentence that nothing replies to the tool: its result says only whether the chat platform took the message, and an answer, if one comes, arrives as a later chat message.
+- one generic sentence that another agent is reached with the messaging tools of an MCP server that offers them, not with this tool. It names no server and no tool, so it is true in a process without such a server, and it is a statement of the tool's own reach, not a routing list (`prompt-surface`).
+
+The description is assembled at runtime and stays exempt from the byte budget; the content rules of `prompt-surface` hold for the new sentences.
 
 ## How the constraints are kept
 
 | Constraint | Kept by |
 |---|---|
-| Pool is process-owned and keyed by headers | D13 adds a header layer; `mcp-client-pool` amended for era wording, the label, the 404 rule and streams |
+| Pool is process-owned and keyed by headers | D13 adds a header layer; `mcp-client-pool` amended for era wording, the session value, the 404 rule and streams |
 | Catalog cached by server name; toolsets frozen | D3: everything model-visible is frozen with the toolset, per server |
-| Discovery has no caller context; generation fence | D3: instructions, event types and skill listing ride the same entry and fence; D13: discovery sends no session label |
+| Discovery has no caller context; generation fence | D3: instructions, event types and skill listing ride the same entry and fence; D13: discovery sends no session value |
 | Abandoned calls rely on eviction | Unchanged for calls; a task answer returns at once; streams run on a client of their own |
 | Run exclusivity | Every turn goes through `Run`; deliveries are pairs or inbox items; the ledger gains read-only fields |
 | Flow-owned sessions never auto-resume | Resume mode `never`; flow steps receive events through the inbox; flow-owned subscribers never start by take-over |
 | Auto-resumed turns are not relayed | D9: wake turns for MCP reports only; `chat-bridge` amended |
 | API and ACP prompts reject busy sessions | Unchanged; nothing starts a turn in an ACP process |
+| `GET /mcp` is read by API and bridge clients | D3: its response shape is unchanged; everything new is under `GET /mcp/status` |
 | Synthetic-pair allow-list | D8 adds and reserves `mcp_task` and `mcp_event` |
 | Daemon admission; pool mode | Kind `mcp` and subscribers take no gate while running; deliveries take it; pool mode never wakes |
 | Injected text neutralised and marked | D5, D11, D14 |
 | Import cycles | Interfaces in `tools` and `task`; `inbox` stays a leaf; the bridge registers the wake route with the app; the primitive returns ids instead of messages |
-| Tool description budgets | No builtin description grows; the `skill` listing is runtime-assembled as today |
-| Schema is a contract | Each group regenerates the schema, extends the probe corpus and adds a viper round-trip test |
+| Tool description budgets | No statically defined builtin description grows; `router_send`, assembled at runtime, gains three sentences (D19); the `skill` listing is runtime-assembled as today |
+| Schema is a contract | Each group regenerates the schema, extends the probe corpus for every enum it adds, and adds a viper round-trip test where a setting holds names a user chose |
 | Skills assume files | D14 keeps `internal/skill` file-only and adds a second source behind an interface |
+| Permission service | Unchanged: served skills use it as filesystem skills do (D14), and the chat prompt resolves a request through its existing calls (D18) |
 | `tools serve` has no session | D16 keeps its tasks in memory and its skills from files |
-| Repository independence | Generic names throughout; hosts are `example.invalid`; a committed check script reads its deny list from outside the repository |
+| Repository independence | Generic names throughout; hosts are `example.invalid`; the header, the event member and the group member are names a deployment configures; a committed check script reads its deny list from outside the repository |
 
 ## Risks / Trade-offs
 
 - **[SDK jump of several major releases]** → Group 1 changes nothing else, pins the handshake version, and compares the requests sent to a recorded pre-2026 server before and after. SDK defaults that changed (cross-origin redirects are now refused, response bodies are size-bounded) are audited in that group and either pinned to today's behaviour or documented.
-- **[A pre-2026 server reacts badly to the probe]** → bounded probe, the outcome table of D2 with a handshake after every answer that does not prove a modern server, and `protocol: "legacy"` as the per-server escape.
+- **[A pre-2026 server reacts badly to the probe]** → bounded probe, the outcome table of D2 with a handshake after every answer that does not prove a modern server, a stored result for the two stdio outcomes that cost time, and two escapes: `protocol: "legacy"` for one server and `OPENCODE_MCP_PROTOCOL=legacy` for all.
+- **[A stored probe result hides an upgraded stdio server]** → it is written only for a server that ignored the probe or exited on it, lasts 7 days, and is dropped by a reconnect from the MCP view; `protocol: "auto"` on the entry probes regardless.
 - **[Two request paths on one transport]** → the rules of D1, checked by a spike that interleaves a raw request and a typed call on one stdio transport.
-- **[Beta extensions change]** → opt-in per server, revision check, and a wire layer owned by this repository that can follow a new revision without waiting for the SDK.
-- **[Event-driven turns cost money and can loop]** → opt-in subscriptions, coalescing, the unattended budget per time window, `wake: false`, bounded prompts, and `NO_REPLY` to end a turn cheaply.
-- **[Prompt injection through events, task results, instructions and skills]** → all four arrive as marked blocks with neutralised framing, events and results as tool results; receiving them grants nothing, and every action still passes the permission rules. A served skill reaches the model only after approval of that skill; auto-approval never gives it.
-- **[Duplicate or lost events]** → for a replayable type delivery is at-least-once: the cursor moves after the pair commits, and the in-memory `eventId` window does not survive a restart. For a type without cursors it is at-most-once, with a client-made gap notice. The delivery text does not promise uniqueness.
+- **[Beta extensions change]** → a switch per server and one for all servers, the revision check, and a wire layer owned by this repository that can follow a new revision without waiting for the SDK.
+- **[Tasks and skills are on by default]** → a server that starts to offer them changes what its calls return and what the `skill` tool lists, with no configuration change. The status and one log line per server name every extension in use; a deployment that wants no such change sets `mcp.extensions.tasks` and `mcp.extensions.skills` to `false` and enables them per server.
+- **[Event-driven turns cost money and can loop]** → no limit applies by default (D-G). Subscriptions are declared, deliveries are coalesced, `wake: false` exists, prompts are bounded, `NO_REPLY` ends a turn cheaply, and `maxUnattendedTurns` can be set. A budget that treats every trigger alike is a follow-up.
+- **[Prompt injection through events, task results, instructions and skills]** → all four arrive as marked blocks with neutralised framing, events and results as tool results; receiving them grants nothing, and every action still passes the permission rules.
+- **[Served skills load without a per-skill approval]** → a served skill loads under the rules of any skill, and an approval is not bound to its content (D14). The host executes nothing because of a skill, and every tool call the model then makes passes the permission rules; `permission.skill` rules and the extension's switches refuse served skills. This is weaker than the approval SEP-2640 describes and is recorded as such.
+- **[Duplicate or lost events]** → for a replayable type delivery is at-least-once: the cursor moves after the pair commits. The ids stored beyond a held event survive a restart with the cursor; the wider in-memory `eventId` window does not. For a type without cursors it is at-most-once, with a client-made gap notice. The delivery text does not promise uniqueness.
+- **[One subscriber serves many sessions]** → a delivery held for one target pins the cursor for all of them. Order is kept per target only, at most 16 deliveries are held, and at that bound the subscriber stops reading until one is stored.
+- **[An event names no session, or one the process does not know]** → it goes to the default target of D11, which in a bridge process is a dedicated session and never a person's chat. A server that should address sessions needs `sessionIdentity`, a `sessionField` and arguments that ask for every session's events; a load-time warning names a subscription that sets `sessionField` on a server without `sessionIdentity`.
+- **[Dedicated sessions accumulate]** → one per conversation that reached the process without a session value. They are ordinary root sessions, removed by session deletion and the configured cleanup; nothing caps their number.
+- **[Processes that share one identity towards a server]** → each holds a subscriber, and the server decides which of them gets an event; an event for a session of another process lands in the receiving process's default target. Documented: give each long-lived process its own credentials.
 - **[Parallel flow steps under one root]** → one of them receives each event. Documented; a flow that needs fan-out reads the server's state with tools.
-- **[Sessions without a label share one subscriber]** → each event reaches one session, the one a person used last; a load-time warning names the server. Servers that address sessions need `sessionIdentity`.
-- **[Many attached sessions]** → one client and one stream or poll loop per attached root session of a labelled server, capped by `maxAttachedSessions` and `idleDetachSeconds`.
 - **[A wake turn in a multi-peer session uses the earliest binding's peer]** → documented; servers that scope by `peerHeader` see that peer.
+- **[`ask` now asks in the chat]** → a deployment that set `router.permissionMode: "ask"` sees permission prompts in its chats, for a person's turn too, and everyone bound to the session reads the tool, the action and a cut, redacted description. A TUI or API client can still answer: the request stays on that surface and the first answer wins.
+- **[One unanswered prompt delays other sessions]** → permission requests are serialised process-wide. A turn nobody started gives up after 5 minutes; a person's turn waits, as it does today.
+- **[`allow` covers dedicated sessions]** → turns that other agents' messages start then run tools without a prompt. An agent's `permission` rules still deny first; a deployment that wants prompts or refusals for such turns writes them as rules of the dedicated agent.
 - **[Stored task ids are bearer-like handles]** → they sit in the same store as the session's messages, which already hold tool results; no header value or secret is stored with them.
 - **[Take-over on a shared store]** → leases and compare-and-set make double following impossible; a lost lease can delay a report by at most the lease time. Run exclusivity stays per process, so the triggers of D7 only name processes that already run the session.
 - **[A tool-less server now reports `connected`]** → it reported `failed` before although discovery succeeded; noted in the proposal.
 
 ## Migration Plan
 
-No data migration. The four tables are additive; goose migrations run at start as today.
+No data migration. The four tables are additive; goose migrations run at start as today. `mcp-probe.json` is created in the data directory on first need.
 
-Rollout is by configuration: after the upgrade nothing changes until a server entry sets `protocol`, `extensions` or `sessionIdentity`, except that modern servers are spoken to in 2026-07-28, server instructions are shown, a server that offers no tools reports `connected`, and an unrecognised `type` value logs a warning. The first two have a per-server off switch (`protocol: "legacy"`, `instructions: false`).
+Rollout: after the upgrade an unchanged configuration differs in the ways `proposal.md` lists. Servers that implement 2026-07-28 are spoken to in it, server instructions are shown, and tasks and skills are used where a server offers them; each of the three has a switch per server and one for all servers (`protocol` and `mcp.protocol` or `OPENCODE_MCP_PROTOCOL`, `instructions` and `mcp.instructions`, `extensions.<ext>.enabled` and `mcp.extensions.<ext>`). A server that offers no tools reports `connected`, an unrecognised `type` value logs a warning, `router.permissionMode: "ask"` asks in the chat, and the description of `router_send` has new wording. Event subscriptions and session identity start only when an entry declares them. A deployment that wants the upgrade to change nothing sets the three global switches off first and turns them on per server.
 
-Rollback: remove the new fields; to return to the old binary, the additive tables may stay. A task followed by the new binary is not followed by the old one; its acknowledgement stays in the session, as for any background task lost to a restart today.
+Rollback: remove the new fields; to return to the old binary, the additive tables and `mcp-probe.json` may stay. A task followed by the new binary is not followed by the old one; its acknowledgement stays in the session, as for any background task lost to a restart today.
 
 ## Open Questions
 
-- Should the era memo be persisted across restarts? Deferred until probe cost is measured in a deployment with many servers.
+Choices this design makes where the owner's decisions left room. Each is to be confirmed, or changed, before the group that builds on it starts (task 0.1):
+
+- **Names.** The global block `mcp` with `protocol`, `instructions` and `extensions.{tasks,skills}`; the variable `OPENCODE_MCP_PROTOCOL`; the path `GET /mcp/status`; the subscription fields `sessionField`, `groupField`, `unrouted` (`auto`, `dedicated`, `recent`) and `dedicatedAgent`; the file `mcp-probe.json`. A deployment's configuration uses these names.
+- **Session value.** The default template is `${session.short}`, a template without a session token is refused, and `${session.short}` grows past eight characters only to stay unique. Every artifact calls the rendered header value the session value.
+- **Stored probe result.** Only a stdio probe that was ignored, or that ended the process, is stored, for 7 days. Should every pre-2026 answer of a stdio server be stored instead?
+- **`allow` and dedicated sessions.** `router.permissionMode` `allow` and `deny` cover dedicated sessions (D18). The alternative is that only an agent's own `permission` rules decide there.
+- **Optional limit.** `maxUnattendedTurns` counts per subscriber, that is per subscription and process, and pauses that subscriber. A count per session would need deliveries held per session while the stream stays open.
+- **Served skills and SEP-2640.** An approval is not bound to a skill's content, and a session's grant for the `skill` tool covers served skills (D14). Should a person's approval of a served skill stay bound to its digests?
+- **`User-Agent`.** Every HTTP request carries `opencode/<version>` (D1), which is one changed header for existing servers.
+- **`ask` for every turn.** D18 asks in the chat for every permission request of a bridge-owned session under `ask`, a person's turn and a heartbeat turn included, and bounds the wait only in turns that an event or an MCP report started.
+- **Group value of a routed session.** An event that names no session goes to a dedicated session of its group value even when earlier events of that group were routed to a session that the server named. Should the group value also remember such a session, so that a later event of the conversation that names no session lands in it?
+- **A subagent's call that becomes a task** is followed inside the call and cancelled on the server at the per-call timeout (D6). Against a server whose task is a question to another agent, that cancels the question. Unchanged here; a deployment keeps such tools from subagents or raises `callToolTimeoutSeconds`.
+
+Further open questions:
+
 - Should turns started only by `bash`, `task` and `monitor` reports in chat-bound sessions also be relayed? Out of scope here; the route in D9 is built so that it can be widened.
 - Can the SDK client reuse the probe's `DiscoverResult` so that the connection that probes sends one `server/discover` instead of two? Answered by the spike in group 2; the specs allow both.

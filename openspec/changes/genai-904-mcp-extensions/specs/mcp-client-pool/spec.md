@@ -10,7 +10,7 @@ The MCP registry SHALL keep a connected client, negotiated by the 2026-07-28 dis
 
 **Background for all scenarios in this requirement**
 
-The connection identity SHALL be the server name and its launch configuration (type, command, arguments, environment, URL), and for HTTP servers also the full set of resolved request headers — static headers, the context-scoped Authorization override, the `peerHeader` value, the `peerAuthorHeader` value, the `flowArgHeaders` values and the session label header (see `mcp-session-identity`). Calls with different resolved headers SHALL NOT share an HTTP client. A stdio server receives no per-call input, so one stdio client SHALL serve every session, agent, bridge peer and flow run; calls to it are multiplexed on its one process.
+The connection identity SHALL be the server name and its launch configuration (type, command, arguments, environment, URL), and for HTTP servers also the full set of resolved request headers — static headers, the context-scoped Authorization override, the `peerHeader` value, the `peerAuthorHeader` value, the `flowArgHeaders` values and the session value header (see `mcp-session-identity`). Calls with different resolved headers SHALL NOT share an HTTP client. A stdio server receives no per-call input, so one stdio client SHALL serve every session, agent, bridge peer and flow run; calls to it are multiplexed on its one process.
 
 For an HTTP server, an open `events/stream` SHALL use a second client of its identity, kept for event streams (see "An open event stream holds its client").
 
@@ -38,7 +38,7 @@ Connecting a client on a 2026-07-28 connection SHALL send one `server/discover`,
 
 #### Scenario: Different identities do not share a session
 
-- **WHEN** two calls to the same HTTP server carry different Authorization overrides, different bridge peers or different session labels
+- **WHEN** two calls to the same HTTP server carry different Authorization overrides, different bridge peers or different session values
 - **THEN** each is sent on its own client (and, on a pre-2026 connection, its own session), with its own headers
 
 #### Scenario: SSE calls get their own client

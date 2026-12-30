@@ -185,7 +185,7 @@ The record of a resume that was skipped because the session was busy SHALL keep,
 
 ### Requirement: Prompts in a turn started by an MCP report are bounded
 
-In a turn started by an MCP event or by a report of a remote MCP task, a permission request that needs a person SHALL be shown where the process shows such requests and SHALL be denied with a tool error when nobody answers within 5 minutes. A `question` call in such a turn SHALL NOT be shown: it SHALL be answered with a hint that nobody is waiting and that the question may be written as the reply. Turns started by other reports are unchanged.
+In a turn started by an MCP event or by a report of a remote MCP task, a permission request that needs a person SHALL be asked in the chat for a chat-bound session whose `router.permissionMode` is `ask` (see `chat-bridge`), and otherwise where the process shows such requests. Unanswered for 5 minutes, it SHALL be denied with a tool error. A `question` call in such a turn SHALL NOT be shown: it SHALL be answered with a hint that nobody is waiting. Turns started by other reports are unchanged.
 
 #### Scenario: API session
 - **WHEN** an event starts a turn on a session created through the HTTP API and the turn reaches a tool whose permission is `ask`
@@ -194,6 +194,14 @@ In a turn started by an MCP event or by a report of a remote MCP task, a permiss
 #### Scenario: Person answers in time
 - **WHEN** a person approves the request within 5 minutes
 - **THEN** the tool call runs as for any approved request
+
+#### Scenario: Chat-bound session that asks in the chat
+- **WHEN** an event starts a turn on a session bound to a chat peer, `router.permissionMode` is `ask`, and the turn reaches a tool whose permission is `ask`
+- **THEN** the bound peers get the permission prompt, and when it is unanswered for 5 minutes the tool call fails with an error saying so and the prompt is closed
+
+#### Scenario: Dedicated session
+- **WHEN** an event starts a turn on a session that a bridge process keeps for events and that is bound to no chat, and the turn reaches a tool whose permission is `ask`
+- **THEN** `router.permissionMode` `allow` or `deny` resolves the request at once, and under any other mode it is published as for an API session and denied after 5 minutes without an answer
 
 #### Scenario: Question
 - **WHEN** the model calls `question` in a turn that an `mcp_task` report started

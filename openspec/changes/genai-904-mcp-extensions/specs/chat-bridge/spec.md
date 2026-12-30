@@ -219,19 +219,124 @@ When a run that the bridge did not dispatch — an auto-resume for a `bash`, `ta
 - **WHEN** a turn started by a `bash` completion ends on a bound session without having consumed an MCP report
 - **THEN** nothing is posted for it
 
+### Requirement: Permission requests of a chat-bound session are asked in the chat under `ask`
+
+With `router.permissionMode` `ask`, a permission request of a bound session, or of a subagent session under it, SHALL be posted to the bound peers as one prompt that names the tool and what it would do and offers allow once, allow for the session and deny. The first answer of a bound peer SHALL resolve the request. `allow`, `deny` and an unset mode SHALL keep their meaning. A request whose prompt can be posted to no peer SHALL be denied.
+
+#### Scenario: Turn a person started
+
+**Background for all scenarios in this requirement**
+
+The prompt SHALL be rendered by the path that renders a question: native controls where the adapter has them and `router.questionMode` is `interactive`, text otherwise, and a `question` frame on the external relay. It SHALL name the agent, the tool, the action and the request's description, cut to 500 characters and redacted like a tool card. It SHALL NOT be a `question` call: it SHALL need no question service, SHALL be posted with `questionMode` disabled, and SHALL write nothing into the session.
+
+An answer SHALL be a click on a choice, the choice's word sent as the whole message (`allow`, `always`, `deny`, and their words in the bridge's other locale), or a request-bound reply (see `bridge-http-api`). Any other message of a peer SHALL be handled as it would be without the prompt. The prompt SHALL then show the answer that was given.
+
+The prompt SHALL be posted only once no question of the same session is pending. The request SHALL stay answerable on the process's own prompt surface; when it is answered there, or ends unanswered, the prompt SHALL be closed with a line saying so.
+
+A request in a turn that an MCP event or a report of a remote MCP task started SHALL be denied after 5 minutes without an answer (see "Prompts of a wake turn do not wait for ever"). A request in any other turn SHALL wait until it is answered or its run ends.
+
+**Example**
+
+- **WHEN** a turn that a chat message started reaches a tool whose permission is `ask`, in a process with `router.permissionMode: "ask"`
+- **THEN** every bound peer gets one prompt naming the tool, and the tool runs after a peer chose allow once
+
+#### Scenario: Allow for the session
+
+- **WHEN** a peer chooses allow for the session and the run then calls the same tool with the same action and path
+- **THEN** the second call runs without a prompt
+
+#### Scenario: Deny
+
+- **WHEN** a peer chooses deny
+- **THEN** the tool call fails as a denied permission does and the run goes on
+
+#### Scenario: Typed answer
+
+- **WHEN** a peer of a channel without native controls sends the message `allow`
+- **THEN** the request is granted and that message starts no turn
+
+#### Scenario: Another message while the prompt waits
+
+- **WHEN** a peer sends an ordinary message while the prompt waits
+- **THEN** the message is queued behind the run as any message to a busy session, and the prompt stays open
+
+#### Scenario: Subagent session
+
+- **WHEN** a subagent of a bound session reaches a tool whose permission is `ask`
+- **THEN** the prompt is posted to the peers bound to the root session
+
+#### Scenario: Question tool disabled
+
+- **WHEN** `router.questionMode` is unset and `router.permissionMode` is `ask`
+- **THEN** the prompt is posted as text and a typed answer resolves it
+
+#### Scenario: Run stopped
+
+- **WHEN** a peer sends `/stop` while the prompt waits
+- **THEN** the request is denied, the run ends, and the prompt is closed
+
+#### Scenario: Answered elsewhere
+
+- **WHEN** the request is approved through the process's own prompt surface while the chat prompt waits
+- **THEN** the tool runs and the chat prompt is closed with a line saying that it was answered
+
+#### Scenario: No peer can be reached
+
+- **WHEN** posting the prompt fails for every bound peer
+- **THEN** the request is denied at once with a tool error that says so
+
+#### Scenario: Mode allow
+
+- **WHEN** `router.permissionMode` is `allow`
+- **THEN** the request is granted at once and no prompt is posted
+
+### Requirement: The permission mode covers dedicated event sessions
+
+A session that a bridge process keeps for MCP events that name no session (see `mcp-event-subscriptions`) is bound to no chat. `router.permissionMode` `allow` and `deny` SHALL resolve the permission requests of such a session, and of subagent sessions under it, at once, as for a bound session. Under `ask` and an unset mode they SHALL follow the process's own prompt surface, and no prompt SHALL be posted to any chat.
+
+#### Scenario: Mode allow
+
+- **WHEN** a turn in a dedicated session reaches a tool whose permission is `ask` and `router.permissionMode` is `allow`
+- **THEN** the call runs without a prompt
+
+#### Scenario: Mode deny
+
+- **WHEN** `router.permissionMode` is `deny`
+- **THEN** the call is denied at once
+
+#### Scenario: Mode ask
+
+- **WHEN** `router.permissionMode` is `ask` and nobody answers the request on the process's own prompt surface for 5 minutes
+- **THEN** the tool call fails with an error saying so, no chat received a prompt, and the turn goes on
+
+#### Scenario: Agent rule denies
+
+- **WHEN** `router.permissionMode` is `allow` and the dedicated session's agent has a `permission` rule that denies the call
+- **THEN** the call is denied
+
 ### Requirement: Prompts of a wake turn do not wait for ever
 
-A permission request in a wake turn SHALL be resolved by `router.permissionMode` as for any run on a bridge-owned session; where that leaves it to a person, it SHALL be denied when nobody answers within 5 minutes. A `question` call in a wake turn SHALL NOT be posted to the chat: it SHALL be answered with a hint that the question may be written as the reply.
+A permission request in a wake turn SHALL be resolved by `router.permissionMode` as for any run on a bridge-owned session: at once under `allow` and `deny`, by the prompt in the chat under `ask`, and by the process's own prompt surface when the mode is unset. Where a person has to answer, it SHALL be denied when nobody answers within 5 minutes. A `question` call in a wake turn SHALL NOT be posted to the chat: it SHALL be answered with a hint that the question may be written as the reply.
 
 #### Scenario: Permission mode allow
 
 - **WHEN** a wake turn reaches a tool whose permission is `ask` and `router.permissionMode` is `allow`
 - **THEN** the call runs without a prompt
 
-#### Scenario: Permission left to a person
+#### Scenario: Asked in the chat
 
-- **WHEN** `router.permissionMode` is `ask` and nobody answers the request for 5 minutes
-- **THEN** the tool call fails with an error saying so and the wake turn goes on
+- **WHEN** `router.permissionMode` is `ask` and a wake turn reaches a tool whose permission is `ask`
+- **THEN** the bound peers get the permission prompt, and the call runs after a peer allowed it
+
+#### Scenario: Nobody answers
+
+- **WHEN** `router.permissionMode` is `ask` and nobody answers the prompt for 5 minutes
+- **THEN** the tool call fails with an error saying so, the prompt is closed with a line saying that it expired, and the wake turn goes on
+
+#### Scenario: Mode unset
+
+- **WHEN** `router.permissionMode` is unset and nobody answers the request on the process's own prompt surface for 5 minutes
+- **THEN** the tool call fails with an error saying so and no prompt was posted to the chat
 
 #### Scenario: Question
 

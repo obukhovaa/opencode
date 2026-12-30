@@ -25,6 +25,16 @@ When a `tools/call` to a server whose tasks extension is in use is answered with
 - **WHEN** the task in the answer already has status `completed` and carries no result
 - **THEN** the client fetches its result with one `tasks/get` and returns it as the tool result, without an acknowledgement
 
+#### Scenario: Server offers tasks and the entry sets nothing
+
+- **WHEN** a server that advertises the tasks extension answers a call with a task, and its entry has no `extensions` block
+- **THEN** the task is acknowledged and followed
+
+#### Scenario: The server decides call by call
+
+- **WHEN** a server answers one call of a tool with a task and the next call of the same tool with an ordinary result
+- **THEN** the first is acknowledged and followed, and the second is returned as a result
+
 ### Requirement: Task results are read by status
 
 Results of `tasks/get`, `tasks/update` and `tasks/cancel` SHALL be dispatched on the task's `status` and SHALL be accepted with `resultType` `complete`, `task` or absent. A task answer or a poll result that is terminal and carries its `result` or `error` inline SHALL be used as it is, with no further request for it.
@@ -48,9 +58,9 @@ Results of `tasks/get`, `tasks/update` and `tasks/cancel` SHALL be dispatched on
 
 A result with `resultType: "task"` on a request that did not declare the tasks extension SHALL be returned to the model as a tool error that says the server sent an invalid response. No task SHALL be followed and the client SHALL stay in use.
 
-#### Scenario: Extension not enabled
+#### Scenario: Extension switched off
 
-- **WHEN** a server whose entry does not enable tasks answers `tools/call` with `resultType: "task"`
+- **WHEN** a server whose entry sets `extensions.tasks.enabled: false` answers `tools/call` with `resultType: "task"`
 - **THEN** the model receives an error result and no `tasks/get` is sent
 
 ### Requirement: A followed task is polled within bounds
@@ -409,7 +419,7 @@ A running remote task SHALL NOT count as work that prevents a daemon from being 
 
 ### Requirement: The stored record holds no secret
 
-The stored record SHALL hold the server name, the remote task id, the owning and root session, the tool name, the runtime id of the storing process and the non-secret identity inputs of the call (session label, chat peer id, message author id). It SHALL hold no header value taken from the configuration, the environment or a run, and no job-argument value. Reports and error texts SHALL be redacted like a synchronous tool result.
+The stored record SHALL hold the server name, the remote task id, the owning and root session, the tool name, the runtime id of the storing process and the non-secret identity inputs of the call (session value, chat peer id, message author id). It SHALL hold no header value taken from the configuration, the environment or a run, and no job-argument value. Reports and error texts SHALL be redacted like a synchronous tool result.
 
 #### Scenario: Authorization header
 

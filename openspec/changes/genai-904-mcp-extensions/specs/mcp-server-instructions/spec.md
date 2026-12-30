@@ -105,11 +105,26 @@ Server instructions SHALL NOT be placed in the system prompt or in any tool defi
 - **WHEN** the reminder is written in a session bound to a chat peer
 - **THEN** nothing is posted to the chat for it
 
-### Requirement: Instructions can be hidden per server
+### Requirement: Instructions are shown by default and can be hidden per server and for all servers
 
-`mcpServers.<name>.instructions` SHALL accept a boolean, default `true`. With `false` the server's instructions SHALL NOT be shown to any session.
+A server's instructions SHALL be shown unless a switch hides them. `mcpServers.<name>.instructions` SHALL accept a boolean; with `false` that server's instructions SHALL NOT be shown to any session. The top-level key `mcp.instructions` SHALL accept a boolean, default `true`; with `false` the instructions of every server whose entry does not set `instructions` SHALL NOT be shown.
 
-#### Scenario: Hidden
+#### Scenario: Default
+
+- **WHEN** neither switch is set and a server returns instructions
+- **THEN** the reminder carries that server's instructions
+
+#### Scenario: Hidden for one server
 
 - **WHEN** a server entry sets `instructions: false`
 - **THEN** no reminder mentions that server
+
+#### Scenario: Hidden for all servers
+
+- **WHEN** the configuration sets `mcp.instructions: false` and no entry sets `instructions`
+- **THEN** no reminder is written for any server
+
+#### Scenario: Entry shows its own
+
+- **WHEN** the configuration sets `mcp.instructions: false` and one entry sets `instructions: true`
+- **THEN** the reminder carries that server's instructions and no other

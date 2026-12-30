@@ -2,17 +2,17 @@
 
 ## Purpose
 
-Lets an MCP server tell OpenCode sessions apart: a server entry can ask for one connection identity per root session and receive a stable, per-session label in a request header, so that a server which registers or addresses clients can address one session.
+Lets an MCP server tell OpenCode sessions apart: a server entry can ask for one connection identity per root session and receive a stable value for that session in a request header that the deployment names, so that a server which keeps state per session can tell which session a request belongs to, and can name that session in what it sends back.
 
 ## ADDED Requirements
 
 ### Requirement: A server entry can ask for a session identity
 
-`mcpServers.<name>.sessionIdentity` SHALL accept `header` (required) and `value` (default `${agent}-${session.short}`) on `sse` and `http` servers. It SHALL be refused at load on a `stdio` server, when `header` is `Authorization`, an `Mcp-`-prefixed or protocol header, or the server's `peerHeader`, `peerAuthorHeader` or a `flowArgHeaders` name, and when `value` holds a token other than `${agent}`, `${session.short}` and `${session.id}`.
+`mcpServers.<name>.sessionIdentity` SHALL accept `header` (required) and `value` (default `${session.short}`) on `sse` and `http` servers. It SHALL be refused at load on a `stdio` server, when `header` is `Authorization`, an `Mcp-`-prefixed or protocol header, or the server's `peerHeader`, `peerAuthorHeader` or a `flowArgHeaders` name, when `value` holds a token other than `${agent}`, `${session.short}` and `${session.id}`, and when it holds neither of the two session tokens.
 
 #### Scenario: Valid entry
 
-- **WHEN** an `http` server declares `sessionIdentity: {"header": "X-Session-Label"}`
+- **WHEN** an `http` server declares `sessionIdentity: {"header": "X-Session-Id"}`
 - **THEN** the configuration loads and the default value template applies
 
 #### Scenario: Stdio server
@@ -25,57 +25,76 @@ Lets an MCP server tell OpenCode sessions apart: a server entry can ask for one 
 - **WHEN** `header` is `Authorization`
 - **THEN** loading fails
 
-### Requirement: The label is fixed per root session
+#### Scenario: Value that names no session
 
-The label SHALL be rendered once per server and root session, when a run under that root first needs the server, and SHALL be stored and reused for every later run, after a restart and after the session's agent changes. `${agent}` is the agent recorded for the root session at that moment, or the agent of the run that needs the label when the root session records none. `${session.id}` is the root session id and `${session.short}` the first eight hexadecimal characters of its SHA-256.
+- **WHEN** `value` is `${agent}` or a fixed string
+- **THEN** loading fails with an error saying that the value must hold `${session.short}` or `${session.id}`
+
+### Requirement: The session value is fixed per root session
+
+The session value SHALL be rendered once per server and root session, when a run under that root first needs the server, and SHALL be stored and reused for every later run, after a restart and after the session's agent changes. `${session.id}` is the root session id and `${session.short}` the first eight hexadecimal characters of its SHA-256. `${agent}` is the agent recorded for the root session at that moment, or the agent of the run that needs the value when the root session records none.
 
 #### Scenario: Same session, later run
 
 - **WHEN** a session calls the server in two runs separated by a restart
-- **THEN** both calls carry the same label
+- **THEN** both calls carry the same session value
 
 #### Scenario: Two sessions of one agent
 
-- **WHEN** two root sessions of agent `assistant` call the server
-- **THEN** their labels start with `assistant-` and differ
+- **WHEN** two root sessions of agent `assistant` call a server whose template is `${agent}-${session.short}`
+- **THEN** their values start with `assistant-` and differ
 
 #### Scenario: Subagent is the first to need the server
 
-- **WHEN** a root session runs under `coder` and its subagent, running under `explorer`, makes the first call to the server
-- **THEN** the label starts with `coder-`
+- **WHEN** a root session runs under `coder`, its subagent, running under `explorer`, makes the first call to the server, and the template holds `${agent}`
+- **THEN** the value holds `coder`
 
 #### Scenario: Flow run
 
 - **WHEN** three steps of one flow run, under different agents, call the server
-- **THEN** all three carry the label rendered for the first of them
+- **THEN** all three carry the value rendered for the first of them
 
 #### Scenario: Flow started at a later step
 
 - **WHEN** a flow is started at its third step, so that no session exists under the flow's root session id
-- **THEN** the label is rendered from that step's agent, stored, and carried by the later steps
+- **THEN** the value is rendered for that root session id, stored, and carried by the later steps
+
+### Requirement: A session value names one session
+
+Two root sessions of one project SHALL never hold the same session value for a server, because an event that carries the value is routed by it. When the rendered value is already held by another root session, `${session.short}` SHALL be lengthened by two characters of the same digest at a time until the value is unique. The stored record SHALL also hold the runtime id of the process that last sent the value.
+
+#### Scenario: Short forms collide
+
+- **WHEN** the first eight digest characters of a new root session equal those of a root session that already holds a value for the server
+- **THEN** the new session's value uses ten characters, and each of the two values still finds its own session
+
+#### Scenario: Lookup by value
+
+- **WHEN** an event subscription's event carries a stored session value
+- **THEN** the runtime finds the one root session that holds it for that server
 
 ### Requirement: Subagent sessions use their root session's identity
 
-A request made for a session that has a parent SHALL carry the label of its root session and use the root session's connection identity.
+A request made for a session that has a parent SHALL carry the session value of its root session and use the root session's connection identity.
 
 #### Scenario: Nested subagent
 
 - **WHEN** a subagent of a subagent calls the server
-- **THEN** the request carries the same label as the root session's own calls
+- **THEN** the request carries the same session value as the root session's own calls
 
-### Requirement: The label is sent on every request made for a session
+### Requirement: The session value is sent on every request made for a session
 
-The label header SHALL be sent on tool calls, task follow-up requests, event subscription requests, and skill and resource requests made for a session, replacing a static header of the same name in any letter case. Discovery requests, which belong to no session, SHALL carry no session's label: they SHALL carry the entry's static header of that name when one is configured, and no such header otherwise.
+The header SHALL be sent on tool calls, task follow-up requests, and skill and resource requests made for a session, replacing a static header of the same name in any letter case. Requests that belong to no session — discovery, and every request of an event subscriber — SHALL carry no session's value: they SHALL carry the entry's static header of that name when one is configured, and no such header otherwise.
 
 #### Scenario: Task follow-up
 
-- **WHEN** a call that carried label `assistant-1a2b3c4d` is answered with a task
-- **THEN** every `tasks/get` for it carries the same label
+- **WHEN** a call that carried the session value `1a2b3c4d` is answered with a task
+- **THEN** every `tasks/get` for it carries the same value
 
 #### Scenario: Skill requests
 
 - **WHEN** a session loads a served skill and reads one of its files
-- **THEN** the `skills/get` and `resources/read` requests carry that session's label
+- **THEN** the `skills/get` and `resources/read` requests carry that session's value
 
 #### Scenario: Discovery without a static value
 
@@ -84,38 +103,48 @@ The label header SHALL be sent on tool calls, task follow-up requests, event sub
 
 #### Scenario: Discovery with a static value
 
-- **GIVEN** a server that refuses every request without the label header, and an entry whose `headers` set that header to `discovery`
+- **GIVEN** a server that refuses every request without the header, and an entry whose `headers` set that header to `discovery`
 - **WHEN** the server's tools, event types and skills are listed
-- **THEN** each discovery request carries `discovery` under that header and succeeds, and a session's calls carry that session's label instead
+- **THEN** each discovery request carries `discovery` under that header and succeeds, and a session's calls carry that session's value instead
+
+#### Scenario: Event subscription
+
+- **WHEN** a process holds an event subscription on the server and two of its sessions have called the server
+- **THEN** the `events/stream` or `events/poll` requests carry neither session's value
 
 ### Requirement: Each root session has its own connection identity
 
-On a server with a session identity, requests of different root sessions SHALL NOT share a client, and a long-lived stream opened for one root session SHALL never carry another session's requests.
+On a server with a session identity, requests of different root sessions SHALL NOT share a client, and a request that belongs to no session SHALL NOT be sent on a client connected under a session's value.
 
 #### Scenario: Two sessions
 
 - **WHEN** two root sessions call the same server
-- **THEN** each call is sent on a client connected with its own session's label
+- **THEN** each call is sent on a client connected with its own session's value
 
-### Requirement: The label never comes from the model and is never sent malformed
+#### Scenario: Event stream
 
-The label SHALL be built only from the configured template and the runtime's own session and agent ids. When the rendered label is empty or is not a valid header value, the request SHALL fail with a tool error that names the server's `sessionIdentity` setting, and SHALL NOT be sent without the header.
+- **WHEN** an event stream is open while a session calls the server
+- **THEN** the stream runs on a client connected without a session value
 
-#### Scenario: Unusable label
+### Requirement: The session value never comes from the model and is never sent malformed
 
-- **WHEN** the rendered label contains a control character
+The session value SHALL be built only from the configured template and the runtime's own session and agent ids. When the rendered value is empty or is not a valid header value, the request SHALL fail with a tool error that names the server's `sessionIdentity` setting, and SHALL NOT be sent without the header.
+
+#### Scenario: Unusable value
+
+- **WHEN** the rendered value contains a control character
 - **THEN** the call returns a tool error and the server receives nothing
 
-### Requirement: A session's label ends with the session
+### Requirement: A session value ends with the session
 
-Deleting a root session SHALL remove its stored labels and retire the clients connected under them. A session that replaces another in a chat conversation SHALL get a label of its own; the replaced session keeps its label for as long as it exists.
+Deleting a root session SHALL remove its stored session values and retire the clients connected under them. A session that replaces another in a chat conversation SHALL get a value of its own; the replaced session keeps its value for as long as it exists.
 
 #### Scenario: Session deleted
 
-- **WHEN** a root session with a stored label is deleted
-- **THEN** the label record is gone and its client is closed once no request uses it
+- **WHEN** a root session with a stored session value is deleted
+- **THEN** the record is gone and its client is closed once no request uses it
 
 #### Scenario: Chat reset
 
 - **WHEN** a chat peer sends `/reset` and then a message, which starts a fresh session
-- **THEN** the fresh session's calls carry a label that differs from the replaced session's
+- **THEN** the fresh session's calls carry a value that differs from the replaced session's
