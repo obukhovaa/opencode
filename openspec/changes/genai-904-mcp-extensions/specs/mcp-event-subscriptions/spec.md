@@ -377,7 +377,7 @@ A configured subscription SHALL have one subscriber per process, with one cursor
 
 #### Scenario: Daemon that has run nothing yet
 
-- **WHEN** a daemon-mode process with a runtime id starts, discovery of the server completes, the agent that would receive its events holds a tool of the server, and an event is emitted before any session ran
+- **WHEN** a daemon-mode process with a runtime id starts, discovery of the server completes, the agent that would receive its events qualifies, and an event is emitted before any session ran
 - **THEN** the event is received and delivered to its target
 
 #### Scenario: Headless prompt
@@ -392,36 +392,46 @@ A configured subscription SHALL have one subscriber per process, with one cursor
 
 ### Requirement: A long-lived process subscribes only where an agent can use the server
 
-A daemon-mode process, and the long-lived process that holds the follower lock, SHALL run a subscriber only while an agent that can be its default target qualifies: the dedicated agent under `dedicated`, any primary agent of the process under `recent`. Otherwise it SHALL send no `events/poll` and no `events/stream`, and the subscription SHALL be `inactive` with that reason. The rule SHALL be evaluated again whenever a toolset of the process changes.
+A daemon-mode process, and the long-lived process that holds the follower lock, SHALL run a subscriber only while an agent that can be its default target qualifies: the dedicated agent under `dedicated`, any primary agent of the process under `recent`. Otherwise it SHALL send no `events/poll` and no `events/stream`, and the subscription SHALL be `inactive` with a reason that names the condition that failed. The rule SHALL be evaluated again when a tool policy or toolset of the process changes.
 
-#### Scenario: Dedicated agent without a tool of the server
+#### Scenario: Dedicated agent whose policy disables the server's tools
 
-- **WHEN** a chat daemon declares a subscription whose default target is `dedicated`, and the agent of its dedicated sessions holds no tool of the server
-- **THEN** the server receives no `events/poll` and no `events/stream` from the process, and the subscription is `inactive` with the reason that no agent that could receive its events holds a tool of the server
+- **WHEN** a chat daemon declares a subscription whose default target is `dedicated`, and the tool policy of the agent of its dedicated sessions disables the server's tools entirely
+- **THEN** the server receives no `events/poll` and no `events/stream` from the process, and the subscription is `inactive` with the reason that no agent that can receive its events qualifies, which names that agent and its tool policy
 
-#### Scenario: Agent holds a tool
+#### Scenario: Dedicated agent holds a tool and is not listed in `agents`
 
-- **WHEN** the same daemon's dedicated agent holds one tool of the server
+- **WHEN** a chat daemon's subscription gives `agents: ["assistant"]`, and its dedicated sessions run under `coder`, which holds a tool of the server
+- **THEN** the server receives no `events/poll` and no `events/stream` from the process, and the subscription is `inactive` with a reason that names `agents` and the agent `coder`
+
+#### Scenario: Agent qualifies
+
+- **WHEN** a chat daemon's subscription gives `agents: ["assistant"]`, its dedicated sessions run under `assistant`, and that agent's tool policy does not disable the server's tools
 - **THEN** the subscription is opened when discovery of the server completes
 
-#### Scenario: Agent comes to hold a tool
+#### Scenario: Agent is granted a tool that the server does not list yet
 
-- **WHEN** the server starts to list a tool that the dedicated agent's tool rules enable, and the changed list has reached that agent's toolset
+- **WHEN** the tool policy of a chat daemon's dedicated agent disables the server's tools except `send`, which it enables by name, and the server lists the process no `send`
+- **THEN** the subscription is opened when discovery of the server completes, although the agent holds no tool of the server
+
+#### Scenario: Agent comes to qualify
+
+- **WHEN** the tools of the server are enabled for the dedicated agent in the MCP view while its subscription is `inactive` because of that agent's tool policy
 - **THEN** the subscription is opened, with no restart of the process
 
-#### Scenario: Agent holds no tool any more
+#### Scenario: Agent qualifies no more
 
 - **WHEN** the tools of the server are disabled for the dedicated agent in the MCP view while the subscriber runs
 - **THEN** the subscriber stops, its stored cursor is kept, and the subscription is `inactive` with the reason
 
 #### Scenario: One primary agent qualifies
 
-- **WHEN** a server without a bridge has two primary agents, one of which holds a tool of the server, and the subscription's default target is `recent`
+- **WHEN** a server without a bridge has two primary agents, the tool policy of one of which disables the server's tools, and the subscription's default target is `recent`
 - **THEN** the subscription is opened
 
 ### Requirement: Only an agent that may use the server qualifies as a default receiver
 
-An agent SHALL qualify for a subscription when at least one tool of the server is in its toolset and, when `agents` is given, it is listed there. On a server that offers no tools only an agent that `agents` lists SHALL qualify. A default target and a receiving flow step SHALL have an agent that qualifies when the delivery is made. The rule SHALL NOT keep an event from the session the event names, and a run on a subagent session SHALL never receive an event.
+An agent SHALL qualify for a subscription when `agents` lists it, where that list is given, and its tool policy does not disable the server's tools entirely. The policy SHALL be judged on the names it enables, listed yet or not: an agent need not hold a tool. A default target and a receiving flow step SHALL have an agent that qualifies when the delivery is made. The rule SHALL NOT keep an event from the session the event names, and a run on a subagent session SHALL never receive an event.
 
 #### Scenario: Agent not listed
 
@@ -430,17 +440,27 @@ An agent SHALL qualify for a subscription when at least one tool of the server i
 
 #### Scenario: Server without tools
 
-- **WHEN** a server offers events and no tools, a subscription gives no `agents`, and its default target is `recent`
-- **THEN** no subscriber is started and the subscription is `inactive` with the reason that `agents` is needed
+- **WHEN** a server offers events and no tools, a subscription gives no `agents`, its default target is `recent`, and the primary agent of a long-lived process has no tool rule
+- **THEN** the agent qualifies, and the subscription is opened when discovery of the server completes
+
+#### Scenario: Allow-list that does not name the server
+
+- **WHEN** an agent gates its tools with `allowTools`, and no entry of that list can name a tool of the server
+- **THEN** the agent does not qualify, also where `agents` lists it
+
+#### Scenario: Flow step that denies the server's tools
+
+- **WHEN** a flow step's `denyTools` matches every tool of the server, and the step's agent is allowed them
+- **THEN** the step's run does not qualify: it starts no subscriber and receives no event
 
 #### Scenario: Agent switched in a chat
 
-- **WHEN** the session a person used last is switched to an agent that has no tool of the server, the default target is `recent`, and an event that names no session arrives
+- **WHEN** the session a person used last is switched to an agent whose tool policy disables the server's tools, the default target is `recent`, and an event that names no session arrives
 - **THEN** no turn starts on that session, and the event goes to the session used before it whose agent qualifies, or waits when there is none
 
 #### Scenario: Event that names the session
 
-- **WHEN** an event names a session whose agent was switched to one that has no tool of the server
+- **WHEN** an event names a session whose agent was switched to one whose tool policy disables the server's tools
 - **THEN** the event is delivered to that session all the same
 
 #### Scenario: Subagent
@@ -964,5 +984,5 @@ A stored subscriber SHALL be kept with its cursor under a scope: the runtime id 
 
 #### Scenario: No agent can use the server
 
-- **WHEN** no agent that could receive a subscription's events holds a tool of the server
-- **THEN** its state is `inactive` and the reason says so
+- **WHEN** no agent that can receive a subscription's events qualifies
+- **THEN** its state is `inactive`, and the reason says so and names the condition that failed: that `agents` does not list the agent, or that the agent's tool policy disables the server's tools

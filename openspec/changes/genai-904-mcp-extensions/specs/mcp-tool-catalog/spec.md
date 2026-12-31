@@ -61,12 +61,17 @@ A chat peer id, a message author id, a job-argument header and a session value S
 
 ### Requirement: A tool list is reused for the time its server allows
 
-A server's discovery result SHALL be reused for 30 minutes, or for the `ttlMs` of its `tools/list` result when that is shorter, and never for less than 5 minutes. A result without `ttlMs`, which is what a pre-2026 server sends, SHALL be reused for 30 minutes as before this change. The `cacheScope` of a result SHALL NOT change how it is reused.
+A server's discovery result SHALL be reused for 30 minutes, or for the `ttlMs` of its `tools/list` result when that is shorter, and never for less than 5 minutes. A result without `ttlMs`, which is what a pre-2026 server sends, SHALL be reused for 30 minutes as before this change. A toolset resolved after the reuse time of a result that named a `ttlMs` SHALL be built from a list fetched then, never from the expired one. The `cacheScope` of a result SHALL NOT change how it is reused.
 
 #### Scenario: Zero lifetime
 
 - **WHEN** a server's `tools/list` result carries `ttlMs: 0`, and toolsets are resolved 4 minutes and 6 minutes after the fetch
 - **THEN** the first resolution reuses the list and the second fetches it again
+
+#### Scenario: The first resolution after the reuse time
+
+- **WHEN** a server listed `lookup` with `ttlMs: 0`, now lists `lookup` and `send`, and a subagent's toolset is resolved 6 minutes after the fetch
+- **THEN** the server receives one `tools/list` before that toolset is built, and the subagent holds `send`
 
 #### Scenario: Pre-2026 server
 
@@ -104,8 +109,37 @@ In a long-lived process — the TUI, or a server process that is neither a flow 
 
 #### Scenario: Idle process
 
-- **WHEN** no turn starts and no toolset is resolved for two hours
+- **WHEN** no turn starts, no toolset is resolved and no subscription of the server is accepted for two hours
 - **THEN** the server receives no `tools/list` in that time
+
+### Requirement: A list found unchanged when a subscription is accepted is asked for again
+
+When a subscription of a server is accepted after a refusal and the discovery fetched then returns the tool list the process already held, the client SHALL fetch it again each time the list's reuse time has passed, without waiting for a turn, until a fetch returns another list, the subscription is refused again or stops, or 30 minutes have passed since the accepted open. A list that differs SHALL reach the agents as any changed list does.
+
+#### Scenario: Another replica answers the list
+
+- **WHEN** a subscription is accepted after a refusal, the `tools/list` that follows returns the list the agents hold, as from a replica of the server that has not learned of the grant, its result names `ttlMs: 0`, and no turn starts
+- **THEN** the server receives a second `tools/list` 5 minutes after the first
+
+#### Scenario: The list differs at the second fetch
+
+- **WHEN** the list fetched at the accepted open was unchanged, the `tools/list` sent one reuse time later returns `send` as well, and no run is in flight
+- **THEN** the agent's next turn holds `send`, and no further `tools/list` is sent because of the accepted open
+
+#### Scenario: The list differs at once
+
+- **WHEN** the `tools/list` that follows the accepted open already returns another list
+- **THEN** that list reaches the agents, and the accepted open causes no further `tools/list`
+
+#### Scenario: The list never differs
+
+- **WHEN** every `tools/list` after the accepted open returns the list the agents hold
+- **THEN** the last one that the accepted open caused is sent no later than 30 minutes after it, and from then on the list is asked for again only when a turn starts or a toolset is resolved after its reuse time
+
+#### Scenario: Refused again
+
+- **WHEN** the subscription is ended with `Forbidden` 7 minutes after the accepted open, while the list was still unchanged
+- **THEN** no further `tools/list` is sent because of that open, and the next accepted open starts the fetches again
 
 ### Requirement: A changed tool list reaches a running process's agents
 
