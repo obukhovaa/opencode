@@ -75,6 +75,11 @@ type QuestionRouter struct {
 	// messagesPosted holds, per session, the latest request IDs whose
 	// message was posted, so reprocessing a request never posts it twice.
 	messagesPosted map[string][]string
+	// heldNotices holds, per session, the notice inbounds that arrived
+	// while a question was open, oldest first. heldWatch marks a session
+	// whose held notices a watcher goroutine is waiting to deliver.
+	heldNotices map[string][]bridge.Inbound
+	heldWatch   map[string]bool
 
 	// inbox holds reviewer messages that arrived for an interactive flow
 	// session while no question was pending. dispatchInbound queues them
@@ -330,7 +335,10 @@ func (r *QuestionRouter) handleNewRequest(ctx context.Context, req question.Requ
 	// sessions); the rest stay queued for the agent loop to drain after the
 	// answer. Claim the just-registered pending entry in the SAME critical
 	// section so a racing live reply cannot double-consume the question.
-	bufferedItem, hasBuffered := r.boxLocked().PopFirst(req.SessionID)
+	// A notice is never an answer: it stays queued for the agent loop.
+	bufferedItem, hasBuffered := r.boxLocked().PopFirstWhere(req.SessionID, func(it inbox.Item) bool {
+		return itemInbound(it).Source != bridge.InboundSourceNotice
+	})
 	buffered, _ := bufferedItem.Meta.(bridge.Inbound)
 	if hasBuffered {
 		delete(r.pending, req.SessionID)
@@ -523,6 +531,9 @@ func (r *QuestionRouter) tryInteractiveSend(ctx context.Context, peer bridge.Pee
 // dispatcher as a regular prompt). Numeric replies map to choice indexes;
 // other text is treated as a custom answer if the question allows it.
 func (r *QuestionRouter) TryHandleQuestionReply(ctx context.Context, sessionID string, in bridge.Inbound) bool {
+	if in.Source == bridge.InboundSourceNotice {
+		return false
+	}
 	r.mu.Lock()
 	pending, ok := r.pending[sessionID]
 	if ok {
@@ -698,6 +709,10 @@ func (r *QuestionRouter) ClearSession(sessionID string) []inbox.Item {
 	defer r.mu.Unlock()
 	delete(r.pending, sessionID)
 	delete(r.messagesPosted, sessionID)
+	for _, in := range r.heldNotices[sessionID] {
+		in.ReleaseAttachments()
+	}
+	delete(r.heldNotices, sessionID)
 	if guard := r.sessionGuards[sessionID]; guard != nil {
 		guard.active = false
 		delete(r.sessionGuards, sessionID)

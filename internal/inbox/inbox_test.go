@@ -276,3 +276,18 @@ func TestBox_ConcurrentBatchesNeverInterleave(t *testing.T) {
 		}
 	}
 }
+
+func TestBox_PopFirstWhereSkipsNonMatchingKeepsOrder(t *testing.T) {
+	b := New(16)
+	b.Push("s", nil, Item{Text: "skip-1"}, Item{Text: "take"}, Item{Text: "skip-2"})
+	it, ok := b.PopFirstWhere("s", func(it Item) bool { return it.Text == "take" })
+	if !ok || it.Text != "take" {
+		t.Fatalf("popped %q ok=%v, want take", it.Text, ok)
+	}
+	if got := texts(b.DrainAll("s")); !reflect.DeepEqual(got, []string{"skip-1", "skip-2"}) {
+		t.Fatalf("left %v, want [skip-1 skip-2]", got)
+	}
+	if _, ok := b.PopFirstWhere("s", func(Item) bool { return true }); ok {
+		t.Fatal("popped from an empty queue")
+	}
+}

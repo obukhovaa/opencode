@@ -144,6 +144,27 @@ func (b *Box) PopFirst(sessionID string) (Item, bool) {
 	return it, true
 }
 
+// PopFirstWhere removes and returns the oldest item of the session's queue
+// that satisfies pred. The items before and after it keep their order.
+func (b *Box) PopFirstWhere(sessionID string, pred func(Item) bool) (Item, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q := b.queues[sessionID]
+	for i, it := range q {
+		if !pred(it) {
+			continue
+		}
+		rest := append(append([]Item(nil), q[:i]...), q[i+1:]...)
+		if len(rest) == 0 {
+			delete(b.queues, sessionID)
+		} else {
+			b.queues[sessionID] = rest
+		}
+		return it, true
+	}
+	return Item{}, false
+}
+
 // PushFront puts items back at the head of the session's queue, ahead of
 // anything pushed since they were popped, so a producer that pops an item
 // and cannot use it keeps the queue's order. When the queue would exceed

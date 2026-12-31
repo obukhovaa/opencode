@@ -438,9 +438,14 @@ func Header(now time.Time) string {
 	return "Heartbeat started at " + now.UTC().Format("15:04Z") + " and ran"
 }
 
-// FailureLine is posted when a beat's run ends with an error.
+// FailureLine is posted when a beat's run ends with an error. An empty reason
+// gives the line without one, for a peer that must not see the error.
 func FailureLine(now time.Time, reason string) string {
-	return "Heartbeat started at " + now.UTC().Format("15:04Z") + " and failed: " + reason
+	line := "Heartbeat started at " + now.UTC().Format("15:04Z") + " and failed"
+	if reason == "" {
+		return line + "."
+	}
+	return line + ": " + reason
 }
 
 // SkipNotice is posted once when scheduled beats start being skipped for

@@ -61,8 +61,8 @@ func TestQuestionGuard_HeldBackCallPostsNothingAndTextPrecedesQuestion(t *testin
 			if len(sends) != 2 {
 				t.Fatalf("sends = %q; want the reply text then the question", sendTexts(sends))
 			}
-			if sends[0].Text != "⌛ question\nYour setup is on step 3: configure the paywall." {
-				t.Errorf("first send = %q; want the reply text", sends[0].Text)
+			if chatText(sends[0]) != "⌛ question\nYour setup is on step 3: configure the paywall." {
+				t.Errorf("first send = %q; want the reply text", chatText(sends[0]))
 			}
 			if !strings.Contains(sends[1].Text, "Take you there?") {
 				t.Errorf("second send = %q; want the question", sends[1].Text)

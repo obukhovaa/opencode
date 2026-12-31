@@ -525,6 +525,30 @@ func TestSendProgressCurrentToolDescription(t *testing.T) {
 	}
 }
 
+// After a failure the frame says that a call failed, never the tool's own
+// error text.
+func TestSendProgressHidesFailureReason(t *testing.T) {
+	t.Parallel()
+	const rawError = "cat /srv/data/list.txt: permission denied"
+	for _, reason := range []string{rawError, ""} {
+		relay, srv := newCapturingRelay(t, 0)
+		a := newTestAdapter(t, srv)
+		if err := a.SendProgress(context.Background(), testPeer(), bridge.RunProgress{
+			Status: bridge.RunProgressRunning, ToolsDone: 1, Failed: 1,
+			LastFailedTool: "bash", LastFailureReason: reason,
+		}); err != nil {
+			t.Fatalf("SendProgress: %v", err)
+		}
+		got, _ := relay.last()["progress"].(map[string]any)
+		if got["lastFailedTool"] != "bash" || got["lastFailureReason"] != "tool call failed" || got["failed"] != float64(1) {
+			t.Errorf("reason %q: progress = %v; want the failed tool with the fixed reason", reason, got)
+		}
+		if raw := string(relay.rawBodies[0]); strings.Contains(raw, "permission denied") {
+			t.Errorf("frame carries the raw error: %s", raw)
+		}
+	}
+}
+
 // A rejected progress frame is a failed send, recorded like any other.
 func TestSendProgressNon202IsError(t *testing.T) {
 	t.Parallel()
@@ -735,5 +759,56 @@ func TestSendUndeliveredFrameShape(t *testing.T) {
 	u = relay.last()["undelivered"].(map[string]any)
 	if ids, ok := u["messageIds"].([]any); !ok || len(ids) != 0 {
 		t.Fatalf("missing empty ids: %v", u)
+	}
+}
+
+// The tool names of an intermediate message stay out of the relay frame:
+// not in text, and not under any other key.
+func TestSendLeavesOutToolHeader(t *testing.T) {
+	t.Parallel()
+	const toolName = "records_lookup"
+	tests := []struct {
+		name     string
+		out      bridge.Outbound
+		wantText any
+	}{
+		{
+			name:     "text",
+			out:      bridge.Outbound{Text: "Let me check that."},
+			wantText: "Let me check that.",
+		},
+		{
+			name:     "attachment without text",
+			out:      bridge.Outbound{Attachments: []bridge.Attachment{{FileName: "report.pdf", MimeType: "application/pdf", Content: []byte("x")}}},
+			wantText: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			relay, srv := newCapturingRelay(t, 0)
+			a := newTestAdapter(t, srv)
+
+			out := tt.out
+			out.Peer = testPeer()
+			out.ToolHeader = "⌛ " + toolName
+			if res := a.Send(context.Background(), out); !res.Delivered || res.Err != nil {
+				t.Fatalf("Send result = %+v", res)
+			}
+
+			body := relay.last()
+			if body["kind"] != "message" {
+				t.Errorf("kind = %v, want message", body["kind"])
+			}
+			if body["text"] != tt.wantText {
+				t.Errorf("text = %v, want %v", body["text"], tt.wantText)
+			}
+			relay.mu.Lock()
+			raw := string(relay.rawBodies[0])
+			relay.mu.Unlock()
+			if strings.Contains(raw, toolName) || strings.Contains(raw, "⌛") {
+				t.Errorf("relay frame carries the tool header: %s", raw)
+			}
+		})
 	}
 }

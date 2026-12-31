@@ -530,10 +530,10 @@ The bridge's per-session tool-update indicator emission path SHALL skip any `Par
 
 During a bridge-dispatched run, the bridge SHALL relay to every peer bound to the
 session the text of each assistant message that ended in `tool_use`, not only the
-run's terminal message. The relayed message SHALL start with a header line
-`⌛ <tool names>`, listing the message's tool calls in call order with duplicate names
-kept, followed by a newline and the message text. `FILE:` tokens SHALL be handled as
-they are for the terminal reply.
+run's terminal message. Chat platforms SHALL show a header line `⌛ <tool names>` above
+the text, listing the message's tool calls in call order with duplicate names kept. The
+`external` channel SHALL get the text without the header. `FILE:` tokens SHALL be handled
+as they are for the terminal reply.
 
 #### Scenario: Text before a tool call
 
@@ -564,6 +564,9 @@ One intermediate post SHALL be bounded to 10 seconds, or 60 seconds when it carr
 attachments, so a chat API that does not answer cannot stall the session's tool
 updates.
 
+The bridge SHALL hand the header to the adapter in a field of its own, separate from the
+message text, and each chat adapter SHALL put it above the text itself.
+
 This relay SHALL run at every tool-update verbosity, including with tool updates
 disabled. It SHALL NOT change how tool calls, tool results or the progress card are
 rendered.
@@ -577,6 +580,11 @@ rendered.
 
 - **WHEN** the message calls `bash` and then `question`
 - **THEN** the header reads `⌛ bash, question`
+
+#### Scenario: External channel gets no tool names
+
+- **WHEN** an assistant message with text ends in `tool_use` with one `bash` call and the session is bound to a Slack peer and an `external` peer
+- **THEN** the Slack peer gets `⌛ bash` followed by the text, and the `external` peer gets a `message` frame whose `text` is the agent's text alone
 
 #### Scenario: No text
 
@@ -869,7 +877,7 @@ A tool failure no earlier update has delivered SHALL reach it once as the failur
 - **WHEN** two of the run's tool calls fail between two progress updates, and the relay accepts the next update
 - **THEN** the relay receives one `progress` frame with `failed` counting both and the last failure's tool and reason, and no text frame; a text-only peer bound to the same session receives both failure lines
 
-#### Scenario: Rejected progress falls back to the failure line
+#### Scenario: Rejected progress is carried by the next update
 
 - **WHEN** the relay rejects the progress update that carries a new failure
 - **THEN** the relay receives one text frame carrying `✗ <tool>#<id> · <reason>` for it

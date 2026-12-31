@@ -136,9 +136,11 @@ func (d *sessionDispatch) postIntermediateText(ctx context.Context, g *runTextGu
 	d.sendIntermediateText(ctx, msg)
 }
 
-// sendIntermediateText posts msg's text under its "⌛ <tools>" header,
-// bounded by intermediateSendTimeout (intermediateUploadTimeout when it
-// carries attachments). The caller holds the message's claim.
+// sendIntermediateText posts msg's text with its "⌛ <tools>" header in
+// Outbound.ToolHeader, which chat adapters show above the text and the
+// external adapter leaves out. The send is bounded by
+// intermediateSendTimeout (intermediateUploadTimeout when it carries
+// attachments). The caller holds the message's claim.
 func (d *sessionDispatch) sendIntermediateText(ctx context.Context, msg message.Message) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -160,7 +162,8 @@ func (d *sessionDispatch) sendIntermediateText(ctx context.Context, msg message.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out := bridge.Outbound{
-		Text:        intermediateTextHeader(msg.ToolCalls()) + "\n" + clean,
+		ToolHeader:  intermediateTextHeader(msg.ToolCalls()),
+		Text:        clean,
 		Attachments: atts,
 	}
 	results, err := d.svc.SendBySessionID(ctx, d.sessionID, out)
