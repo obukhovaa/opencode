@@ -67,6 +67,11 @@ The `skill` tool's `<available_skills>` block SHALL list each served skill the a
 - **WHEN** an agent may load `tracker:guide`
 - **THEN** its entry carries the name `tracker:guide`, the description from the listing's frontmatter and the origin `tracker`
 
+#### Scenario: Server whose tools the agent's policy disables
+
+- **WHEN** the server `tracker` serves `tracker:guide`, one agent's `tools` map holds the rule `"tracker*": false` and enables no tool of that server by name, and another agent's map holds the same rule next to `"tracker_send": true`
+- **THEN** `tracker:guide` is not listed for the first agent and is listed for the second, whether or not the server lists `send` to the process yet
+
 #### Scenario: Listing budget
 
 - **WHEN** `maxListingChars` cannot hold every entry
@@ -79,16 +84,27 @@ The `skill` tool's `<available_skills>` block SHALL list each served skill the a
 
 ### Requirement: The served listing does not change between requests
 
-The served entries of an agent's `skill` tool description SHALL be fixed when that agent's toolset is resolved, and SHALL change only when the toolset is rebuilt after a server reconnect, a tool-policy change, a configuration change or a changed tool list of that server (see `mcp-tool-catalog`). Rebuilding one server's part SHALL change only that server's entries. For unchanged servers the description SHALL be byte-identical across requests and across agents built from the same catalog.
+The served entries of a `skill` tool description SHALL be fixed when the toolset that holds the tool is resolved, and SHALL change for a session only when its toolset is rebuilt after a server reconnect, a tool-policy change or a configuration change. Rebuilding one server's part SHALL change only that server's entries. For unchanged servers the description SHALL be byte-identical across requests and across agents built from the same catalog.
 
 #### Scenario: Server changes its listing mid-session
 
+**Background for all scenarios in this requirement**
+
+A changed tool list of a server (see `mcp-tool-catalog`) SHALL bind that server's entries anew only in the toolset of the sessions that start afterwards. A session that was open SHALL keep its description.
+
+**Example**
+
 - **WHEN** a server starts serving another skill while a session is running, and its tool list stays the same
-- **THEN** the `skill` tool description of that session's agent is unchanged until the server is reconnected
+- **THEN** the `skill` tool description of that session is unchanged until the server is reconnected
+
+#### Scenario: Tool list and skill listing change together
+
+- **WHEN** a server starts to list another tool and to serve another skill, the list is fetched again, and one session was open before the fetch and another starts after it
+- **THEN** the `skill` tool description of the session that was open is byte-identical to the one of its last request, and the description of the new session lists the new skill
 
 #### Scenario: Stable bytes
 
-- **WHEN** the same agent sends two requests ten minutes apart
+- **WHEN** the same session sends two requests ten minutes apart
 - **THEN** the `skill` tool description is byte-identical in both
 
 #### Scenario: One of two servers reconnected

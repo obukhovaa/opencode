@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Says whose tool list an agent is given and how long that list is kept: a server's discovery result — its tools and, where the extensions are in use, its event types, its skill listing and its instructions — is fetched under the credentials of the process or of the flow run that uses it, is reused for the time the server allows, and reaches a running process again when it changed.
+Says whose tool list an agent is given, how long that list is kept and which sessions get a list that changed: a server's discovery result — its tools and, where the extensions are in use, its event types, its skill listing and its instructions — is fetched under the credentials of the process or of the flow run that uses it, is reused for the time the server allows, and is asked for again by a process that keeps running. A list that changed is used by the sessions that start after it, and a session that is open keeps the toolset it started with.
 
 ## ADDED Requirements
 
@@ -109,71 +109,187 @@ In a long-lived process — the TUI, or a server process that is neither a flow 
 
 #### Scenario: Idle process
 
-- **WHEN** no turn starts, no toolset is resolved and no subscription of the server is accepted for two hours
+- **WHEN** for two hours no turn starts and no toolset is resolved, and no subscription of the server was accepted in that time or in the 30 minutes before it
 - **THEN** the server receives no `tools/list` in that time
+
+### Requirement: The tool list is fetched when a subscription is accepted, before its events are delivered
+
+When an open of a subscription is accepted after a refusal, the client SHALL fetch the server's discovery again at once, whatever the list's reuse time. The subscriber SHALL hand no event on for delivery until that fetch has ended, with a list or with an error, within the bound of one fetch, and SHALL go on reading meanwhile.
+
+#### Scenario: Open after a refusal
+
+**Background for all scenarios in this requirement**
+
+In a long-lived process — the TUI, or a server process that is neither a flow process nor a pool process — the first accepted open of a subscriber since the process started SHALL start the same fetch, whether or not a refusal came before. A reopen of a stream or of a poll loop that broke, with no refusal in between, SHALL start no such fetch.
+
+**Example**
+
+- **WHEN** a subscription's open is answered with `Forbidden` and the next open is accepted, 2 minutes after the last fetch of a list whose result named `ttlMs` of ten minutes
+- **THEN** the server receives one `tools/list` after the accepted open
+
+#### Scenario: First open since the process started
+
+- **WHEN** a daemon starts, its discovery of a server returns `lookup`, the first open of its subscription is accepted, and the server lists `lookup` and `send` from then on, as when the discovery was answered by a replica that had not learned of a grant
+- **THEN** the server receives one `tools/list` after the accepted open, and the dedicated session that the first event starts holds `send`
+
+#### Scenario: Event before the fetch has ended
+
+- **WHEN** the server emits an event right after it accepted the open, while the `tools/list` that the open started is not answered yet
+- **THEN** the event is delivered only after that answer, and the session it starts holds the tools of the list fetched then
+
+#### Scenario: Fetch fails
+
+- **WHEN** the `tools/list` that follows the accepted open is answered with an error, or not at all within the bound of one fetch
+- **THEN** the events are delivered no later than that bound after the open, and a session they start holds the tools the process had
+
+#### Scenario: Stream reopened
+
+- **WHEN** the stream of an accepted subscription breaks and is opened again from its cursor, with no refusal in between
+- **THEN** no `tools/list` is sent because of that open, and no delivery waits for one
+
+#### Scenario: Flow process
+
+- **WHEN** the subscriber of a flow run in a flow process has its first open accepted with no refusal before it
+- **THEN** no `tools/list` is sent because of that open
 
 ### Requirement: A list found unchanged when a subscription is accepted is asked for again
 
-When a subscription of a server is accepted after a refusal and the discovery fetched then returns the tool list the process already held, the client SHALL fetch it again each time the list's reuse time has passed, without waiting for a turn, until a fetch returns another list, the subscription is refused again or stops, or 30 minutes have passed since the accepted open. A list that differs SHALL reach the agents as any changed list does.
+When the fetch that an accepted open started returns the tool list the process already held, the client SHALL fetch it again each time the list's reuse time has passed, without waiting for a turn, until a fetch returns another list, the subscription is refused again or stops, or 30 minutes have passed since the accepted open. A list that differs SHALL be used as any changed list is (next requirement).
 
 #### Scenario: Another replica answers the list
 
-- **WHEN** a subscription is accepted after a refusal, the `tools/list` that follows returns the list the agents hold, as from a replica of the server that has not learned of the grant, its result names `ttlMs: 0`, and no turn starts
+**Background for all scenarios in this requirement**
+
+While these fetches go on, a delivery that would create a dedicated session SHALL first fetch the list once more, within the bound of one fetch, so that the session starts with the newest list the server gives. Outside that time no fetch SHALL be made because a session is created.
+
+**Example**
+
+- **WHEN** a subscription is accepted after a refusal, the `tools/list` that follows returns the list the process holds, as from a replica of the server that has not learned of the grant, its result names `ttlMs: 0`, and no turn starts
 - **THEN** the server receives a second `tools/list` 5 minutes after the first
+
+#### Scenario: First open since the process started, list unchanged
+
+- **WHEN** a daemon's subscription is accepted at its first open, with no refusal before it, and the `tools/list` that follows returns the list its discovery returned
+- **THEN** the list is fetched again at each reuse time, as after an open that followed a refusal
 
 #### Scenario: The list differs at the second fetch
 
-- **WHEN** the list fetched at the accepted open was unchanged, the `tools/list` sent one reuse time later returns `send` as well, and no run is in flight
-- **THEN** the agent's next turn holds `send`, and no further `tools/list` is sent because of the accepted open
+- **WHEN** the list fetched at the accepted open was unchanged, and the `tools/list` sent one reuse time later returns `send` as well
+- **THEN** a session that starts afterwards holds `send`, and no further `tools/list` is sent because of the accepted open
 
 #### Scenario: The list differs at once
 
 - **WHEN** the `tools/list` that follows the accepted open already returns another list
-- **THEN** that list reaches the agents, and the accepted open causes no further `tools/list`
+- **THEN** the sessions that start afterwards hold that list, and the accepted open causes no further `tools/list`
 
 #### Scenario: The list never differs
 
-- **WHEN** every `tools/list` after the accepted open returns the list the agents hold
-- **THEN** the last one that the accepted open caused is sent no later than 30 minutes after it, and from then on the list is asked for again only when a turn starts or a toolset is resolved after its reuse time
+- **WHEN** every `tools/list` after the accepted open returns the list the process holds, each result names `ttlMs: 0`, and no dedicated session is created
+- **THEN** the server receives six `tools/list` because of that open, at the open and 5, 10, 15, 20 and 25 minutes after it, and from then on the list is asked for again only when a turn starts or a toolset is resolved after its reuse time
 
 #### Scenario: Refused again
 
 - **WHEN** the subscription is ended with `Forbidden` 7 minutes after the accepted open, while the list was still unchanged
 - **THEN** no further `tools/list` is sent because of that open, and the next accepted open starts the fetches again
 
-### Requirement: A changed tool list reaches a running process's agents
+#### Scenario: Dedicated session created while the list is asked for again
 
-When a fetched tool list differs from the one a primary agent holds for that server, the client SHALL replace that server's part of the agent's toolset at the first moment at which no run is in flight in the process. The tools of other servers and unrelated descriptions SHALL keep their bytes, and an unchanged list SHALL change nothing. A list fetched under a flow run's credentials SHALL NOT be applied to a primary agent.
+- **WHEN** the list fetched at the accepted open was unchanged, the server lists `send` from 2 minutes after the open, and 3 minutes after the open an event arrives that names no session and whose group value no session is remembered for
+- **THEN** the server receives one `tools/list` before the dedicated session is created, and that session holds `send`
+
+#### Scenario: List still unchanged when the session is created
+
+- **WHEN** that `tools/list` still returns the list the process holds, and the server lists `send` only later
+- **THEN** the dedicated session is created with the tools the process holds and does not come to hold `send`, and a later event of its group that names no session is delivered to that same session
+
+#### Scenario: Dedicated session created after the 30 minutes
+
+- **WHEN** an event that starts a new dedicated session arrives 40 minutes after the accepted open, the list having stayed unchanged
+- **THEN** no `tools/list` is sent before the session is created
+
+### Requirement: A changed tool list reaches the sessions that start after it
+
+A session SHALL keep the toolset it resolved first for as long as it lives in the process. When a fetched tool list differs from the one a primary agent's toolset was built from for that server, the client SHALL build that agent a new toolset as part of the fetch, and every root session whose first run under that agent starts afterwards SHALL hold it. An unchanged list SHALL change nothing. A list fetched under a flow run's credentials SHALL NOT be given to a primary agent.
 
 #### Scenario: Newly listed tool
 
-- **WHEN** a server starts to list `send` to a daemon that keeps running, the list is fetched again, and no run is in flight
-- **THEN** the next turn of the agent holds `send`, in a session that starts then and in one that existed, with no reconnect and no restart
+**Background for all scenarios in this requirement**
+
+A tool list that a later fetch returns SHALL NOT change the tool definitions, the `skill` listing or the instructions of a session that already holds a toolset. The new toolset SHALL be built without waiting for a moment without a run, and SHALL differ from the earlier one in that server's part only: the tools of other servers and unrelated descriptions SHALL keep their bytes.
+
+A subagent session SHALL hold the toolset resolved for the `task` call that runs it, and a flow-step session the toolset its step agent resolved for the flow run. In a flow run that a conversation generated, a step that runs under the conversation's agent SHALL hold the toolset of that conversation's session.
+
+A control of the MCP view — reconnect, enable, disable, defer — SHALL keep replacing the toolset of every session of the agent it is used on, as before this change.
+
+**Example**
+
+- **WHEN** a server starts to list `send` to a daemon that keeps running, and the list is fetched again
+- **THEN** a root session that has its first run afterwards holds `send`, with no reconnect and no restart
+
+#### Scenario: Session that was open
+
+- **WHEN** a session ran a turn before that fetch and runs another after it
+- **THEN** the tool definitions of the second turn's requests are byte-identical to those of the first, and the session does not hold `send`
+
+#### Scenario: Runs in flight
+
+- **WHEN** the changed list is fetched while runs are in flight in the process
+- **THEN** a session whose first run starts right after the fetch holds the new list although those runs are still in flight, and each of them finishes with the toolset it started with
 
 #### Scenario: Tool no longer listed
 
-- **WHEN** a later fetch no longer lists a tool the agent holds
-- **THEN** the agent's next turn does not hold it
+- **WHEN** a later fetch no longer lists a tool
+- **THEN** a session that starts afterwards does not hold it, and a session that was open still holds it and gets the server's answer when it calls it
 
 #### Scenario: Unchanged list
 
-- **WHEN** a list is fetched again and equals the one the agent holds
-- **THEN** the tool definitions of the agent's next request are byte-identical to those of its last one
+- **WHEN** a list is fetched again and equals the one the agent's toolset was built from
+- **THEN** no toolset is built, and a session that starts afterwards sends tool definitions byte-identical to those of a session that started before
 
 #### Scenario: Other servers
 
-- **WHEN** one of two servers lists a new tool and its part of the toolset is replaced
-- **THEN** the definitions of the other server's tools, and the description of `router_send`, are byte-identical before and after
+- **WHEN** one of two servers lists a new tool and the agent's toolset is built anew
+- **THEN** in a session that starts afterwards the definitions of the other server's tools, and the description of `router_send`, are byte-identical to those of a session that started before
 
-#### Scenario: Run in flight
+#### Scenario: Dedicated session of a subscription
 
-- **WHEN** a changed list arrives while a run is in flight in the process
-- **THEN** that run finishes with the toolset it started with, and the list is applied once no run is in flight
+- **WHEN** an event that names no session and carries a group value no session is remembered for arrives after the fetch, and another event carries a group value remembered for a dedicated session that was created before the fetch
+- **THEN** the first event starts a dedicated session that holds `send`, and the second is delivered to the earlier session, which does not hold `send`
+
+#### Scenario: Subagent of a session that was open
+
+- **WHEN** a session that holds the earlier list spawns a subagent after the fetch
+- **THEN** the subagent's session holds `send`
+
+#### Scenario: Subagent session that is resumed
+
+- **WHEN** a `task` call resumes a subagent session that first ran before the fetch
+- **THEN** the agent built for that call resolves its toolset again, as before this change, and holds the list the process holds then
+
+#### Scenario: Flow step
+
+- **WHEN** the list changes while a flow run is under way in a long-lived process, under the process's own credentials
+- **THEN** a step that already ran in that flow run reads the same toolset at its next pass
+
+#### Scenario: Flow run that a conversation generated
+
+- **WHEN** a conversation that holds the earlier list generates a flow run after the fetch
+- **THEN** the steps of that run which run under the conversation's agent send tool definitions byte-identical to the conversation's, and do not hold `send`
+
+#### Scenario: Reconnect from the MCP view
+
+- **WHEN** a person reconnects the server from the MCP view while no run is in flight, after the server started to list `send`
+- **THEN** every session of the selected agent holds `send` from its next turn, a session that was open included, as before this change
+
+#### Scenario: After a restart
+
+- **WHEN** the process restarts and a session that existed before it runs again
+- **THEN** the session holds the toolset its agent resolved in the new process
 
 #### Scenario: Pre-2026 server changes its list
 
 - **WHEN** a pre-2026 server starts to list another tool while a daemon runs
-- **THEN** the daemon's primary agents hold the old list until the server is reconnected or the process restarts, as before this change
+- **THEN** the daemon's primary agents, and with them its new root sessions, hold the old list until the server is reconnected or the process restarts, as before this change
 
 #### Scenario: List of a flow run
 

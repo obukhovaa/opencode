@@ -141,7 +141,7 @@ Neither `mcp_task` nor `mcp_event` SHALL be a callable tool. A discovered MCP to
 
 ### Requirement: A report can be written without resuming the session
 
-A caller of the primitive SHALL be able to write a pair that never starts a run: neither the idle auto-resume nor the release-time handoff starts one for it, and no skipped resume is recorded. A delivery stored by a run's own inbox drain, a delivery to a flow-owned session, a report of a remote task that a non-interactive run created, and a notice that event delivery is paused SHALL be written this way.
+A caller of the primitive SHALL be able to write a pair that never starts a run: neither the idle auto-resume nor the release-time handoff starts one for it, and no skipped resume is recorded. A delivery stored by a run's own inbox drain, a delivery to a flow-owned session, a report of a remote task that a non-interactive run created, and a pause notice of an event subscription SHALL be written this way.
 
 #### Scenario: Event drained by a flow step
 - **WHEN** a flow step's run stores an event item from its inbox

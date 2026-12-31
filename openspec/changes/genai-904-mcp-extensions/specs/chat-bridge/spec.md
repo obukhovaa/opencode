@@ -6,10 +6,10 @@
 
 During a bridge-dispatched run, the bridge SHALL relay to every peer bound to the
 session the text of each assistant message that ended in `tool_use`, not only the
-run's terminal message. The relayed message SHALL start with a header line
-`⌛ <tool names>`, listing the message's tool calls in call order with duplicate names
-kept, followed by a newline and the message text. `FILE:` tokens SHALL be handled as
-they are for the terminal reply.
+run's terminal message. Chat platforms SHALL show a header line `⌛ <tool names>` above
+the text, listing the message's tool calls in call order with duplicate names kept. The
+`external` channel SHALL get the text without the header. `FILE:` tokens SHALL be handled
+as they are for the terminal reply.
 
 #### Scenario: Text before a tool call
 
@@ -44,6 +44,9 @@ One intermediate post SHALL be bounded to 10 seconds, or 60 seconds when it carr
 attachments, so a chat API that does not answer cannot stall the session's tool
 updates.
 
+The bridge SHALL hand the header to the adapter in a field of its own, separate from the
+message text, and each chat adapter SHALL put it above the text itself.
+
 This relay SHALL run at every tool-update verbosity, including with tool updates
 disabled. It SHALL NOT change how tool calls, tool results or the progress card are
 rendered.
@@ -57,6 +60,11 @@ rendered.
 
 - **WHEN** the message calls `bash` and then `question`
 - **THEN** the header reads `⌛ bash, question`
+
+#### Scenario: External channel gets no tool names
+
+- **WHEN** an assistant message with text ends in `tool_use` with one `bash` call and the session is bound to a Slack peer and an `external` peer
+- **THEN** the Slack peer gets `⌛ bash` followed by the text, and the `external` peer gets a `message` frame whose `text` is the agent's text alone
 
 #### Scenario: No text
 
@@ -164,12 +172,17 @@ The run of a wake turn SHALL carry the peer of the session's earliest binding an
 
 ### Requirement: A person's message does not cancel a wake turn
 
-A message that arrives while a wake turn runs SHALL get the queued acknowledgement that a message to a busy session gets, and SHALL run after the wake turn. Unlike a heartbeat turn, a wake turn SHALL NOT be cancelled by it. `/stop` and `/abort` SHALL cancel a wake turn as they cancel any run.
+A message that arrives while a wake turn runs SHALL get the queued acknowledgement that a message to a busy session gets, and SHALL run after the wake turn. Unlike a heartbeat turn, a wake turn SHALL NOT be cancelled by it. An inbound of the source `notice`, which is automatic context and not a person's message, SHALL wait in the dispatcher's queue in the same way and SHALL NOT cancel a wake turn either. `/stop` and `/abort` SHALL cancel a wake turn as they cancel any run.
 
 #### Scenario: Message during a wake turn
 
 - **WHEN** a person posts a message while a wake turn is calling a tool
 - **THEN** the person gets the queued acknowledgement, the wake turn finishes and posts its reply, and the person's turn runs next
+
+#### Scenario: Notice during a wake turn
+
+- **WHEN** an inbound of the source `notice` arrives while a wake turn is calling a tool
+- **THEN** the wake turn finishes and posts its reply, and the notice is handled after it as ordinary input
 
 #### Scenario: Stop
 
@@ -181,6 +194,12 @@ A message that arrives while a wake turn runs SHALL get the queued acknowledgeme
 While a wake turn runs, the bridge SHALL post no queued acknowledgement, progress card or tool-call card for it. Its final reply SHALL be posted to every bound peer under one plain-text line that names what woke the session: the server and tool of each task and the server and event type of each event whose report the turn consumed. A reply that is empty or exactly `NO_REPLY` SHALL post nothing. A terminal error other than a cancellation SHALL post one line with the reason.
 
 #### Scenario: Reply to an event
+
+**Background for all scenarios in this requirement**
+
+A peer that takes run progress as state (the `external` channel) SHALL get no run progress for a wake turn, not for a failed tool call either, as for a heartbeat turn. It SHALL get the line of a terminal error without the reason, as it gets the failure line of any run.
+
+**Example**
 
 - **WHEN** a wake turn started by an event of type `inbox.message` from server `tracker` ends with a two-line reply
 - **THEN** every bound peer gets one message: a line naming `tracker` and `inbox.message`, then the reply
@@ -200,10 +219,15 @@ While a wake turn runs, the bridge SHALL post no queued acknowledgement, progres
 - **WHEN** the session is bound to an `external` peer
 - **THEN** the relay receives one text frame with the trigger line and the reply, and no `progress` frame for the wake turn
 
+#### Scenario: Tool call fails in a wake turn
+
+- **WHEN** a tool call of a wake turn fails and the session is bound to an `external` peer
+- **THEN** the relay receives no `progress` frame and no text frame for that failure
+
 #### Scenario: Wake turn fails
 
-- **WHEN** the wake turn ends with a provider error
-- **THEN** the bound peers get one line naming the trigger and the reason
+- **WHEN** the wake turn ends with a provider error and the session is bound to a Slack peer and an `external` peer
+- **THEN** the Slack peer gets one line naming the trigger and the reason, and the `external` peer gets the same line without the reason
 
 ### Requirement: The reply of a run outside the dispatcher that consumed an MCP report is posted
 
@@ -230,6 +254,8 @@ With `router.permissionMode` `ask`, a permission request of a bound session, or 
 The prompt SHALL be rendered by the path that renders a question: native controls where the adapter has them and `router.questionMode` is `interactive`, text otherwise, and a `question` frame on the external relay. It SHALL name the agent, the tool, the action and the request's description, cut to 500 characters and redacted like a tool card. It SHALL NOT be a `question` call: it SHALL need no question service, SHALL be posted with `questionMode` disabled, and SHALL write nothing into the session.
 
 An answer SHALL be a click on a choice, the choice's word sent as the whole message (`allow`, `always`, `deny`, and their words in the bridge's other locale), or a request-bound reply (see `bridge-http-api`). Any other message of a peer SHALL be handled as it would be without the prompt. The prompt SHALL then show the answer that was given.
+
+An inbound of the source `notice` SHALL never answer the prompt, whatever its text or the request id it carries holds, as it never answers a question. It SHALL NOT be held back for the prompt: it SHALL be handled as it would be without the prompt.
 
 The prompt SHALL be posted only once no question of the same session is pending. The request SHALL stay answerable on the process's own prompt surface; when it is answered there, or ends unanswered, the prompt SHALL be closed with a line saying so.
 
@@ -261,6 +287,11 @@ Under an unset mode the same prompt SHALL be posted for the requests of a turn t
 
 - **WHEN** a peer sends an ordinary message while the prompt waits
 - **THEN** the message is queued behind the run as any message to a busy session, and the prompt stays open
+
+#### Scenario: Notice while the prompt waits
+
+- **WHEN** an inbound of the source `notice` with the text `allow` arrives while the prompt waits
+- **THEN** the request stays unanswered, the prompt stays open, and the notice is queued behind the run as ordinary input
 
 #### Scenario: Subagent session
 

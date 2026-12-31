@@ -22,7 +22,7 @@ Server event items (see "Server event items SHALL wait in a lane of their own") 
 
 #### Scenario: Overflow with server events queued
 - **WHEN** a seventeenth reviewer message arrives for a session whose inbox holds sixteen reviewer messages and whose event lane holds two server events
-- **THEN** the oldest reviewer message is dropped with its notice, as before this change, and both server events stay queued
+- **THEN** the oldest reviewer message is dropped and its sender is told so, as before this change, and both server events stay queued
 
 ### Requirement: The agent loop SHALL drain the inbox after tool results and before the next model call
 

@@ -267,7 +267,7 @@ For an event type that returns null cursors, events received and not yet stored 
 
 ### Requirement: A gap is told to a session
 
-When the server sets `truncated: true`, the subscriber SHALL store the fresh cursor, continue, and deliver one notice saying that events of that type may have been missed and that current state should be read with the server's tools. A gap may concern any session, so a gap notice SHALL be routed as an event of its subscription that names no session and no group, and SHALL follow the delivery rules of such an event.
+When the server sets `truncated: true`, the subscriber SHALL store the fresh cursor, continue, and deliver one gap notice saying that events of that type may have been missed and that current state should be read with the server's tools. A gap may concern any session, so a gap notice SHALL be routed as an event of its subscription that names no session and no group, and SHALL follow the delivery rules of such an event.
 
 #### Scenario: Cursor too old
 
@@ -277,7 +277,7 @@ When the server sets `truncated: true`, the subscriber SHALL store the fresh cur
 #### Scenario: Gap in a process that keeps dedicated sessions
 
 - **WHEN** a gap is reported to a subscriber whose default target is `dedicated`
-- **THEN** the notice starts a turn in the subscription's standing dedicated session and in no chat-bound session
+- **THEN** the gap notice starts a turn in the subscription's standing dedicated session and in no chat-bound session
 
 ### Requirement: Duplicate events are dropped
 
@@ -329,9 +329,15 @@ When a subscription ends with `NotFound` or `Unsupported`, the subscriber SHALL 
 
 ### Requirement: A refused subscription is tried again
 
-A subscription whose open or poll is answered with `Forbidden` on an HTTP status other than 401 and 403, or whose event type listing failed, SHALL be tried again while it is declared: after 1 minute, then after twice the last wait, at most 10 minutes. Until it is accepted its state SHALL be `waiting` with the error. A refusal after an accepted open SHALL start the waits again. The first accepted open after a refusal SHALL make the client fetch the server's tool list again.
+A subscription whose open or poll is answered with `Forbidden` on an HTTP status other than 401 and 403, or whose event type listing failed, SHALL be tried again while it is declared: after 1 minute, then after twice the last wait, at most 10 minutes. Until it is accepted its state SHALL be `waiting` with the error. A refusal after an accepted open SHALL start the waits again. An accepted open that follows a refusal SHALL make the client fetch the server's tool list again.
 
 #### Scenario: The server comes to admit the caller
+
+**Background for all scenarios in this requirement**
+
+No event of the subscription SHALL be handed on for delivery before the fetch that an accepted open started has ended. In a long-lived process the first accepted open of a subscriber since the process started SHALL start the same fetch, whether or not a refusal came before (see `mcp-tool-catalog`, "The tool list is fetched when a subscription is accepted, before its events are delivered").
+
+**Example**
 
 - **WHEN** a server answers a subscription's open with `Forbidden` twice and accepts the third open, with no reconnect, no restart and no change of the configuration in between
 - **THEN** the subscription's state is `streaming` or `polling` and the events the server then emits are delivered
@@ -358,8 +364,8 @@ A subscription whose open or poll is answered with `Forbidden` on an HTTP status
 
 #### Scenario: Tool list fetched on acceptance
 
-- **WHEN** a subscription is accepted after a refusal while the server's tool list is still within its reuse time
-- **THEN** the server receives one `tools/list` after the accepted open, and a tool that it lists only now reaches the agents as `mcp-tool-catalog` says
+- **WHEN** a subscription is accepted after a refusal while the server's tool list is still within its reuse time, and the server now lists a tool more
+- **THEN** the server receives one `tools/list` after the accepted open and before any event of the subscription is delivered, and the tool that it lists only now is held by the sessions that start afterwards, as `mcp-tool-catalog` says
 
 #### Scenario: Subscription removed
 
@@ -392,7 +398,7 @@ A configured subscription SHALL have one subscriber per process, with one cursor
 
 ### Requirement: A long-lived process subscribes only where an agent can use the server
 
-A daemon-mode process, and the long-lived process that holds the follower lock, SHALL run a subscriber only while an agent that can be its default target qualifies: the dedicated agent under `dedicated`, any primary agent of the process under `recent`. Otherwise it SHALL send no `events/poll` and no `events/stream`, and the subscription SHALL be `inactive` with a reason that names the condition that failed. The rule SHALL be evaluated again when a tool policy or toolset of the process changes.
+A daemon-mode process, and the long-lived process that holds the follower lock, SHALL run a subscriber only while an agent that can be its default target qualifies: the dedicated agent under `dedicated`, any primary agent of the process under `recent`. Otherwise it SHALL send no `events/poll` and no `events/stream`, and the subscription SHALL be `inactive` with a reason that names the condition that failed. The rule SHALL be evaluated again when a tool policy or the server's tool list changes.
 
 #### Scenario: Dedicated agent whose policy disables the server's tools
 
@@ -448,10 +454,15 @@ An agent SHALL qualify for a subscription when `agents` lists it, where that lis
 - **WHEN** an agent gates its tools with `allowTools`, and no entry of that list can name a tool of the server
 - **THEN** the agent does not qualify, also where `agents` lists it
 
-#### Scenario: Flow step that denies the server's tools
+#### Scenario: Flow step that denies the server's tools by a pattern
 
-- **WHEN** a flow step's `denyTools` matches every tool of the server, and the step's agent is allowed them
+- **WHEN** a flow step's `denyTools` holds a pattern that covers every name under the server's prefix, such as `tracker_*` for the server `tracker`, and the step's agent is allowed the server's tools
 - **THEN** the step's run does not qualify: it starts no subscriber and receives no event
+
+#### Scenario: Flow step that denies each listed tool by name
+
+- **WHEN** a flow step's `denyTools` names each tool that the server lists, exactly and with no pattern, and the step's agent gates its tools with a `tools` map that has no rule about the server
+- **THEN** the step's run qualifies, because a name under the server's prefix that the list does not spell out stays enabled; under an `allowTools` list that names the same tools exactly, the step's run does not qualify
 
 #### Scenario: Agent switched in a chat
 
@@ -525,7 +536,7 @@ When a subscription sets `sessionField` and an event's `data` holds, under that 
 
 When a subscription sets `groupField` and an event that names a session carries a group value, the client SHALL remember that session for the value, in place of a session remembered before. An event with that group value that names no session of the scope SHALL go to the remembered session, whatever `unrouted` says. The record SHALL last as long as its session exists and SHALL be kept across a restart.
 
-#### Scenario: Notice without a session
+#### Scenario: Later event without a session
 
 - **WHEN** an event with group value `c-7` names a session by its value, and a later event with group value `c-7` carries no session member, in a chat daemon
 - **THEN** the later event is delivered to the same session, and no dedicated session is created for `c-7`
@@ -594,6 +605,12 @@ When a subscription sets `groupField` and an event that names a session carries 
 Under `dedicated`, events that carry the same string under `groupField` SHALL share one root session, and events without a group value SHALL share one session per subscription. The session SHALL be created on first use under `dedicatedAgent`, or else under the agent a new session of that process gets, SHALL be bound to no chat peer, and SHALL be found again after a restart. Deleting it SHALL let a later event of the group start a new one.
 
 #### Scenario: Two early events of one conversation
+
+**Background for all scenarios in this requirement**
+
+While the server's tool list is still asked for again after an accepted open, the list SHALL be fetched once more before such a session is created, so that the session starts with the newest list the server gives (see `mcp-tool-catalog`, "A list found unchanged when a subscription is accepted is asked for again").
+
+**Example**
 
 - **WHEN** two events with the same group value arrive in separate deliveries before the session answered the first
 - **THEN** both are stored in one dedicated session
@@ -836,7 +853,7 @@ By default nothing SHALL limit the turns that event deliveries start, in any run
 #### Scenario: Limit reached
 
 - **WHEN** an entry sets `maxUnattendedTurns: 10` and ten turns were started by a subscription's events within an hour
-- **THEN** the eleventh event starts no turn, the subscriber stops reading, and one notice says that event delivery is paused
+- **THEN** the eleventh event starts no turn, the subscriber stops reading, and one pause notice says that event delivery is paused
 
 #### Scenario: Window passes
 
