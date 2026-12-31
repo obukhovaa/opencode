@@ -140,7 +140,7 @@ In a long-lived process — the TUI, or a server process that is neither a flow 
 #### Scenario: Fetch fails
 
 - **WHEN** the `tools/list` that follows the accepted open is answered with an error, or not at all within the bound of one fetch
-- **THEN** the events are delivered no later than that bound after the open, and a session they start holds the tools the process had
+- **THEN** an event for a session that exists is delivered no later than that bound after the open, an event that would create a dedicated session is delivered after one more `tools/list`, and the list is asked for again as a list found unchanged is (next requirement)
 
 #### Scenario: Stream reopened
 
@@ -154,13 +154,15 @@ In a long-lived process — the TUI, or a server process that is neither a flow 
 
 ### Requirement: A list found unchanged when a subscription is accepted is asked for again
 
-When the fetch that an accepted open started returns the tool list the process already held, the client SHALL fetch it again each time the list's reuse time has passed, without waiting for a turn, until a fetch returns another list, the subscription is refused again or stops, or 30 minutes have passed since the accepted open. A list that differs SHALL be used as any changed list is (next requirement).
+When the fetch that an accepted open started returns the tool list the process already held, or fails, the client SHALL fetch it again each time the list's reuse time has passed, without waiting for a turn, until a fetch returns another list, the subscription is refused again or stops, or 30 minutes have passed since the accepted open. A list that differs SHALL be used as any changed list is (next requirement).
 
 #### Scenario: Another replica answers the list
 
 **Background for all scenarios in this requirement**
 
-While these fetches go on, a delivery that would create a dedicated session SHALL first fetch the list once more, within the bound of one fetch, so that the session starts with the newest list the server gives. Outside that time no fetch SHALL be made because a session is created.
+A fetch that fails, with an error or with no answer within the bound of one fetch, SHALL count as one that returned the list the process holds, and the next fetch SHALL follow one reuse time of that list after the failed request.
+
+While these fetches go on, a delivery that would create a dedicated session SHALL first fetch the list once more, within the bound of one fetch, so that the session starts with the newest list the server gives. When that fetch fails, the session SHALL be created with the tools the process holds. Outside that time no fetch SHALL be made because a session is created.
 
 **Example**
 
@@ -187,6 +189,16 @@ While these fetches go on, a delivery that would create a dedicated session SHAL
 - **WHEN** every `tools/list` after the accepted open returns the list the process holds, each result names `ttlMs: 0`, and no dedicated session is created
 - **THEN** the server receives six `tools/list` because of that open, at the open and 5, 10, 15, 20 and 25 minutes after it, and from then on the list is asked for again only when a turn starts or a toolset is resolved after its reuse time
 
+#### Scenario: The fetch at the accepted open fails
+
+- **WHEN** the `tools/list` that follows the accepted open is answered with an error, the list the process holds named `ttlMs: 0`, the server answers again and lists `send` from 2 minutes after the open, no turn starts and no dedicated session is created
+- **THEN** the server receives the next `tools/list` 5 minutes after the failed one, and a session that starts afterwards holds `send`
+
+#### Scenario: Dedicated session created after a fetch that failed
+
+- **WHEN** the `tools/list` that follows the accepted open is answered with an error, the server answers every later `tools/list` and lists `send` in it, and 1 minute after the open an event arrives that names no session and whose group value no session is remembered for
+- **THEN** the server receives one `tools/list` before the dedicated session is created, and that session holds `send`
+
 #### Scenario: Refused again
 
 - **WHEN** the subscription is ended with `Forbidden` 7 minutes after the accepted open, while the list was still unchanged
@@ -199,7 +211,7 @@ While these fetches go on, a delivery that would create a dedicated session SHAL
 
 #### Scenario: List still unchanged when the session is created
 
-- **WHEN** that `tools/list` still returns the list the process holds, and the server lists `send` only later
+- **WHEN** that `tools/list` still returns the list the process holds, or is answered with an error, and the server lists `send` only later
 - **THEN** the dedicated session is created with the tools the process holds and does not come to hold `send`, and a later event of its group that names no session is delivered to that same session
 
 #### Scenario: Dedicated session created after the 30 minutes
@@ -216,6 +228,8 @@ A session SHALL keep the toolset it resolved first for as long as it lives in th
 **Background for all scenarios in this requirement**
 
 A tool list that a later fetch returns SHALL NOT change the tool definitions, the `skill` listing or the instructions of a session that already holds a toolset. The new toolset SHALL be built without waiting for a moment without a run, and SHALL differ from the earlier one in that server's part only: the tools of other servers and unrelated descriptions SHALL keep their bytes.
+
+Where an agent defers tools, the tool search of a session SHALL search the toolset that the session holds and no other. On a model without server-side tool search, a deferred tool that a session loads SHALL be declared after every tool that the session's requests already declare, in a session that holds the new toolset as in one that holds the earlier one.
 
 A subagent session SHALL hold the toolset resolved for the `task` call that runs it, and a flow-step session the toolset its step agent resolved for the flow run. In a flow run that a conversation generated, a step that runs under the conversation's agent SHALL hold the toolset of that conversation's session.
 
@@ -250,6 +264,11 @@ A control of the MCP view — reconnect, enable, disable, defer — SHALL keep r
 
 - **WHEN** one of two servers lists a new tool and the agent's toolset is built anew
 - **THEN** in a session that starts afterwards the definitions of the other server's tools, and the description of `router_send`, are byte-identical to those of a session that started before
+
+#### Scenario: Deferred tools with the client-side tool search
+
+- **WHEN** an agent defers the tools of two servers and runs on a model without server-side tool search, a session loads a tool of the first server with `toolsearch`, the second server then starts to list `send` and the list is fetched, a session that has its first run afterwards loads the same tool of the first server and then `send`, and the session that was open searches for `send`
+- **THEN** every later request of the new session declares `send` after the tool it loaded first, and the search of the session that was open finds no `send` and its requests declare none
 
 #### Scenario: Dedicated session of a subscription
 
