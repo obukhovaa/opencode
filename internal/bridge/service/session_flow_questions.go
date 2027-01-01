@@ -210,6 +210,9 @@ func (s *Service) tryFlowQuestionReply(ctx context.Context, conversation string,
 		if err != nil || !owned || conv != conversation || !s.questionRouter.flowQuestionVisible(conversation, req.ID) {
 			continue
 		}
+		// A number names a choice unless it was typed where no numbered list
+		// was shown: that text is steering, like other prose.
+		byNumber := !typedVerbatim(in) || s.questionRouter.numberedShown(req.SessionID, req.ID, in.Peer)
 		matches := len(in.Attachments) > 0 && strings.TrimSpace(in.Text) != ""
 		for _, prompt := range req.Questions {
 			tokens := questionAnswerTokens(in.Text, prompt)
@@ -217,7 +220,7 @@ func (s *Service) tryFlowQuestionReply(ctx context.Context, conversation string,
 			for _, token := range tokens {
 				found := false
 				for i, option := range prompt.Options {
-					if token == option.Label || strings.TrimSpace(token) == strconv.Itoa(i+1) {
+					if token == option.Label || byNumber && strings.TrimSpace(token) == strconv.Itoa(i+1) {
 						found = true
 						break
 					}

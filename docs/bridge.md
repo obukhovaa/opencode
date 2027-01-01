@@ -459,6 +459,8 @@ A `question` call that ends because the user dismissed it or the run was cancell
 
 Button click callbacks are normalized into the same `bridge.Inbound` shape as text replies, so the agent's question-reply parsing works identically across platforms. Fallback to numbered text is per-peer — if Slack's `chat.postMessage` errors, only that peer falls back; other peers in a multi-reviewer session still get buttons.
 
+**Typed text on the `external` channel.** Its client stamps a click as `source: button` and typed text as `source: message`. Text stamped `message` reaches the agent exactly as typed, also when the question does not allow custom answers: no trimming, no label matching, no splitting on commas. A typed number selects a choice only when that peer was sent the numbered list (several numbers separated by commas on a multi-select prompt). Only a repeated click is dropped as stale, never typed text. Clicks, external input without a `source` and all other channels keep the shared reply parsing: a label first, then a number.
+
 ## Mid-turn reviewer input on interactive steps
 
 On an `interactive: true` flow step, a reviewer message that is not an answer to a pending question waits in the session's inbox (per session, FIFO, at most 16 items, dropping the oldest with a notice to its sender). This holds for every channel — Slack, Mattermost, Telegram and `external` — with no config flag. The agent loop drains the inbox:
