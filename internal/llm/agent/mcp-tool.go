@@ -182,11 +182,12 @@ func (r *mcpRegistry) CallTool(ctx context.Context, name, toolName, input string
 		}
 		resp, callErr := callMCPTool(ctx, conn.client, toolName, input, callTimeout, maxOutputBytes)
 		// A stdio client is also evicted when the caller gave up mid-call, or
-		// when the call ran out its own per-call timeout: mcp-go sends no
-		// notifications/cancelled, so the server would keep working on the
-		// abandoned request and every later call on the pooled client would
-		// queue behind it. Retiring the client stops the process once its
-		// other calls finish, as closing the per-call client used to.
+		// when the call ran out its own per-call timeout: the server is sent
+		// no notifications/cancelled (mcpStdioTransport drops the one the SDK
+		// would send), so it would keep working on the abandoned request and
+		// every later call on the pooled client would queue behind it.
+		// Retiring the client stops the process once its other calls finish,
+		// as closing the per-call client used to.
 		abandoned := callErr != nil && (ctx.Err() != nil || errors.Is(callErr, errMCPCallTimeout))
 		evict := mcpConnBroken(ctx, callErr, conn.remote) || (abandoned && conn.stdio)
 		if abandoned && conn.stdio && ctx.Err() == nil {
@@ -640,6 +641,15 @@ func redactToolList(ctx context.Context, res *mcp.ListToolsResult) *mcp.ListTool
 		// A replacement broke the JSON (it cannot, the marker holds no
 		// quote or backslash, but never hand back an unredacted list).
 		return &mcp.ListToolsResult{}
+	}
+	// The SDK writes a schema without properties with an empty properties
+	// object, where mcp-go v0.43.2 left the member out. Reading the list
+	// back must not turn "no properties" into "an empty set": the model
+	// provider is sent what Info() returns.
+	for i := range out.Tools {
+		if i < len(res.Tools) && res.Tools[i].InputSchema.Properties == nil && len(out.Tools[i].InputSchema.Properties) == 0 {
+			out.Tools[i].InputSchema.Properties = nil
+		}
 	}
 	return &out
 }
@@ -1115,7 +1125,7 @@ func callMCPTool(ctx context.Context, c MCPClient, toolName string, input string
 			sb.WriteString(tc.Text)
 		} else {
 			textOnly = false
-			fmt.Fprintf(&sb, "%v", v)
+			fmt.Fprintf(&sb, "%v", mcpPrintedContent(v))
 		}
 	}
 
@@ -1145,6 +1155,37 @@ func callMCPTool(ctx context.Context, c MCPClient, toolName string, input string
 	resp.IsError = result.IsError
 	resp.MCPOutput = &tools.MCPOutputMetadata{TextOnly: textOnly, Complete: filePath == "" && resp.Content == output}
 	return resp, nil
+}
+
+// mcpPrintedContent returns a content block that is not text in the shape it
+// is printed in. The model reads that print, so it stays what it was on
+// mcp-go v0.43.2: a resource link is printed with the fields it had then,
+// without the ones the SDK has added since, and a block is printed without
+// its _meta. v0.43.2 did not decode the _meta of a block, so <nil> stood in
+// its place; the SDK decodes it now, into a pointer, and the print would show
+// an address that differs from call to call.
+func mcpPrintedContent(v mcp.Content) any {
+	switch block := v.(type) {
+	case mcp.ResourceLink:
+		return struct {
+			mcp.Annotated
+			Type        string
+			URI         string
+			Name        string
+			Description string
+			MIMEType    string
+		}{block.Annotated, block.Type, block.URI, block.Name, block.Description, block.MIMEType}
+	case mcp.ImageContent:
+		block.Meta = nil
+		return block
+	case mcp.AudioContent:
+		block.Meta = nil
+		return block
+	case mcp.EmbeddedResource:
+		block.Meta = nil
+		return block
+	}
+	return v
 }
 
 func (b *mcpTool) AllowParallelism(call tools.ToolCall, allCalls []tools.ToolCall) bool {

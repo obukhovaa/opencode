@@ -1,0 +1,257 @@
+[
+  {
+    "http": "GET /sse",
+    "headers": {
+      "Accept": [
+        "text/event-stream"
+      ],
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Cache-Control": [
+        "no-cache"
+      ],
+      "Connection": [
+        "keep-alive"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    }
+  },
+  {
+    "http": "POST /message?sessionId=golden-stream-1",
+    "headers": {
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Content-Length": [
+        "164"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    },
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "capabilities": {},
+        "clientInfo": {
+          "name": "opencode",
+          "version": "0.0.0-golden"
+        },
+        "protocolVersion": "2025-06-18"
+      }
+    }
+  },
+  {
+    "http": "POST /message?sessionId=golden-stream-1",
+    "headers": {
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Content-Length": [
+        "66"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Mcp-Protocol-Version": [
+        "2025-06-18"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    },
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized",
+      "params": {}
+    }
+  },
+  {
+    "http": "POST /message?sessionId=golden-stream-1",
+    "headers": {
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Content-Length": [
+        "58"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Mcp-Protocol-Version": [
+        "2025-06-18"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    },
+    "message": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "tools/list",
+      "params": {}
+    }
+  },
+  {
+    "http": "GET /sse",
+    "headers": {
+      "Accept": [
+        "text/event-stream"
+      ],
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Cache-Control": [
+        "no-cache"
+      ],
+      "Connection": [
+        "keep-alive"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    }
+  },
+  {
+    "http": "POST /message?sessionId=golden-stream-2",
+    "headers": {
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Content-Length": [
+        "164"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    },
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "capabilities": {},
+        "clientInfo": {
+          "name": "opencode",
+          "version": "0.0.0-golden"
+        },
+        "protocolVersion": "2025-06-18"
+      }
+    }
+  },
+  {
+    "http": "POST /message?sessionId=golden-stream-2",
+    "headers": {
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Content-Length": [
+        "66"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Mcp-Protocol-Version": [
+        "2025-06-18"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    },
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized",
+      "params": {}
+    }
+  },
+  {
+    "http": "POST /message?sessionId=golden-stream-2",
+    "headers": {
+      "Accept-Encoding": [
+        "gzip"
+      ],
+      "Authorization": [
+        "Bearer golden-token"
+      ],
+      "Content-Length": [
+        "97"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Mcp-Protocol-Version": [
+        "2025-06-18"
+      ],
+      "User-Agent": [
+        "Go-http-client/1.1"
+      ],
+      "X-Golden-Static": [
+        "static-value"
+      ]
+    },
+    "message": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "text": "hi"
+        },
+        "name": "echo"
+      }
+    }
+  }
+]

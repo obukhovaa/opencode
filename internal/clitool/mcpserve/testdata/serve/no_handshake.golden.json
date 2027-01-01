@@ -1,0 +1,216 @@
+[
+  {
+    "sent": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/list"
+    },
+    "received": [
+      {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "tools": [
+            {
+              "annotations": {},
+              "description": "Looks a record up.\n\nRuns the `echo` binary with a fixed argument template filled from the parameters; no shell is involved.",
+              "inputSchema": {
+                "properties": {
+                  "format": {
+                    "enum": [
+                      "JSON",
+                      "CSV"
+                    ],
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "query": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "verbose": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              },
+              "name": "lookup"
+            },
+            {
+              "annotations": {},
+              "description": "Echo wrapper.\n\nRuns the `echo` binary directly. `args` are passed verbatim as separate argv entries — no shell is involved, so quoting, pipes, `\u0026\u0026`, redirects and `$VAR` are not interpreted; put each argument in its own entry. Arguments outside the tool's policy are rejected before anything runs.",
+              "inputSchema": {
+                "properties": {
+                  "args": {
+                    "description": "Arguments for the binary, one argv entry per element, passed verbatim (no shell).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "timeout": {
+                    "description": "Seconds before the process is killed (default 120, max 600).",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "args"
+                ],
+                "type": "object"
+              },
+              "name": "say"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "sent": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "args": [
+            "early"
+          ]
+        },
+        "name": "say"
+      }
+    },
+    "received": [
+      {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "early\nexit status 0",
+              "type": "text"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "sent": {
+      "notJSON": "{\"jsonrpc\":\"2.0\",\"id\":3,"
+    },
+    "received": [
+      {
+        "error": {
+          "code": -32700,
+          "message": "Parse error"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    ]
+  },
+  {
+    "sent": {
+      "notJSON": "not json at all"
+    },
+    "received": [
+      {
+        "error": {
+          "code": -32700,
+          "message": "Parse error"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    ]
+  },
+  {
+    "sent": {
+      "id": 4,
+      "jsonrpc": "1.0",
+      "method": "ping"
+    },
+    "received": [
+      {
+        "error": {
+          "code": -32600,
+          "message": "Invalid JSON-RPC version"
+        },
+        "id": 4,
+        "jsonrpc": "2.0"
+      }
+    ]
+  },
+  {
+    "sent": {
+      "id": 5,
+      "method": "ping"
+    },
+    "received": [
+      {
+        "error": {
+          "code": -32600,
+          "message": "Invalid JSON-RPC version"
+        },
+        "id": 5,
+        "jsonrpc": "2.0"
+      }
+    ]
+  },
+  {
+    "sent": {
+      "id": 6,
+      "jsonrpc": "2.0"
+    },
+    "received": [
+      {
+        "error": {
+          "code": -32601,
+          "message": "Method  not found"
+        },
+        "id": 6,
+        "jsonrpc": "2.0"
+      }
+    ]
+  },
+  {
+    "sent": [
+      {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "method": "ping"
+      }
+    ],
+    "received": [
+      {
+        "error": {
+          "code": -32700,
+          "message": "Failed to parse message"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    ]
+  },
+  {
+    "sent": {
+      "id": 8,
+      "jsonrpc": "2.0",
+      "method": "ping"
+    },
+    "received": [
+      {
+        "id": 8,
+        "jsonrpc": "2.0",
+        "result": {}
+      }
+    ]
+  }
+]
